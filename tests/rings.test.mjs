@@ -127,3 +127,63 @@ test('each day status has its mark, and an empty or future day has none', () => 
   assert.equal(rings.markIcon('empty'), '');
   assert.equal(rings.markIcon('future'), '');
 });
+
+// ---- the percentage on each big ring ---------------------------------------------------
+
+const R = 80;
+const W = 15;
+const MID = 88;
+/** The label's angle, clockwise from the top, in degrees 0-360. */
+const angleOf = ({ x, y }) => ((Math.atan2(x - MID, -(y - MID)) * 180) / Math.PI + 360) % 360;
+const upright = (rot) => !(rot > 90 && rot < 270);
+
+test('the percentage sits inside the arc, just behind its end, reading upright', () => {
+  const half = rings.pctLabel({ value: 50, target: 100, r: R, width: W, centre: MID });
+  assert.equal(half.text, '50%');
+  assert.equal(half.on, true);
+  assert.ok(Math.abs(Math.hypot(half.x - MID, half.y - MID) - R) < 0.01, 'on the ring\'s centre line');
+  const a = angleOf(half);
+  assert.ok(a < 180 && a > 150, `behind the end at 180°, not past it (${a})`);
+  assert.ok(upright(half.rotate), `bottom of the ring, flipped to read upright (${half.rotate})`);
+
+  const quarter = rings.pctLabel({ value: 30, target: 100, r: R, width: W, centre: MID });
+  assert.ok(upright(quarter.rotate));
+  const three = rings.pctLabel({ value: 75, target: 100, r: R, width: W, centre: MID });
+  assert.ok(upright(three.rotate));
+  assert.equal(rings.pctLabel({ value: 87.6, target: 100, r: R, width: W, centre: MID }).text, '88%');
+});
+
+test('an arc too short to hold its percentage has it just past the end, on the track', () => {
+  const tiny = rings.pctLabel({ value: 2, target: 100, r: R, width: W, centre: MID });
+  assert.equal(tiny.text, '2%');
+  assert.equal(tiny.on, false);
+  const a = angleOf(tiny);
+  assert.ok(a > 7.2 && a < 40, `past the end at 7.2° (${a})`);
+});
+
+test('over target the percentage follows the second lap, and stays off the 100% tick', () => {
+  const big = rings.pctLabel({ value: 150, target: 100, r: R, width: W, centre: MID });
+  assert.equal(big.text, '150%');
+  assert.equal(big.on, true);
+  assert.ok(angleOf(big) < 180 && angleOf(big) > 140, 'behind where the second lap ends');
+
+  const just = rings.pctLabel({ value: 106, target: 100, r: R, width: W, centre: MID });
+  assert.equal(just.text, '106%');
+  const a = angleOf(just);
+  const halfDeg = ((just.text.length * 9 * 0.62) / 2 / R) * 180 / Math.PI;
+  assert.ok(a > 180 && 360 - a >= halfDeg, `wholly before the tick at the top (${a})`);
+});
+
+test('no target, no percentage', () => {
+  assert.equal(rings.pctLabel({ value: 50, target: 0, r: R, width: W, centre: MID }), null);
+  assert.equal(rings.pctLabel({ value: 50, target: undefined, r: R, width: W, centre: MID }), null);
+});
+
+test('the big rings carry a percentage each, the small ones none', () => {
+  const values = { cal: { value: 1200, target: 2400 }, p: { value: 3, target: 160 }, c: { value: 90, target: 250 }, f: { value: 10, target: 0 } };
+  const big = rings.svg(values, { kind: 'big' });
+  const labels = [...big.matchAll(/<text class="ring-pct ring-(\w+)( is-off)?"[^>]*>([^<]*)<\/text>/g)].map((m) => [m[1], m[3], Boolean(m[2])]);
+  assert.deepEqual(labels, [['cal', '50%', false], ['p', '2%', true], ['c', '36%', false]], 'fat has no target');
+  assert.match(big, /<\/g><g aria-hidden="true"><text /, 'outside the rotated group, so they are placed in screen space');
+  assert.doesNotMatch(rings.svg(values, { kind: 'mini' }), /<text/);
+});

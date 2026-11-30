@@ -94,6 +94,40 @@ export function radius(i, { size, width, gap }) {
   return size / 2 - width / 2 - 1 - i * (width + gap);
 }
 
+/** Percent label size, in the big rings' viewBox units (it renders at ~150/176 of this). */
+const PCT_FONT = 9;
+
+/**
+ * Where a ring's percentage sits: inside the stroke, just behind the end of the
+ * arc, turned along it, and flipped on the lower half so it never reads upside
+ * down. An arc too short to hold it puts it just past the end, on the track.
+ * Angles run clockwise from the top, in screen space.
+ */
+export function pctLabel({ value, target, r, width, centre }) {
+  if (!(target > 0)) return null;
+  const frac = Math.max(0, Number(value) || 0) / target;
+  const text = `${Math.round(frac * 100)}%`;
+  const half = (text.length * PCT_FONT * 0.62) / 2;
+  const lap = frac > 1 ? Math.min(1, frac - 1) : Math.min(1, frac);
+  const end = lap * 2 * Math.PI;
+  const step = (half + width / 2 + 1) / r;       // clear of the round cap
+  const fits = frac > 1 || end * r >= 2 * half + width;
+  let at = fits ? end - step : end + step;
+  // Just past 100% the spot behind the end straddles the white tick at the top;
+  // it goes just before the tick instead.
+  const clear = (half + 2) / r;
+  if (frac > 1 && Math.abs(at) < clear) at = -clear;
+  const deg = ((at * 180) / Math.PI + 360) % 360;
+  const upright = deg > 90 && deg < 270 ? deg + 180 : deg;
+  return {
+    text,
+    on: fits,
+    x: fixed(centre + r * Math.sin(at)),
+    y: fixed(centre - r * Math.cos(at)),
+    rotate: fixed(upright % 360),
+  };
+}
+
 /**
  * The four rings as an <svg> string.
  * `values` maps each key to { value, target }; a missing key draws a track only.
@@ -103,6 +137,7 @@ export function svg(values, { kind = 'big', label = '' } = {}) {
   const { size, width } = dims;
   const c = size / 2;
   const parts = [];
+  const labels = [];
 
   KEYS.forEach((key, i) => {
     const r = fixed(radius(i, dims));
@@ -125,9 +160,16 @@ export function svg(values, { kind = 'big', label = '' } = {}) {
         `<line class="ring-tick" x1="${a.tick.x1}" y1="${c}" x2="${a.tick.x2}" y2="${c}" stroke-width="${fixed(tick)}"/>`,
       );
     }
+    // The share at a glance, on the big rings only: the small ones are too thin to hold it.
+    const pct = kind === 'big' && pctLabel({ value: v.value, target: v.target, r, width, centre: c });
+    if (pct) {
+      labels.push(`<text class="ring-pct ${ring}${pct.on ? '' : ' is-off'}" x="${pct.x}" y="${pct.y}" `
+        + `transform="rotate(${pct.rotate} ${pct.x} ${pct.y})" font-size="${PCT_FONT}">${pct.text}</text>`);
+    }
   });
 
   const role = label ? `role="img" aria-label="${label.replace(/[<>&"]/g, '')}"` : 'aria-hidden="true"';
   return `<svg class="rings rings-${kind}" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" ${role}>`
-    + `<g transform="rotate(-90 ${c} ${c})" fill="none" stroke-linecap="round">${parts.join('')}</g></svg>`;
+    + `<g transform="rotate(-90 ${c} ${c})" fill="none" stroke-linecap="round">${parts.join('')}</g>`
+    + `${labels.length ? `<g aria-hidden="true">${labels.join('')}</g>` : ''}</svg>`;
 }
