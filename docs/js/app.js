@@ -1181,10 +1181,14 @@ Alpine.store('ui', {
   /** The tabs that show, in order. */
   get statsTabs() { return this.statsTabOrder.filter((t) => !t.hidden); },
 
-  /** The tab on screen: the chosen one while it is showing, else the first. */
+  /**
+   * The tab on screen: the chosen one while it is showing, else Body — what
+   * Stats is opened for most — else the first that shows.
+   */
   get statsActive() {
     const keys = this.statsTabs.map((t) => t.key);
-    return keys.includes(this.statsTab) ? this.statsTab : keys[0];
+    if (keys.includes(this.statsTab)) return this.statsTab;
+    return keys.includes('body') ? 'body' : keys[0];
   },
 
   setStatsTab(key) { this.statsTab = key; },
@@ -4340,6 +4344,7 @@ Alpine.data('trainPage', () => ({
 
   detail: null,   // { exerciseId, name, exercise }
   detailMotion: null,   // { url, credit } of the looping clip, see motion.js
+  platesSaving: null,   // the last plate-setup save, see setDetailPlates
 
   openExercise(exerciseId, name) {
     const detail = {
@@ -4384,15 +4389,33 @@ Alpine.data('trainPage', () => ({
     return { ...setup, usual };
   },
 
-  async setDetailPlates(changes) {
-    await workout.setPlateSetup(this.detail.exercise, changes, this.email, this.data.exerciseNotes);
-    await Alpine.store('data').refreshTraining();
+  /**
+   * One save at a time, each after the last has been read back. The starting
+   * weight saves on every keystroke, and the first save for an exercise creates
+   * your row: saves that overlapped would each see no row yet and create one.
+   * The exercise is taken now, because the sheet may be swiped shut before
+   * this save's turn comes.
+   */
+  setDetailPlates(changes) {
+    const exercise = this.detail.exercise;
+    const save = async () => {
+      await workout.setPlateSetup(exercise, changes, this.email, this.data.exerciseNotes);
+      await Alpine.store('data').refreshTraining();
+    };
+    this.platesSaving = (this.platesSaving ?? Promise.resolve()).then(save, save);
+    return this.platesSaving;
   },
 
-  async setDetailStart(value) {
+  /**
+   * Saved as it is typed, not on change: swiping the sheet away never takes
+   * focus off the box, so a change event never came and the number was lost.
+   * While typing, a number that isn't one yet is skipped without a word; the
+   * change event, when it does come, says what was wrong.
+   */
+  async setDetailStart(value, { typing = false } = {}) {
     const lb = workout.cleanStartWeight(value);
     if (lb === undefined) {
-      Alpine.store('ui').flash('Starting weight is 0 to 500 lb');
+      if (!typing) Alpine.store('ui').flash('Starting weight is 0 to 500 lb');
       return;
     }
     await this.setDetailPlates({ start_weight_lb: lb });

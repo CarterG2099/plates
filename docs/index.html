@@ -2105,8 +2105,13 @@
                 </label>
                 <div class="field" x-show="detailPlates.loadsPlates">
                   <label for="ex-start">Starting weight, lb</label>
+                  <!-- Saved as you type, so swiping the sheet shut keeps it. While
+                       the box has focus it keeps what you typed: written back from
+                       the save, "2." became "2" and a box cleared to retype
+                       filled straight back in with the default. -->
                   <input id="ex-start" type="number" inputmode="decimal" step="any" min="0" max="500"
-                         :value="detailPlates.startLb"
+                         :value="$el === document.activeElement ? $el.value : detailPlates.startLb"
+                         @input="setDetailStart($event.target.value, { typing: true })"
                          @change="setDetailStart($event.target.value)">
                 </div>
                 <button class="btn btn-ghost btn-block" x-show="detailPlates.custom"

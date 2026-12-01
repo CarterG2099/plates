@@ -158,6 +158,41 @@ test('changing it in the exercise sheet changes the chips, and reset undoes it',
   assert.deepEqual(sizes(page, SMITH, 110), ['45']);
 });
 
+test('a starting weight typed and swiped away is kept, as one row, at the last number typed', async () => {
+  const page = await train();
+  page.openExercise(BENCH.id, BENCH.name);
+  // Keystrokes, no change event, and the sheet shut straight after: what a
+  // swipe down does. Not awaited, as Alpine doesn't await an @input handler.
+  for (const typed of ['1', '13', '135']) page.setDetailStart(typed, { typing: true });
+  page.closeExercise();
+  await page.platesSaving;
+
+  const rows = (await local.allRaw('exercise_notes')).filter((r) => r.exercise_id === BENCH.id && r.owner_email === ME);
+  assert.equal(rows.length, 1, 'the first keystroke made the row; the rest updated it');
+  assert.equal(rows[0].start_weight_lb, 135);
+  page.openExercise(BENCH.id, BENCH.name);
+  assert.equal(page.detailPlates.startLb, 135);
+});
+
+test('half-typed numbers are skipped quietly; only a finished bad one is called out', async () => {
+  const page = await train();
+  page.openExercise(SMITH.id, SMITH.name);
+  const said = [];
+  const ui = Alpine.store('ui');
+  const real = ui.flash;
+  ui.flash = (msg) => said.push(msg);
+  try {
+    await page.setDetailStart('30', { typing: true });
+    await page.setDetailStart('600', { typing: true });
+    assert.deepEqual(said, []);
+    assert.equal(page.detailPlates.startLb, 30, 'left at the last good number');
+    await page.setDetailStart('600');
+    assert.deepEqual(said, ['Starting weight is 0 to 500 lb']);
+  } finally {
+    ui.flash = real;
+  }
+});
+
 test('a machine switched on starts at the plates only until its sled is set', async () => {
   const page = await train();
   page.openExercise(LEG_CURL.id, LEG_CURL.name);
@@ -181,6 +216,7 @@ test('the sheet has the switch, the starting weight and reset, for real lifts on
   assert.match(block, /:checked="detailPlates\.loadsPlates"\s+@change="setDetailPlates\(\{ loads_plates: \$el\.checked \}\)"/);
   assert.match(block, /x-text="detailPlates\.usual"/);
   assert.match(block, /<div class="field" x-show="detailPlates\.loadsPlates">/);
-  assert.match(block, /:value="detailPlates\.startLb"\s+@change="setDetailStart\(\$event\.target\.value\)"/);
+  // Saved as typed, and the box keeps what is being typed while it has focus.
+  assert.match(block, /:value="\$el === document\.activeElement \? \$el\.value : detailPlates\.startLb"\s+@input="setDetailStart\(\$event\.target\.value, \{ typing: true \}\)"\s+@change="setDetailStart\(\$event\.target\.value\)"/);
   assert.match(html.slice(at, at + 2000), /x-show="detailPlates\.custom"\s+@click="resetDetailPlates\(\)">Reset to default/);
 });

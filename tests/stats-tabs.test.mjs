@@ -35,16 +35,27 @@ test('a saved arrangement can never hide every tab', () => {
   assert.deepEqual(stats.normaliseStatsTabs({ hidden: ['body', 'nope', 'body'] }).hidden, ['body']);
 });
 
-test('the first showing tab is on screen until another is picked', () => {
+test('Stats opens on Body, wherever it sits, until another tab is picked', () => {
   reset();
-  assert.equal(ui().statsActive, 'food');
+  assert.equal(ui().statsActive, 'body');
+  ui().moveStatsTab('body', 3);
+  assert.equal(ui().statsActive, 'body', 'still Body when it is last');
   ui().setStatsTab('training');
   assert.equal(ui().statsActive, 'training');
+});
+
+test('with Body hidden, Stats opens on the first tab that shows', () => {
+  reset();
+  ui().toggleStatsTab('body');
+  assert.equal(ui().statsActive, 'food');
+  ui().toggleStatsTab('body');
 });
 
 test('swiping moves one tab and reports the ends so the app can carry on', () => {
   reset();
   assert.equal(ui().shiftStatsTab(1), true);
+  assert.equal(ui().statsActive, 'training');
+  assert.equal(ui().shiftStatsTab(-1), true);
   assert.equal(ui().statsActive, 'body');
   assert.equal(ui().shiftStatsTab(-1), true);
   assert.equal(ui().shiftStatsTab(-1), false, 'nothing before Food');
