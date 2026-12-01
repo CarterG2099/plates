@@ -307,72 +307,18 @@
 
 .figure-pair svg { width: 100%; height: auto; display: block; }
 
-/* The drawing stands in for the pair rather than sitting over it: it is square
-   and the pair is wide, so a contained overlay would letterbox and leak the
-   figures around its edges. Static, not absolute, overriding .art below. */
-.figure-pair .art {
-  position: static;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 1;
-  max-width: 320px;
-  margin: 0 auto;
-}
-
-/* Set by the image's own onload, so the pair only disappears once there is
-   something to replace it with. */
-.figure-pair.has-art svg { display: none; }
-
-/* The second position sits exactly over the first and the two swap on a slow
-   loop: a second and a half on each, with a short fade between. Absolute rather
-   than a shared grid cell so it takes no space before it loads — an exercise
-   with one drawing lays out precisely as it did. Centred with inset + auto
-   margins, which lands on the same spot as the grid centres the first. */
-.figure-pair { position: relative; }
-.figure-pair .art-2 {
-  position: absolute;
-  inset: 0;
-  margin: auto;
-  opacity: 0;
-}
-.figure-pair.has-art.has-art-2 .art-2 { animation: art-swap 3s infinite; }
-
-@keyframes art-swap {
-  0%, 40%  { opacity: 0; }
-  50%, 90% { opacity: 1; }
-  100%     { opacity: 0; }
-}
-
-/* Under reduced motion the first drawing stands alone, as it always has. */
-@media (prefers-reduced-motion: reduce) {
-  .figure-pair.has-art.has-art-2 .art-2 { animation: none; }
-}
-
-/* The looping clip, in the drawing's place and at the drawing's width. The clips
-   are cut on white, so they sit on a white card rather than pretending to be
-   part of the dark sheet. */
+/* The looping clip, in the figures' place. Each clip is cropped to its own
+   figure, so they differ in shape: a square card, the clip fitted inside it, on
+   the white they were cut from. */
 .motion {
   display: block;
   width: 100%;
   max-width: 320px;
-  aspect-ratio: 540 / 492;
+  aspect-ratio: 1;
   margin: 0 auto;
   background: #fff;
   border-radius: var(--radius-md);
-  object-fit: cover;
-}
-
-/* Gym visual's clips are square; cropping them to Hevy's shape cut off feet
-   and plates. */
-.motion.square { aspect-ratio: 1; }
-
-.motion-wrap { margin: 0; }
-
-.motion-credit {
-  margin-top: var(--space-1);
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  object-fit: contain;
 }
 
 /* ---- sheet furniture ------------------------------------------------------- */
@@ -556,8 +502,9 @@
 
 .btn.is-busy { opacity: .6; }
 
-/* The generated drawing, laid over the figure it replaces. If the file isn't
-   there the <img> removes itself and the figure underneath is what shows. */
+/* The still from the exercise's clip, laid over the figure it replaces. White,
+   because the clips are cut on white and a dark letterbox round them looked
+   like a gap. */
 .thumb, .figure { position: relative; }
 
 .art {
@@ -566,6 +513,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  background: #fff;
   border-radius: inherit;
 }
 

@@ -2045,19 +2045,16 @@
               </div>
 
               <div class="detail-top">
-                <!-- The clip replaces the drawing once it has loaded; until then,
-                     and whenever there is no clip, the drawing is what shows. -->
+                <!-- The clip replaces the figure once it has loaded; until then,
+                     and whenever there is no clip, the figure is what shows. -->
                 <div class="figure-pair" x-show="!detailMotion"
                      x-html="muscleMapPair(detail.exerciseId, detail.name)"></div>
                 <!-- x-if, not x-show: a hidden <video> keeps decoding the last
                      clip when you move straight on to an exercise without one. -->
                 <template x-if="detailMotion">
-                  <figure class="motion-wrap">
-                    <video class="motion" :class="{ square: detailMotion?.credit }" :src="detailMotion?.url"
-                           autoplay muted loop playsinline disablepictureinpicture
-                           aria-hidden="true"></video>
-                    <figcaption class="motion-credit" x-show="detailMotion?.credit" x-text="detailMotion?.credit"></figcaption>
-                  </figure>
+                  <video class="motion" :src="detailMotion"
+                         autoplay muted loop playsinline disablepictureinpicture
+                         aria-hidden="true"></video>
                 </template>
 
                 <div class="how" x-data="{ open: false }">

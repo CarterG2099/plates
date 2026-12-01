@@ -23,7 +23,7 @@ import * as e2ee from './e2ee.js';
 import * as camera from './camera.js';
 import * as workout from './workout.js';
 import { importHevy } from './import-hevy.js';
-import { exerciseArt, exerciseArtPair } from './muscle-map.js';
+import { exerciseArt, muscleMap as figureFor } from './muscle-map.js';
 import * as motion from './motion.js';
 import { backStack, topBackdrop } from './back.js';
 import * as stats from './stats.js';
@@ -530,6 +530,7 @@ Alpine.store('auth', {
       Alpine.store('data').refreshTraining();
       this.verify();                       // deliberately not awaited
       Alpine.store('data').refreshApiFoods();   // upkeep, also not awaited
+      Alpine.store('data').refreshThumbs();     // pictures for the exercise lists
 
       // A granted permission is not a subscription. Re-establishing it here
       // rather than only from the reminders toggle, because the toggle lives
@@ -599,6 +600,7 @@ Alpine.store('auth', {
       sync.start();
       Alpine.store('data').refreshTraining();
       Alpine.store('data').refreshApiFoods();
+      Alpine.store('data').refreshThumbs();
     } else {
       writeMembership(null);
     }
@@ -708,6 +710,7 @@ Alpine.store('data', {
   ready: false,
   version: 0,        // the food half — see snapshot()
   trainVersion: 0,   // the training half — see snapshotTraining()
+  thumbsVersion: 0,  // bumped when the exercise stills arrive, see motion.js
   goals: [],
   foods: [],
   log: [],
@@ -721,6 +724,10 @@ Alpine.store('data', {
   sessionSets: [],
 
   /** What Today needs: small, and read first so the app paints immediately. */
+  refreshThumbs() {
+    return motion.loadThumbs(() => { this.thumbsVersion++; });
+  },
+
   async refreshCore() {
     const [goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
       mealPlans, shoppingItems, walmartItems, messageRows, reactionRows] = await Promise.all([
@@ -4343,7 +4350,7 @@ Alpine.data('trainPage', () => ({
   // ---- exercise history ----------------------------------------------------
 
   detail: null,   // { exerciseId, name, exercise }
-  detailMotion: null,   // { url, credit } of the looping clip, see motion.js
+  detailMotion: null,   // object URL of the looping clip, see motion.js
   noteSaving: null,   // the last save of your exercise_notes row, see queueNoteSave
 
   openExercise(exerciseId, name) {
@@ -4355,11 +4362,11 @@ Alpine.data('trainPage', () => ({
     this.detail = detail;
     this.detailMotion = null;
     this.progressHover = null;
-    // The drawing shows at once; the clip replaces it when it arrives, but only
+    // The figure shows at once; the clip replaces it when it arrives, but only
     // if the same exercise is still the one open. Compared by id because Alpine
     // hands `this.detail` back as a reactive proxy, never the object assigned.
-    motion.motionUrl(detail.exercise.name || name).then((clip) => {
-      if (this.detail?.exerciseId === exerciseId) this.detailMotion = clip;
+    motion.motionUrl(detail.exercise.name || name).then((url) => {
+      if (this.detail?.exerciseId === exerciseId) this.detailMotion = url;
     });
   },
 
@@ -4713,19 +4720,20 @@ Alpine.data('trainPage', () => ({
   },
 
   // ---- muscle map ----------------------------------------------------------
-  // A drawn figure with the worked muscle lit, instead of a photographed
-  // demonstration. Consistent across every exercise, offline, no licence
-  // attached — and it matches the app rather than looking like stock imagery.
+  // A still from the exercise's clip, over a drawn figure with the worked muscle
+  // lit for the exercises without one.
 
   exerciseById(id) { return this.data.exercises.find((e) => e.id === id) ?? null; },
 
   muscleMap(exerciseId, name) {
-    return exerciseArt(this.exerciseById(exerciseId), name);
+    Alpine.store('data').thumbsVersion;   // read so the lists redraw when the stills land
+    const exercise = this.exerciseById(exerciseId);
+    return exerciseArt(exercise, name, motion.thumbUrl(exercise?.name || name));
   },
 
-  /** The drawing for the detail sheet, or front and back together without one. */
+  /** Front and back together, for the detail sheet until its clip arrives. */
   muscleMapPair(exerciseId, name) {
-    return exerciseArtPair(this.exerciseById(exerciseId), name);
+    return figureFor(this.exerciseById(exerciseId), name, { both: true });
   },
 
   /** Written form cues. The figure says which muscle; these say how. */

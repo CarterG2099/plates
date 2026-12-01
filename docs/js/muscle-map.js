@@ -270,71 +270,26 @@ function figure(view, litKey) {
  * @param {object} [opts] { both: render front and back side by side }
  */
 /**
- * The filename an exercise's drawing would have.
- *
- * Derived from the name rather than stored, so dropping a PNG into
- * docs/img/exercises/ is the whole install step — no upload, no database write,
- * nothing to keep in sync.
+ * The name an exercise's clip and still are filed under in the motion bucket.
+ * Derived from the name rather than stored, so adding one is an upload and
+ * nothing else.
  */
 export function artSlug(name) {
   return String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
 /**
- * A drawing if one exists, the figure if not.
+ * The still from the exercise's clip when there is one, over the figure.
  *
- * Both are rendered and the image sits on top; if the file 404s it removes
- * itself and the figure underneath shows through. That avoids asking the server
- * whether 111 files exist to answer a question a failed load answers for free,
- * and avoids escaping a whole SVG into an onerror attribute, which is where the
- * first attempt at this went wrong.
+ * The figure is always rendered underneath, so an exercise without a clip, or a
+ * phone that hasn't got the stills yet, still shows which muscle works. The
+ * still is an object URL from motion.js, already decoded into memory, so the
+ * sync decode paints it in the same frame as the figure.
  */
-export function exerciseArt(exercise, name = '') {
-  const slug = artSlug(exercise?.name || name);
+export function exerciseArt(exercise, name = '', still = null) {
   const figure = muscleMap(exercise, name);
-  if (!slug) return figure;
-
-  // The 128px thumbnail, decoded synchronously and never lazy. These lists
-  // re-render on every data change and x-html rebuilds the <img> each time, so
-  // a lazy 512px image meant the grey figure repeatedly won the race and the
-  // drawing popped in late. The thumbnails are ~13KB, pre-warmed by the service
-  // worker, and a sync decode of a cached image paints in the same frame as the
-  // figure it covers.
-  return `${figure}<img class="art" alt="" decoding="sync"`
-    + ` src="/img/exercises/t/${slug}.png" onerror="this.remove()">`;
-}
-
-/**
- * The same swap for the detail sheet's front/back pair.
- *
- * Overlaying is wrong here: the pair is a wide canvas and the drawing is square,
- * so a contained image letterboxes and the figures show around its edges. So the
- * drawing announces itself on load instead, and CSS hides the pair — the failure
- * direction still costs nothing, because an image that never loads never fires.
- *
- * The pair is replaced rather than joined by the drawing. Both say which muscle
- * works, and the drawing says it about this exercise specifically.
- */
-export function exerciseArtPair(exercise, name = '') {
-  const slug = artSlug(exercise?.name || name);
-  const figure = muscleMap(exercise, name, { both: true });
-  if (!slug) return figure;
-
-  // Full size here — the detail sheet renders it at ~150px — but not lazy:
-  // the sheet is already on screen when this renders, so deferring only delays
-  // the swap from figures to drawing.
-  //
-  // The other end of the movement, when it has been drawn. CSS alternates the
-  // two, so a start frame and an end frame read as the exercise being done —
-  // which one frame at the recognisable position never quite did. Same
-  // load-or-vanish contract as the first: no file, no class, and the sheet
-  // looks exactly as it did with one drawing.
-  return `${figure}<img class="art" alt="" decoding="async"`
-    + ` src="/img/exercises/${slug}.png"`
-    + ` onload="this.parentElement.classList.add('has-art')" onerror="this.remove()">`
-    + `<img class="art art-2" alt="" decoding="async"`
-    + ` src="/img/exercises/${slug}-2.png"`
-    + ` onload="this.parentElement.classList.add('has-art-2')" onerror="this.remove()">`;
+  if (!still) return figure;
+  return `${figure}<img class="art" alt="" decoding="sync" src="${still}">`;
 }
 
 export function muscleMap(exercise, name = '', { both: pair = false } = {}) {
