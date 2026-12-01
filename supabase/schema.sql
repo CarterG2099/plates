@@ -656,6 +656,8 @@ create policy day_marks_delete on plates.day_marks
 -- them. 2MB cap: a clip is one loop at 540px, 40-520KB.
 -- Since 2026-12-01 it also holds thumbs.json, a 128px still of every clip in one
 -- file, which the exercise lists use as their pictures.
+-- And `<slug>.gv.mp4`: Gym visual's animations, 180px with their credit, for the
+-- few exercises Hevy has none for.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('plates-exercise-motion', 'plates-exercise-motion', false, 2097152, array['video/mp4', 'application/json'])
 on conflict (id) do update set allowed_mime_types = excluded.allowed_mime_types;

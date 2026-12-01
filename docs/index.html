@@ -2051,10 +2051,15 @@
                      x-html="muscleMapPair(detail.exerciseId, detail.name)"></div>
                 <!-- x-if, not x-show: a hidden <video> keeps decoding the last
                      clip when you move straight on to an exercise without one. -->
+                <!-- Null-safe throughout: closing the sheet runs these once more
+                     after the clip is cleared, before the x-if removes them. -->
                 <template x-if="detailMotion">
-                  <video class="motion" :src="detailMotion"
-                         autoplay muted loop playsinline disablepictureinpicture
-                         aria-hidden="true"></video>
+                  <figure class="motion-wrap">
+                    <video class="motion" :src="detailMotion?.url"
+                           autoplay muted loop playsinline disablepictureinpicture
+                           aria-hidden="true"></video>
+                    <figcaption class="motion-credit" x-show="detailMotion?.credit" x-text="detailMotion?.credit"></figcaption>
+                  </figure>
                 </template>
 
                 <div class="how" x-data="{ open: false }">

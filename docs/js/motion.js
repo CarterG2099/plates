@@ -6,6 +6,10 @@
  * members-only bucket and never in this public repo:
  *
  *   <slug>.mp4    one loop of the animation, cropped to the figure, 540px
+ *   <slug>.gv.mp4 Gym visual's animation, for the few exercises Hevy has no
+ *                 clip for: the same style, but 180px, as Gym visual's terms
+ *                 allow, and shown with the credit they require. No still in
+ *                 the lists, so the credit never has to squeeze in there.
  *   thumbs.json   { slug: base64 JPEG } — a 128px still for every clip, in one
  *                 file so a list of 450 exercises costs one download, not 450
  *
@@ -22,6 +26,7 @@ import { artSlug } from './muscle-map.js';
 export const BUCKET = 'plates-exercise-motion';
 export const THUMBS = 'thumbs.json';
 export const STORE = 'plates-motion';
+export const GYM_VISUAL = '© Gym visual — gymvisual.com';
 
 // Cache Storage wants a URL for a key. Never fetched: nothing serves /motion/.
 const key = (path) => `/motion/${path}`;
@@ -51,39 +56,46 @@ function inBucket() {
   return listing;
 }
 
-// slug → Promise<object URL | null>. Misses are remembered too: an exercise
-// without a clip should cost nothing after the first look.
+// slug → Promise<{ url, credit } | null>. Misses are remembered too: an
+// exercise without a clip should cost nothing after the first look.
 const clips = new Map();
 
-/** The clip for an exercise as a playable URL, or null. */
+const credited = (path, url) => ({ url, credit: path.endsWith('.gv.mp4') ? GYM_VISUAL : null });
+
+/** The clip for an exercise — a playable URL and the credit it needs — or null. */
 export function motionUrl(name) {
   const slug = artSlug(name);
   if (!slug) return Promise.resolve(null);
   if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return Promise.resolve(null);
 
   if (!clips.has(slug)) {
-    const path = `${slug}.mp4`;
+    // Hevy's first; Gym visual's only where Hevy has none.
+    const paths = [`${slug}.mp4`, `${slug}.gv.mp4`];
     let settled = true;
     const pending = (async () => {
-      const saved = await (await store())?.match(key(path));
-      if (saved) return URL.createObjectURL(await saved.blob());
+      const cache = await store();
+      for (const path of paths) {
+        const saved = await cache?.match(key(path));
+        if (saved) return credited(path, URL.createObjectURL(await saved.blob()));
+      }
 
       if (!navigator.onLine) { settled = false; return null; }
       const names = await inBucket();
       if (!names) { settled = false; return null; }
-      if (!names.has(path)) return null;
+      const path = paths.find((p) => names.has(p));
+      if (!path) return null;
 
       const { data, error } = await supabase.storage.from(BUCKET).download(path);
       if (error || !data) { settled = false; return null; }
-      await (await store())?.put(key(path), new Response(data, { headers: { 'Content-Type': 'video/mp4' } }));
-      return URL.createObjectURL(data);
+      await cache?.put(key(path), new Response(data, { headers: { 'Content-Type': 'video/mp4' } }));
+      return credited(path, URL.createObjectURL(data));
     })()
       .catch(() => { settled = false; return null; })
-      .then((url) => {
+      .then((clip) => {
         // Only a definite answer stays cached; offline or a failed request is
         // asked again next time.
-        if (url === null && !settled) clips.delete(slug);
-        return url;
+        if (clip === null && !settled) clips.delete(slug);
+        return clip;
       });
     clips.set(slug, pending);
   }

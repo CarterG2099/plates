@@ -1,8 +1,8 @@
 /**
  * The looping exercise clips, and the stills the exercise lists show.
  *
- * Hevy's artwork, so they come from a members-only bucket and never from the
- * public repo. Everything that is not a clip — no file, no network, reduced
+ * Hevy's artwork, and for a few exercises Gym visual's, so they come from a
+ * members-only bucket and never from the public repo. Everything that is not a clip — no file, no network, reduced
  * motion — has to come back as null so the sheet keeps its figure. A clip
  * played once and the stills are kept on the phone for the gym's bad signal.
  */
@@ -70,12 +70,13 @@ function stubBucket(files, { listFails = false, tags = {} } = {}) {
 
 // ---- clips -------------------------------------------------------------------
 
-test('a clip comes back as a playable URL, from the private bucket, named by slug', async () => {
+test('a Hevy clip comes back as a playable URL with no credit, from the private bucket, named by slug', async () => {
   const motion = await fresh();
   const bucket = stubBucket({ 'seated-incline-curl-dumbbell.mp4': 'mp4 bytes' });
   try {
-    const url = await motion.motionUrl('Seated Incline Curl (Dumbbell)');
-    assert.match(url, /^blob:/);
+    const clip = await motion.motionUrl('Seated Incline Curl (Dumbbell)');
+    assert.match(clip.url, /^blob:/);
+    assert.equal(clip.credit, null);
     assert.ok(bucket.calls.every((c) => c.bucket === 'plates-exercise-motion'));
     assert.deepEqual(bucket.downloads(), ['seated-incline-curl-dumbbell.mp4']);
   } finally {
@@ -83,14 +84,44 @@ test('a clip comes back as a playable URL, from the private bucket, named by slu
   }
 });
 
-test('only Hevy\'s clips play: a Gym visual file left in the bucket is never asked for', async () => {
+test('where Hevy has no clip, Gym visual\'s plays, carrying its credit', async () => {
   const motion = await fresh();
-  const bucket = stubBucket({ 'zercher-squat.gv.mp4': 'gv' });
+  const bucket = stubBucket({ 'pin-press.gv.mp4': 'gv' });
   try {
-    assert.equal(await motion.motionUrl('Zercher Squat'), null);
-    assert.deepEqual(bucket.downloads(), []);
+    const clip = await motion.motionUrl('Pin Press');
+    assert.match(clip.url, /^blob:/);
+    assert.equal(clip.credit, '© Gym visual — gymvisual.com');
+    assert.deepEqual(bucket.downloads(), ['pin-press.gv.mp4']);
   } finally {
     bucket.restore();
+  }
+});
+
+test('when both exist, Hevy\'s is the one shown', async () => {
+  const motion = await fresh();
+  const bucket = stubBucket({ 'face-pull.mp4': 'hevy', 'face-pull.gv.mp4': 'gv' });
+  try {
+    const clip = await motion.motionUrl('Face Pull');
+    assert.equal(clip.credit, null);
+    assert.deepEqual(bucket.downloads(), ['face-pull.mp4']);
+  } finally {
+    bucket.restore();
+  }
+});
+
+test('a saved Gym visual clip keeps its credit offline', async () => {
+  const caches = fakeCaches();
+  const bucket = stubBucket({ 'pin-press.gv.mp4': 'gv' });
+  try {
+    await (await fresh()).motionUrl('Pin Press');
+    navigator.onLine = false;
+    const clip = await (await fresh()).motionUrl('Pin Press');
+    assert.match(clip.url, /^blob:/);
+    assert.equal(clip.credit, '© Gym visual — gymvisual.com');
+  } finally {
+    navigator.onLine = true;
+    bucket.restore();
+    caches.restore();
   }
 });
 
@@ -114,7 +145,7 @@ test('a clip is downloaded once however often the sheet opens', async () => {
   try {
     const first = await motion.motionUrl('Face Pull');
     const second = await motion.motionUrl('Face Pull');
-    assert.equal(first, second);
+    assert.equal(first.url, second.url);
     assert.deepEqual(bucket.downloads(), ['face-pull.mp4']);
   } finally {
     bucket.restore();
@@ -125,15 +156,15 @@ test('a clip played once plays again offline, in a later session', async () => {
   const caches = fakeCaches();
   const bucket = stubBucket({ 'lat-pulldown.mp4': 'clip bytes' });
   try {
-    assert.match(await (await fresh()).motionUrl('Lat Pulldown'), /^blob:/);
+    assert.match((await (await fresh()).motionUrl('Lat Pulldown')).url, /^blob:/);
     const saved = caches.byName.get('plates-motion').entries.get('/motion/lat-pulldown.mp4');
     assert.equal(await saved.clone().text(), 'clip bytes');
     assert.equal(saved.headers.get('Content-Type'), 'video/mp4');
 
     navigator.onLine = false;
     const later = await fresh();
-    const url = await later.motionUrl('Lat Pulldown');
-    assert.match(url, /^blob:/);
+    const clip = await later.motionUrl('Lat Pulldown');
+    assert.match(clip.url, /^blob:/);
     assert.equal(bucket.lists(), 1, 'the second session asked the bucket nothing');
     assert.deepEqual(bucket.downloads(), ['lat-pulldown.mp4']);
   } finally {
@@ -153,7 +184,7 @@ test('a listing that fails is asked again, not taken to mean there are no clips'
   }
   bucket = stubBucket({ 'shrug.mp4': 'x' });
   try {
-    assert.match(await motion.motionUrl('Shrug'), /^blob:/);
+    assert.match((await motion.motionUrl('Shrug')).url, /^blob:/);
   } finally {
     bucket.restore();
   }
@@ -170,7 +201,7 @@ test('offline with nothing saved asks nothing, and does not remember a miss', as
     navigator.onLine = true;
   }
   try {
-    assert.match(await motion.motionUrl('Shrug'), /^blob:/, 'back online, the clip loads');
+    assert.match((await motion.motionUrl('Shrug')).url, /^blob:/, 'back online, the clip loads');
   } finally {
     bucket.restore();
   }
@@ -203,7 +234,7 @@ test('a storage failure is null, not a thrown error in the sheet, and is asked a
   }
   const bucket = stubBucket({ 'hip-thrust.mp4': 'x' });
   try {
-    assert.match(await motion.motionUrl('Hip Thrust'), /^blob:/);
+    assert.match((await motion.motionUrl('Hip Thrust')).url, /^blob:/);
   } finally {
     bucket.restore();
   }
@@ -298,17 +329,20 @@ test('a broken stills file leaves the figures, not an error', async () => {
 
 // ---- wiring ------------------------------------------------------------------
 
-test('the sheet shows the clip in the figures\' place, muted and looping, fitted whole', async () => {
+test('the sheet shows the clip in the figures\' place, muted and looping, fitted whole, with any credit', async () => {
   const html = await source('../docs/index.html');
   assert.match(html, /class="figure-pair" x-show="!detailMotion"/);
   // Mounted only while there is a clip: a merely hidden player kept decoding the
   // previous exercise's loop.
-  assert.match(html, /<template x-if="detailMotion">\s*<video class="motion"/);
+  assert.match(html, /<template x-if="detailMotion">\s*<figure class="motion-wrap">\s*<video class="motion"/);
   const video = html.match(/<video class="motion"[^>]*>/s)?.[0] ?? '';
-  for (const attr of [':src="detailMotion"', 'autoplay', 'muted', 'loop', 'playsinline']) {
+  // Null-safe: closing the sheet runs these once more after the clip is cleared.
+  for (const attr of [':src="detailMotion?.url"', 'autoplay', 'muted', 'loop', 'playsinline']) {
     assert.ok(video.includes(attr), `video is missing ${attr}`);
   }
-  assert.doesNotMatch(html, /credit/);
+  assert.match(html, /<figcaption class="motion-credit" x-show="detailMotion\?\.credit" x-text="detailMotion\?\.credit">/);
+  const block = html.slice(html.indexOf('<template x-if="detailMotion">'), html.indexOf('</figure>', html.indexOf('<template x-if="detailMotion">')));
+  assert.doesNotMatch(block, /detailMotion\.\w/);
   // Each clip is cropped to its own figure: cover would cut the wide ones.
   const css = await source('../docs/css/components.css');
   const rule = css.match(/\n\.motion \{[^}]*\}/)?.[0] ?? '';
@@ -321,7 +355,7 @@ test('opening a sheet asks for its clip and drops a late answer for a closed one
   assert.match(app, /motion\.motionUrl\(detail\.exercise\.name \|\| name\)/);
   // Not `this.detail === detail`: Alpine returns a reactive proxy, so identity
   // never holds and every clip was silently dropped. Caught in the browser.
-  assert.match(app, /if \(this\.detail\?\.exerciseId === exerciseId\) this\.detailMotion = url;/);
+  assert.match(app, /if \(this\.detail\?\.exerciseId === exerciseId\) this\.detailMotion = clip;/);
   assert.doesNotMatch(app, /this\.detail === detail/);
 });
 
