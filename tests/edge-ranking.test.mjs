@@ -365,6 +365,11 @@ test('a USDA food maps every nutrient the label can print', () => {
       { nutrientId: 1089, value: 4 },     // iron
       { nutrientId: 1092, value: 300 },   // potassium
       { nutrientId: 1114, value: 2 },     // vitamin D
+      { nutrientId: 1106, value: 300 },   // vitamin A, RAE
+      { nutrientId: 1162, value: 20 },    // vitamin C
+      { nutrientId: 1178, value: 2 },     // B12
+      { nutrientId: 1090, value: 100 },   // magnesium
+      { nutrientId: 1095, value: 5 },     // zinc
     ],
   };
 
@@ -380,6 +385,25 @@ test('a USDA food maps every nutrient the label can print', () => {
   assert.equal(draft.iron_mg, 1.2);
   assert.equal(draft.potassium_mg, 90);
   assert.equal(draft.vitamin_d_mcg, 0.6);
+  assert.equal(draft.vitamin_a_mcg, 90);
+  assert.equal(draft.vitamin_c_mg, 6);
+  assert.equal(draft.vitamin_b12_mcg, 0.6);
+  assert.equal(draft.magnesium_mg, 30);
+  assert.equal(draft.zinc_mg, 1.5);
+});
+
+test('USDA reports the new five by nutrient number too', () => {
+  const { draft } = r.toDraft({
+    fdcId: 4, description: 'By number', dataType: 'Branded',
+    foodNutrients: [
+      { nutrientNumber: '208', value: 100 },
+      { nutrientNumber: '320', value: 50 }, { nutrientNumber: '401', value: 4 },
+      { nutrientNumber: '418', value: 0.5 }, { nutrientNumber: '304', value: 25 },
+      { nutrientNumber: '309', value: 1.1 },
+    ],
+  });
+  assert.deepEqual([draft.vitamin_a_mcg, draft.vitamin_c_mg, draft.vitamin_b12_mcg, draft.magnesium_mg, draft.zinc_mg],
+    [50, 4, 0.5, 25, 1.1]);
 });
 
 test('a nutrient USDA does not publish stays null, not zero', () => {

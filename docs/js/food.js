@@ -26,6 +26,7 @@ export const MACROS = [
   'saturated_fat_g', 'trans_fat_g', 'cholesterol_mg',
   'sugars_g', 'added_sugars_g',
   'vitamin_d_mcg', 'calcium_mg', 'iron_mg', 'potassium_mg',
+  'vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_b12_mcg', 'magnesium_mg', 'zinc_mg',
 ];
 
 /**
@@ -56,6 +57,13 @@ export const LABEL_MICROS = [
   { key: 'calcium_mg',    name: 'Calcium',   unit: 'mg',  dv: 1300 },
   { key: 'iron_mg',       name: 'Iron',      unit: 'mg',  dv: 18 },
   { key: 'potassium_mg',  name: 'Potassium', unit: 'mg',  dv: 4700 },
+  // Optional on a US label, so blank far more often than the four above; they
+  // print in the FDA's order for voluntary nutrients, against its daily values.
+  { key: 'vitamin_a_mcg',   name: 'Vitamin A',   unit: 'mcg', dv: 900 },
+  { key: 'vitamin_c_mg',    name: 'Vitamin C',   unit: 'mg',  dv: 90 },
+  { key: 'vitamin_b12_mcg', name: 'Vitamin B12', unit: 'mcg', dv: 2.4 },
+  { key: 'magnesium_mg',    name: 'Magnesium',   unit: 'mg',  dv: 420 },
+  { key: 'zinc_mg',         name: 'Zinc',        unit: 'mg',  dv: 11 },
 ];
 
 /**

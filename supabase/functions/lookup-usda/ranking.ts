@@ -33,6 +33,12 @@ export const NUTRIENTS: Record<string, { id: number; number: string }> = {
   potassium_mg: { id: 1092, number: "306" },
   // D2 + D3 in micrograms, which is what the label prints.
   vitamin_d_mcg: { id: 1114, number: "328" },
+  // RAE, which is what a label prints, not IU.
+  vitamin_a_mcg: { id: 1106, number: "320" },
+  vitamin_c_mg: { id: 1162, number: "401" },
+  vitamin_b12_mcg: { id: 1178, number: "418" },
+  magnesium_mg: { id: 1090, number: "304" },
+  zinc_mg: { id: 1095, number: "309" },
 };
 
 /** Everything the label can print, in the order plates.foods stores it. */
@@ -41,6 +47,7 @@ export const LABEL_NUTRIENTS = [
   "saturated_fat_g", "trans_fat_g", "cholesterol_mg",
   "sugars_g", "added_sugars_g",
   "vitamin_d_mcg", "calcium_mg", "iron_mg", "potassium_mg",
+  "vitamin_a_mcg", "vitamin_c_mg", "vitamin_b12_mcg", "magnesium_mg", "zinc_mg",
 ];
 
 export const REQUIRED = ["calories", "protein_g", "carbs_g", "fat_g"];

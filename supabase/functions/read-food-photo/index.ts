@@ -53,10 +53,24 @@ const LABEL_PROMPT =
   '{"name": string|null, "brand": string|null, "serving_text": string|null, ' +
   '"calories": number|null, "protein_g": number|null, "carbs_g": number|null, ' +
   '"fat_g": number|null, "fiber_g": number|null, "sodium_mg": number|null, ' +
+  '"saturated_fat_g": number|null, "trans_fat_g": number|null, "cholesterol_mg": number|null, ' +
+  '"sugars_g": number|null, "added_sugars_g": number|null, ' +
+  '"vitamin_d_mcg": number|null, "calcium_mg": number|null, "iron_mg": number|null, ' +
+  '"potassium_mg": number|null, "vitamin_a_mcg": number|null, "vitamin_c_mg": number|null, ' +
+  '"vitamin_b12_mcg": number|null, "magnesium_mg": number|null, "zinc_mg": number|null, ' +
   '"unreadable": boolean}\n' +
   "serving_text is the serving size exactly as printed, e.g. \"2/3 cup (55g)\".\n" +
+  "Vitamins and minerals in the units the keys name. If the panel prints one only " +
+  "as a % Daily Value, with no amount, report null rather than working an amount out.\n" +
   "Use null for any value not printed on the panel. Set unreadable to true if " +
   "this is not a nutrition label or it cannot be read.";
+
+/** Below the top six on a Nutrition Facts panel, as plates.foods stores them. */
+export const PANEL_EXTRAS = [
+  "saturated_fat_g", "trans_fat_g", "cholesterol_mg", "sugars_g", "added_sugars_g",
+  "vitamin_d_mcg", "calcium_mg", "iron_mg", "potassium_mg",
+  "vitamin_a_mcg", "vitamin_c_mg", "vitamin_b12_mcg", "magnesium_mg", "zinc_mg",
+] as const;
 
 function stripFences(s: string): string {
   return s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
@@ -164,6 +178,8 @@ Deno.serve(async (req) => {
       fat_g: num(parsed.fat_g),
       fiber_g: num(parsed.fiber_g),
       sodium_mg: num(parsed.sodium_mg),
+      // The rest of the panel, which the label on a food prints when it has it.
+      ...Object.fromEntries(PANEL_EXTRAS.map((k) => [k, num(parsed[k])])),
       source: "label_photo",
     };
 

@@ -371,3 +371,39 @@ test('a dropped parent still vets its children on the published figure', async (
   assert.equal(result.draft.sugars_g, null);
   assert.equal(result.draft.added_sugars_g, null);
 });
+
+test('vitamins A, C, B12, magnesium and zinc come across from grams into label units', async () => {
+  const { draft } = await scan({
+    product_name: 'Fortified cereal', brands: 'X',
+    serving_size: '40 g', serving_quantity: 40,
+    nutriments: {
+      'energy-kcal_100g': 375, proteins_100g: 10, carbohydrates_100g: 80, fat_100g: 2,
+      'vitamin-a_100g': 0.0006, 'vitamin-c_100g': 0.015, 'vitamin-b12_100g': 0.0000015,
+      magnesium_100g: 0.1, zinc_100g: 0.00375,
+    },
+  });
+  assert.equal(draft.vitamin_a_mcg, 240, '600 mcg per 100 g, over 40 g');
+  assert.equal(draft.vitamin_c_mg, 6);
+  assert.equal(draft.vitamin_b12_mcg, 0.6);
+  assert.equal(draft.magnesium_mg, 40);
+  assert.equal(draft.zinc_mg, 1.5);
+});
+
+test('a product that never published them leaves them null', async () => {
+  const { draft } = await scan({
+    product_name: 'Plain', brands: 'X', serving_size: '30 g', serving_quantity: 30,
+    nutriments: { 'energy-kcal_100g': 100, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 },
+  });
+  for (const k of ['vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_b12_mcg', 'magnesium_mg', 'zinc_mg']) assert.equal(draft[k], null, k);
+});
+
+test('scaled onto a serving, a line OFF never published stays blank, not zero', async () => {
+  const { draft } = await scan({
+    product_name: 'Sparse', brands: 'X', serving_size: '30 g', serving_quantity: 30,
+    nutriments: { 'energy-kcal_100g': 100, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1, calcium_100g: null },
+  });
+  for (const k of ['fiber_g', 'sodium_mg', 'cholesterol_mg', 'calcium_mg', 'iron_mg', 'potassium_mg', 'vitamin_d_mcg', 'saturated_fat_g']) {
+    assert.equal(draft[k], null, k);
+  }
+  assert.equal(draft.protein_g, 0.3, 'what was published still scales');
+});

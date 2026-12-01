@@ -209,7 +209,41 @@ test('the label prints in the order a label prints', () => {
     'carbs_g', 'fiber_g', 'sugars_g', 'added_sugars_g', 'protein_g',
   ]);
   assert.deepEqual(label.micros.map((r) => r.key),
-    ['vitamin_d_mcg', 'calcium_mg', 'iron_mg', 'potassium_mg']);
+    ['vitamin_d_mcg', 'calcium_mg', 'iron_mg', 'potassium_mg',
+      'vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_b12_mcg', 'magnesium_mg', 'zinc_mg']);
+});
+
+test('vitamins A, C, B12, magnesium and zinc print against their FDA daily values', () => {
+  const label = food.nutritionLabel({ calories: 100, vitamin_a_mcg: 450, vitamin_c_mg: 9, vitamin_b12_mcg: 1.2, magnesium_mg: 42, zinc_mg: 2.2 });
+  const shown = Object.fromEntries(label.printedMicros.map((r) => [r.key, [r.name, r.amount, r.percent]]));
+  assert.deepEqual(shown, {
+    vitamin_a_mcg: ['Vitamin A', '450mcg', 50],
+    vitamin_c_mg: ['Vitamin C', '9mg', 10],
+    vitamin_b12_mcg: ['Vitamin B12', '1.2mcg', 50],
+    magnesium_mg: ['Magnesium', '42mg', 10],
+    zinc_mg: ['Zinc', '2.2mg', 20],
+  });
+  assert.equal(label.hasDetail, true);
+});
+
+test('a day adds the new five like the rest: a gap is a gap, not a zero', () => {
+  const label = food.dayNutritionLabel([
+    { calories: 100, vitamin_c_mg: 30, zinc_mg: null },
+    { calories: 100, vitamin_c_mg: 15 },
+  ]);
+  const c = label.printedMicros.find((r) => r.key === 'vitamin_c_mg');
+  assert.equal(c.value, 45);
+  assert.equal(c.percent, 50);
+  assert.equal(label.printedMicros.some((r) => r.key === 'zinc_mg'), false, 'nobody reported zinc');
+});
+
+test('every stored nutrient has a column on both tables in the schema', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sql = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  for (const table of ['foods', 'food_log']) {
+    const body = sql.match(new RegExp(`create table if not exists plates\\.${table} \\(([\\s\\S]*?)\\n\\);`))[1];
+    for (const key of food.MACROS) assert.match(body, new RegExp(`\\n\\s+${key}\\s+numeric`), `${table}.${key}`);
+  }
 });
 
 test('percentages are of the FDA daily value, and rounded', () => {
@@ -279,6 +313,7 @@ test('MACROS is the list, and the label is drawn from it', () => {
     'saturated_fat_g', 'trans_fat_g', 'cholesterol_mg',
     'sugars_g', 'added_sugars_g',
     'vitamin_d_mcg', 'calcium_mg', 'iron_mg', 'potassium_mg',
+    'vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_b12_mcg', 'magnesium_mg', 'zinc_mg',
   ]);
 
   const printed = [...food.LABEL_ROWS, ...food.LABEL_MICROS].map((r) => r.key);

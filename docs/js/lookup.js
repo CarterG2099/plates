@@ -155,6 +155,12 @@ function toDraft(product, code) {
     iron_mg: converted(basis, 'iron', 1000, 1),
     potassium_mg: converted(basis, 'potassium', 1000),
     vitamin_d_mcg: converted(basis, 'vitamin-d', 1e6, 1),
+    // OFF holds vitamin A as grams of retinol activity, the RAE a label prints.
+    vitamin_a_mcg: converted(basis, 'vitamin-a', 1e6),
+    vitamin_c_mg: converted(basis, 'vitamin-c', 1000, 1),
+    vitamin_b12_mcg: converted(basis, 'vitamin-b12', 1e6, 2),
+    magnesium_mg: converted(basis, 'magnesium', 1000),
+    zinc_mg: converted(basis, 'zinc', 1000, 1),
     basis: basis.label,
     // Exactly what OFF sent for the serving fields. Shown in the review form
     // because three attempts at this have been made against assumed response
@@ -275,8 +281,19 @@ function servingBasis(n, size) {
 }
 
 function scale(value, factor) {
-  const v = Number(value);
-  return Number.isFinite(v) ? v * factor : null;
+  const v = finite(value);
+  return v === null ? null : v * factor;
+}
+
+/**
+ * A number, or null for anything that isn't one. Number(null) is 0, so a figure
+ * OFF never published, scaled onto a serving, used to come out as zero: a
+ * product with no calcium listed printed 0 mg calcium instead of a blank.
+ */
+function finite(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 /**
@@ -343,8 +360,8 @@ function descriptiveServing(raw) {
 }
 
 function num(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.round(n * 10) / 10 : null;
+  const n = finite(value);
+  return n === null ? null : Math.round(n * 10) / 10;
 }
 
 /** Some entries carry only kilojoules. */
@@ -362,8 +379,8 @@ function kjToKcal(kj) {
  * nothing rather than 1.8 mg. Convert first, round after.
  */
 function converted(basis, key, factor, dp = 0) {
-  const v = Number(basis.raw(key));
-  if (!Number.isFinite(v)) return null;
+  const v = finite(basis.raw(key));
+  if (v === null) return null;
 
   const f = 10 ** dp;
   return Math.round(v * factor * f) / f;
@@ -378,10 +395,7 @@ function sodiumMg(basis) {
   // basis.raw, not basis.read: read()'s 1-decimal rounding happens in grams,
   // where it is catastrophic. Nutella's 0.0428 g would round to 0.0 and report
   // 0 mg. Rounding belongs after the conversion, not before it.
-  const grams = (key) => {
-    const v = Number(basis.raw(key));
-    return Number.isFinite(v) ? v : null;
-  };
+  const grams = (key) => finite(basis.raw(key));
 
   const sodium = grams('sodium');
   if (sodium != null) return Math.round(sodium * 1000);

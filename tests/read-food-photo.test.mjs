@@ -265,3 +265,18 @@ test('the schema goes in the request when given, and not otherwise', async () =>
   assert.deepEqual(bodies[0].generationConfig.responseSchema, prompt.MEAL_SCHEMA);
   assert.equal('responseSchema' in bodies[1].generationConfig, false);
 });
+
+test('the label reader asks for the whole panel and keeps every line it read', async () => {
+  const fn = await source('../supabase/functions/read-food-photo/index.ts');
+  const food = await import('../docs/js/food.js');
+  const top = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
+  const extras = food.MACROS.filter((k) => !top.includes(k));
+  const listed = fn.match(/export const PANEL_EXTRAS = \[([\s\S]*?)\] as const;/)[1];
+  const prompt = fn.match(/const LABEL_PROMPT =([\s\S]*?);\n/)[1];
+  for (const key of extras) {
+    assert.match(listed, new RegExp(`"${key}"`), `${key} is kept from the reply`);
+    assert.match(prompt, new RegExp(`"${key}": number\\|null`), `${key} is asked for`);
+  }
+  assert.match(fn, /\.\.\.Object\.fromEntries\(PANEL_EXTRAS\.map\(\(k\) => \[k, num\(parsed\[k\]\)\]\)\),/);
+  assert.match(prompt, /only \" \+\s*"as a % Daily Value, with no amount, report null/);
+});

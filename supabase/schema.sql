@@ -113,6 +113,12 @@ create table if not exists plates.foods (
   calcium_mg      numeric,
   iron_mg         numeric,
   potassium_mg    numeric,
+  -- Optional on a label, so null even more often than the four above.
+  vitamin_a_mcg   numeric,
+  vitamin_c_mg    numeric,
+  vitamin_b12_mcg numeric,
+  magnesium_mg    numeric,
+  zinc_mg         numeric,
   source        text check (source in ('off','usda','fatsecret','manual','label_photo')),
   updated_at    timestamptz not null default now(),
   deleted_at    timestamptz
@@ -149,6 +155,12 @@ create table if not exists plates.food_log (
   calcium_mg      numeric,
   iron_mg         numeric,
   potassium_mg    numeric,
+  -- Optional on a label, so null even more often than the four above.
+  vitamin_a_mcg   numeric,
+  vitamin_c_mg    numeric,
+  vitamin_b12_mcg numeric,
+  magnesium_mg    numeric,
+  zinc_mg         numeric,
   updated_at   timestamptz not null default now(),
   deleted_at   timestamptz
 );
