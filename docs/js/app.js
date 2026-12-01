@@ -4339,7 +4339,7 @@ Alpine.data('trainPage', () => ({
   // ---- exercise history ----------------------------------------------------
 
   detail: null,   // { exerciseId, name, exercise }
-  detailMotion: null,   // object URL of the looping clip, see motion.js
+  detailMotion: null,   // { url, credit } of the looping clip, see motion.js
 
   openExercise(exerciseId, name) {
     const detail = {
@@ -4353,8 +4353,8 @@ Alpine.data('trainPage', () => ({
     // The drawing shows at once; the clip replaces it when it arrives, but only
     // if the same exercise is still the one open. Compared by id because Alpine
     // hands `this.detail` back as a reactive proxy, never the object assigned.
-    motion.motionUrl(detail.exercise.name || name).then((url) => {
-      if (this.detail?.exerciseId === exerciseId) this.detailMotion = url;
+    motion.motionUrl(detail.exercise.name || name).then((clip) => {
+      if (this.detail?.exerciseId === exerciseId) this.detailMotion = clip;
     });
   },
 

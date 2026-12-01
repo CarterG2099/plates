@@ -654,6 +654,9 @@ create policy day_marks_delete on plates.day_marks
 -- They are Hevy's artwork, so they live here, readable by members only, and never
 -- in the public repo. Every member can watch them; only an admin adds or replaces
 -- them. 2MB cap: a clip is one loop at 540px, 100-520KB.
+-- Since 2026-12-01 it also holds `<slug>.gv.mp4`: Gym visual's demonstrations,
+-- 360px, for the exercises Hevy's clips don't cover, shown with Gym visual's
+-- credit. Same reason for living here rather than in the repo.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('plates-exercise-motion', 'plates-exercise-motion', false, 2097152, array['video/mp4'])
 on conflict (id) do nothing;
