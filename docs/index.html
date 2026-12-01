@@ -2053,10 +2053,10 @@
                      clip when you move straight on to an exercise without one. -->
                 <template x-if="detailMotion">
                   <figure class="motion-wrap">
-                    <video class="motion" :class="{ square: detailMotion.credit }" :src="detailMotion.url"
+                    <video class="motion" :class="{ square: detailMotion?.credit }" :src="detailMotion?.url"
                            autoplay muted loop playsinline disablepictureinpicture
                            aria-hidden="true"></video>
-                    <figcaption class="motion-credit" x-show="detailMotion.credit" x-text="detailMotion.credit"></figcaption>
+                    <figcaption class="motion-credit" x-show="detailMotion?.credit" x-text="detailMotion?.credit"></figcaption>
                   </figure>
                 </template>
 
@@ -2087,8 +2087,12 @@
                    mint a duplicate row that nothing links back to. -->
               <div class="field" x-show="detail.exercise.id">
                 <label for="ex-note">Notes</label>
+                <!-- Saved as you type, so swiping the sheet shut keeps it, and left
+                     alone while it has focus: written back from the save, the
+                     trimmed note ate the space you had just typed. -->
                 <textarea id="ex-note" rows="2" placeholder="Seat height, grip, cues…"
-                          :value="detailNote ?? ''"
+                          :value="$el === document.activeElement ? $el.value : (detailNote ?? '')"
+                          @input="saveExerciseNote($event.target.value, { typing: true })"
                           @change="saveExerciseNote($event.target.value)"></textarea>
               </div>
 
@@ -2133,21 +2137,24 @@
               <!-- Weight, reps and volume, each as % change since the first
                    session shown, so three units share one honest axis. Tap or
                    drag to read a session's real numbers; the selection stays. -->
+              <!-- Every binding inside is null-safe: when the sheet closes, the ones
+                   redrawn after a save run once more with no exercise before the
+                   x-if removes them, and threw a dozen errors into the console. -->
               <template x-if="detailProgress">
                 <div class="progress">
                   <div class="progress-legend">
-                    <template x-for="s in detailProgress.series" :key="s.key">
+                    <template x-for="s in detailProgress?.series ?? []" :key="s.key">
                       <span class="progress-key" :class="`is-${s.key}`">
                         <i aria-hidden="true"></i>
                         <span x-text="s.label"></span>
-                        <b x-text="signedPct(progressFocus.pct[s.key])"></b>
+                        <b x-text="signedPct(progressFocus?.pct[s.key])"></b>
                       </span>
                     </template>
                   </div>
 
                   <div class="plot" @pointerdown="trackProgress($event)"
                        @pointermove="if ($event.buttons) trackProgress($event)">
-                    <svg x-effect="$el.setAttribute('viewBox', `0 0 ${detailProgress.width} ${detailProgress.height}`)"
+                    <svg x-effect="detailProgress && $el.setAttribute('viewBox', `0 0 ${detailProgress.width} ${detailProgress.height}`)"
                          role="img" aria-label="Weight, reps and volume over time, as change since the first session">
                       <g x-html="progressMarks"></g>
                     </svg>
@@ -2155,24 +2162,24 @@
                          text inside it would scale too. Placed by percentage of
                          the plot width, so each label sits under its date. -->
                     <div class="progress-axis" aria-hidden="true">
-                      <template x-for="(t, i) in detailProgress.ticks" :key="t.at">
-                        <span :style="`left:${t.x / detailProgress.width * 100}%`"
-                              :class="i === 0 ? 'is-first' : (i === detailProgress.ticks.length - 1 ? 'is-last' : '')"
+                      <template x-for="(t, i) in detailProgress?.ticks ?? []" :key="t.at">
+                        <span :style="`left:${t.x / detailProgress?.width * 100}%`"
+                              :class="i === 0 ? 'is-first' : (i === detailProgress?.ticks.length - 1 ? 'is-last' : '')"
                               x-text="progressTick(t.at)"></span>
                       </template>
                     </div>
                   </div>
 
                   <div class="plot-readout">
-                    <b x-text="progressFocus.weight
+                    <b x-text="progressFocus?.weight
                          ? `${progressFocus.weight} lb × ${progressFocus.reps}`
-                         : `${progressFocus.reps} reps`"></b>
-                    <span x-text="progressFocus.volume
+                         : `${progressFocus?.reps} reps`"></b>
+                    <span x-text="progressFocus?.volume
                          ? `${progressFocus.volume.toLocaleString()} lb volume · ${progressDate(progressFocus.at)}`
-                         : progressDate(progressFocus.at)"></span>
+                         : progressDate(progressFocus?.at)"></span>
                   </div>
                   <p class="progress-since"
-                     x-text="`Change since ${progressDate(detailProgress.since)}`"></p>
+                     x-text="`Change since ${progressDate(detailProgress?.since)}`"></p>
                 </div>
               </template>
 

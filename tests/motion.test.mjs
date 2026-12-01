@@ -188,12 +188,16 @@ test('the sheet shows the clip in the drawing\'s place, muted and looping, with 
   // previous exercise's loop.
   assert.match(html, /<template x-if="detailMotion">\s*<figure class="motion-wrap">\s*<video class="motion"/);
   const video = html.match(/<video class="motion"[^>]*>/s)?.[0] ?? '';
-  for (const attr of [':src="detailMotion.url"', 'autoplay', 'muted', 'loop', 'playsinline']) {
+  // Null-safe throughout: closing the sheet runs these once more after the
+  // clip is cleared, before the x-if removes them, and each threw.
+  for (const attr of [':src="detailMotion?.url"', 'autoplay', 'muted', 'loop', 'playsinline']) {
     assert.ok(video.includes(attr), `video is missing ${attr}`);
   }
   // Gym visual's clips are square, and their terms require the credit.
-  assert.ok(video.includes(':class="{ square: detailMotion.credit }"'));
-  assert.match(html, /<figcaption class="motion-credit" x-show="detailMotion\.credit" x-text="detailMotion\.credit">/);
+  assert.ok(video.includes(':class="{ square: detailMotion?.credit }"'));
+  assert.match(html, /<figcaption class="motion-credit" x-show="detailMotion\?\.credit" x-text="detailMotion\?\.credit">/);
+  const block = html.slice(html.indexOf('<template x-if="detailMotion">'), html.indexOf('</figure>'));
+  assert.doesNotMatch(block, /detailMotion\.\w/);
   const css = await source('../docs/css/components.css');
   assert.match(css, /\.motion\.square \{ aspect-ratio: 1; \}/);
 });

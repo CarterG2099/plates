@@ -152,11 +152,28 @@ test('two sessions on the same day get one centred tick, not four on top of each
 test('the axis is drawn in HTML under the plot, ends aligned inward', async () => {
   const html = await readFile(fileURLToPath(new URL('../docs/index.html', import.meta.url)), 'utf8');
   const block = html.slice(html.indexOf('<template x-if="detailProgress">'));
-  assert.match(block, /class="progress-axis"[\s\S]*?x-for="\(t, i\) in detailProgress\.ticks"/);
+  assert.match(block, /class="progress-axis"[\s\S]*?x-for="\(t, i\) in detailProgress\?\.ticks \?\? \[\]"/);
   assert.match(block, /x-text="progressTick\(t\.at\)"/);
   const css = await readFile(fileURLToPath(new URL('../docs/css/pages.css', import.meta.url)), 'utf8');
   assert.match(css, /\.progress-axis span\.is-first\s*\{\s*transform:\s*none;/);
   assert.match(css, /\.progress-axis span\.is-last\s*\{\s*transform:\s*translateX\(-100%\);/);
+});
+
+test('nothing in the chart reads the plot unguarded, so closing the sheet logs no errors', async () => {
+  // Closing after a save ran these bindings once more with no exercise, before
+  // the x-if took them away: a dozen TypeErrors in the console every time.
+  const html = await readFile(fileURLToPath(new URL('../docs/index.html', import.meta.url)), 'utf8');
+  const at = html.indexOf('<template x-if="detailProgress">');
+  const block = html.slice(at + '<template x-if="detailProgress">'.length, html.indexOf('<div class="rows">', at));
+  const unguarded = block.split('\n')
+    // A ternary's first branch, or what follows `detailProgress &&`, only runs
+    // once its test has passed.
+    .filter((line) => !/^\s*\? `/.test(line))
+    .map((line) => line.replace(/detailProgress && .*/, ''))
+    .flatMap((line) => line.match(/\b(detailProgress|progressFocus)\.\w+/g) ?? []);
+  assert.deepEqual(unguarded, []);
+  // Setting the viewBox to "0 0 undefined undefined" doesn't throw, but logs.
+  assert.match(block, /x-effect="detailProgress && \$el\.setAttribute\('viewBox'/);
 });
 
 test('the sheet shows it for lifts only, with a legend and dashes beside the colour', async () => {

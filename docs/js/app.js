@@ -4344,7 +4344,7 @@ Alpine.data('trainPage', () => ({
 
   detail: null,   // { exerciseId, name, exercise }
   detailMotion: null,   // { url, credit } of the looping clip, see motion.js
-  platesSaving: null,   // the last plate-setup save, see setDetailPlates
+  noteSaving: null,   // the last save of your exercise_notes row, see queueNoteSave
 
   openExercise(exerciseId, name) {
     const detail = {
@@ -4368,14 +4368,32 @@ Alpine.data('trainPage', () => ({
   /**
    * The note is yours alone — one row per person per exercise — and it carries
    * from workout to workout because it hangs off the exercise, not the session.
-   * Saved on change, like every other field in the app.
+   * Saved as it is typed, like the starting weight, so a note swiped away is
+   * kept; the change event, when you do tap out, is the one that says so.
    */
-  async saveExerciseNote(text) {
-    const saved = await workout.setExerciseNotes(
-      this.detail.exercise, text, this.email, this.data.exerciseNotes,
-    );
-    await Alpine.store('data').refreshTraining();
-    Alpine.store('ui').flash(saved.notes ? 'Noted' : 'Note cleared');
+  async saveExerciseNote(text, { typing = false } = {}) {
+    const saved = await this.queueNoteSave((exercise, existing) =>
+      workout.setExerciseNotes(exercise, text, this.email, existing));
+    if (!typing) Alpine.store('ui').flash(saved.notes ? 'Noted' : 'Note cleared');
+  },
+
+  /**
+   * One save of your exercise_notes row at a time, each after the last has been
+   * read back. The note and the plate setup are both on that row and both save
+   * on every keystroke, and the first save for an exercise creates the row:
+   * saves that overlapped would each see no row yet and create one. The
+   * exercise is taken now, because the sheet may be swiped shut before this
+   * save's turn comes.
+   */
+  queueNoteSave(write) {
+    const exercise = this.detail.exercise;
+    const save = async () => {
+      const saved = await write(exercise, this.data.exerciseNotes);
+      await Alpine.store('data').refreshTraining();
+      return saved;
+    };
+    this.noteSaving = (this.noteSaving ?? Promise.resolve()).then(save, save);
+    return this.noteSaving;
   },
 
   /** Your plate setup for the open exercise, and the line under its switch. */
@@ -4389,21 +4407,9 @@ Alpine.data('trainPage', () => ({
     return { ...setup, usual };
   },
 
-  /**
-   * One save at a time, each after the last has been read back. The starting
-   * weight saves on every keystroke, and the first save for an exercise creates
-   * your row: saves that overlapped would each see no row yet and create one.
-   * The exercise is taken now, because the sheet may be swiped shut before
-   * this save's turn comes.
-   */
   setDetailPlates(changes) {
-    const exercise = this.detail.exercise;
-    const save = async () => {
-      await workout.setPlateSetup(exercise, changes, this.email, this.data.exerciseNotes);
-      await Alpine.store('data').refreshTraining();
-    };
-    this.platesSaving = (this.platesSaving ?? Promise.resolve()).then(save, save);
-    return this.platesSaving;
+    return this.queueNoteSave((exercise, existing) =>
+      workout.setPlateSetup(exercise, changes, this.email, existing));
   },
 
   /**

@@ -165,7 +165,7 @@ test('a starting weight typed and swiped away is kept, as one row, at the last n
   // swipe down does. Not awaited, as Alpine doesn't await an @input handler.
   for (const typed of ['1', '13', '135']) page.setDetailStart(typed, { typing: true });
   page.closeExercise();
-  await page.platesSaving;
+  await page.noteSaving;
 
   const rows = (await local.allRaw('exercise_notes')).filter((r) => r.exercise_id === BENCH.id && r.owner_email === ME);
   assert.equal(rows.length, 1, 'the first keystroke made the row; the rest updated it');
@@ -193,6 +193,46 @@ test('half-typed numbers are skipped quietly; only a finished bad one is called 
   }
 });
 
+test('a note typed and swiped away is kept, quietly, at the last text typed', async () => {
+  const page = await train();
+  page.openExercise(SMITH.id, SMITH.name);
+  const said = [];
+  const ui = Alpine.store('ui');
+  const real = ui.flash;
+  ui.flash = (msg) => said.push(msg);
+  try {
+    for (const typed of ['s', 'se', 'seat', 'seat 4']) page.saveExerciseNote(typed, { typing: true });
+    page.closeExercise();
+    await page.noteSaving;
+    assert.deepEqual(said, [], 'no "Noted" on every keystroke');
+
+    const rows = (await local.allRaw('exercise_notes')).filter((r) => r.exercise_id === SMITH.id && r.owner_email === ME);
+    assert.equal(rows.length, 1, 'the first keystroke made the row; the rest updated it');
+    assert.equal(rows[0].notes, 'seat 4');
+
+    // Tapping out still says so.
+    page.openExercise(SMITH.id, SMITH.name);
+    await page.saveExerciseNote('seat 4');
+    assert.deepEqual(said, ['Noted']);
+  } finally {
+    ui.flash = real;
+  }
+});
+
+test('the note and the starting weight typed together end up on one row with both', async () => {
+  const page = await train();
+  page.openExercise(BENCH.id, BENCH.name);
+  page.saveExerciseNote('pause reps', { typing: true });
+  page.setDetailStart('35', { typing: true });
+  page.saveExerciseNote('pause reps!', { typing: true });
+  page.closeExercise();
+  await page.noteSaving;
+  const rows = (await local.allRaw('exercise_notes')).filter((r) => r.exercise_id === BENCH.id && r.owner_email === ME);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].notes, 'pause reps!');
+  assert.equal(rows[0].start_weight_lb, 35, 'the note saves did not undo the weight');
+});
+
 test('a machine switched on starts at the plates only until its sled is set', async () => {
   const page = await train();
   page.openExercise(LEG_CURL.id, LEG_CURL.name);
@@ -207,6 +247,13 @@ test('a machine switched on starts at the plates only until its sled is set', as
 // ---- markup ------------------------------------------------------------------------
 
 const html = await readFile(fileURLToPath(new URL('../docs/index.html', import.meta.url)), 'utf8');
+
+test('the note box saves as typed and keeps what is being typed', () => {
+  const box = html.match(/<textarea id="ex-note"[^>]*>/s)?.[0] ?? '';
+  assert.match(box, /:value="\$el === document\.activeElement \? \$el\.value : \(detailNote \?\? ''\)"/);
+  assert.match(box, /@input="saveExerciseNote\(\$event\.target\.value, \{ typing: true \}\)"/);
+  assert.match(box, /@change="saveExerciseNote\(\$event\.target\.value\)"/);
+});
 
 test('the sheet has the switch, the starting weight and reset, for real lifts only', () => {
   const at = html.indexOf('<div class="plate-setup"');
