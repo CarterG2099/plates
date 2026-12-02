@@ -900,10 +900,26 @@ Alpine.store('ui', {
     try {
       const row = await grocery.addProduct(shared, Alpine.store('auth').email, snapshot().walmartProducts);
       await Alpine.store('data').refreshCore();
-      this.flash(`Added ${row.name}`);
+      // A share without the product's name (the Walmart app sends only a stock
+      // sentence and, sometimes, a link without it): ask, since the list
+      // matches ingredients on the name and reads the size from it.
+      if (row.name) this.flash(`Added ${row.name}`);
+      else this.naming = { itemId: row.walmart_item_id, name: '', error: '' };
     } catch (e) {
       this.flash(`Couldn't add that product: ${e.message ?? e}`);
     }
+  },
+
+  /** A shared product waiting for its name: {itemId, name, error}. */
+  naming: null,
+
+  async saveNaming() {
+    const n = this.naming;
+    if (!n.name.trim()) { n.error = 'Type its name, with the size.'; return; }
+    const row = await grocery.addProduct({ itemId: n.itemId, name: n.name }, Alpine.store('auth').email, snapshot().walmartProducts);
+    await Alpine.store('data').refreshCore();
+    this.naming = null;
+    this.flash(`Added ${row.name}`);
   },
 
   // ---- Messages from the top bar ------------------------------------------------

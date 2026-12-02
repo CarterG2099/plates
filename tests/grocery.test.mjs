@@ -340,7 +340,8 @@ test('a product is added once by item number; the same one again renames it, kee
   const unnamed = await g.addProduct({ itemId: '44444444', name: '' }, ME, await local.all('walmart_products'));
   assert.equal(unnamed.name, 'GV Diced Tomatoes 14.5 oz Can', 'a share with no name keeps the one it had');
   const fresh = await g.addProduct({ itemId: '55555556', name: '' }, ME, []);
-  assert.equal(fresh.name, 'Walmart item 55555556');
+  assert.equal(fresh.name, '', 'no name rather than a made-up one');
+  assert.equal(g.bestProduct('item', [fresh]), null, 'and a product with no name matches nothing');
   assert.ok((await local.outbox()).some((e) => e.table === 'walmart_products' && e.row.id === first.id), 'queued for sync');
 });
 
@@ -621,6 +622,8 @@ test('two screens: search-and-add, and the list with each line\'s product sheet;
   assert.match(html, /\$store\.ui\.count\(batches\.length, 'recipe'\)/);
   assert.match(html, /<button class="plan-item-tag" @click="openProduct\(line\)"/);
   assert.match(html, /<template x-if="choosing">/);
+  assert.match(html, /<template x-if="\$store\.ui\.naming">/);
+  assert.match(html, /@click="\$store\.ui\.saveNaming\(\)">Save<\/button>/);
   assert.match(html, /@click="saveProduct\(\)">Save<\/button>/);
   assert.match(html, /<button class="btn btn-block" @click="planNext\(\)">Make a new list<\/button>/);
   assert.doesNotMatch(html, /suggest\(|setCount|openSwap|mode === 'week'|takeShared|x-if="sharing"/);
@@ -685,6 +688,20 @@ test('a shared product page gives its item number and name, whichever field the 
     'room for the size, which Walmart puts at the end of long names');
 });
 
+test('the Walmart app\'s stock sentence is never a name; the link\'s slug is, when it has one', () => {
+  // The sentence is what the Walmart app sent on 2026-12-02; only the item number of its link was kept, so the link's shape here is a guess.
+  assert.deepEqual(g.sharedProduct(share({ share_text: 'Take a look at this item from Walmart https://www.walmart.com/ip/13925176' })),
+    { itemId: '13925176', name: '' });
+  assert.deepEqual(g.sharedProduct(share({
+    share_title: 'Take a look at this item from Walmart',
+    share_url: 'https://www.walmart.com/ip/Great-Value-Black-Beans-15-oz/10315396?athbdg=L1600',
+  })), { itemId: '10315396', name: 'Great Value Black Beans 15 oz' });
+  assert.equal(g.sharedProduct(share({ share_text: 'Check out this item https://www.walmart.com/ip/Jif-Creamy-Peanut-Butter%2C-16-oz/12345678' })).name,
+    'Jif Creamy Peanut Butter, 16 oz', 'escapes in the slug are read');
+  assert.equal(g.sharedProduct(share({ share_title: 'Real Name, 12 oz', share_url: 'https://www.walmart.com/ip/Slug-Name/12345678' })).name,
+    'Real Name, 12 oz', 'a name that was sent wins over the slug');
+});
+
 test('nothing shared is no share; a page that is not a product is a share with no item', () => {
   assert.equal(g.sharedProduct(share({})), null);
   assert.equal(g.sharedProduct(share({ share_url: 'https://www.walmart.com/search?q=beans', share_title: 'beans' })).itemId, null);
@@ -704,6 +721,24 @@ test('a share adds the product to the catalog, with nothing to answer, and opens
   assert.ok(products.some((p) => p.walmart_item_id === '91919191'), 'openShare adds it');
   assert.ok(products.some((p) => p.walmart_item_id === '91919192' && p.name === 'Great Value Peas, 12 oz'));
   assert.equal(ui.toast, 'Added Great Value Peas, 12 oz');
+});
+
+test('a share with no name asks for one, and adding it saves the name', async () => {
+  const ui = Alpine.store('ui');
+  ui.toast = '';
+  await ui.addShared({ itemId: '92929292', name: '' });
+  assert.deepEqual({ ...ui.naming }, { itemId: '92929292', name: '', error: '' });
+  assert.equal(ui.toast, '', 'no "Added" for a product with no name');
+
+  await ui.saveNaming();
+  assert.match(ui.naming.error, /Type its name/);
+
+  ui.naming.name = 'Great Value Pinto Beans, 15 oz';
+  await ui.saveNaming();
+  assert.equal(ui.naming, null);
+  assert.equal(ui.toast, 'Added Great Value Pinto Beans, 15 oz');
+  const saved = (await local.all('walmart_products')).filter((p) => p.walmart_item_id === '92929292');
+  assert.deepEqual(saved.map((p) => p.name), ['Great Value Pinto Beans, 15 oz'], 'one row, now named');
 });
 
 test('a share that is not a product says so, and adds nothing', async () => {

@@ -59,8 +59,24 @@ export function sharedProduct(params) {
   if (!title && !text && !url) return null;
 
   const link = [url, text, title].map((s) => s.match(/https?:\/\/\S+/)?.[0] ?? '').find(walmartItemId) ?? '';
-  const name = (title || text).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  return { itemId: walmartItemId(link), name };
+  const said = [title, text]
+    .map((s) => s.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim())
+    .find((s) => s && !STOCK_PHRASE.test(s)) ?? '';
+  return { itemId: walmartItemId(link), name: (said || nameInLink(link)).slice(0, 200) };
+}
+
+/**
+ * What the Walmart app says when it shares, in place of the product's name:
+ * "Take a look at this item from Walmart". Never a name.
+ */
+const STOCK_PHRASE = /^(take a look at|check out|look at|see|shop) (this|the|my) (item|product)\b|\bfrom walmart\b/i;
+
+/** The name in a product link's slug: walmart.com/ip/Great-Value-Black-Beans-15-oz/10315396. */
+function nameInLink(link) {
+  const slug = link.match(/walmart\.com\/ip\/([^/?#\s]+)\/\d{4,}/i)?.[1] ?? '';
+  let text = slug;
+  try { text = decodeURIComponent(slug); } catch { /* a malformed escape: the slug as it is */ }
+  return text.replace(/[-_]+/g, ' ').trim();
 }
 
 /** One word, singular: ingredient keys are singular, product names often aren't. */
@@ -382,7 +398,8 @@ export async function addProduct({ itemId, name }, email, products) {
   const row = await local.save('walmart_products', {
     ...(existing ?? {}),
     walmart_item_id: itemId,
-    name: String(name ?? '').trim() || existing?.name || `Walmart item ${itemId}`,
+    // No name rather than a made-up one: the list matches on it, and the app asks for it.
+    name: String(name ?? '').trim() || existing?.name || '',
   }, existing?.owner_email ?? email);
   sync.nudge();
   return row;
