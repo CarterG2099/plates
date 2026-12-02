@@ -2856,10 +2856,16 @@ Alpine.data('logPage', () => ({
   },
 
   /**
-   * Saving is all this sheet does. Logging happens from the meal's row, which
-   * is where every other one-tap log in the app lives — a Log button here made
-   * building a meal and eating one the same gesture, which they are not.
+   * Log the meal as the sheet has it, portions and all, without saving them:
+   * today's bowl was bigger, not the meal. The row's + still logs it as saved
+   * in one tap.
    */
+  async logMeal() {
+    const meal = this.meal;
+    this.closeMeal();
+    await this.logCombo(meal);
+  },
+
   async saveMeal() {
     if (!this.canSaveMeal) return;
 

@@ -1045,6 +1045,11 @@
                 </div>
               </div>
 
+              <!-- Logs these portions as they stand; the meal keeps its own
+                   unless Save meal below is tapped too. -->
+              <button class="btn btn-primary btn-block" x-show="meal.id && meal.items.length"
+                      @click="logMeal()">Log meal</button>
+
               <!-- Always open. Adding ingredients is what this sheet is for, so
                    hiding the search behind a button was a step for its own sake. -->
               <div class="search">
