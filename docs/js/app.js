@@ -3477,7 +3477,7 @@ Alpine.data('trainPage', () => ({
    * lookup for every set on screen.
    */
   get groups() {
-    return workout.groupByExercise(this.sets).map((group) => ({
+    return workout.markSupersets(workout.groupByExercise(this.sets)).map((group) => ({
       ...group,
       previous: this.data.prior.get(group.exerciseId ?? group.name)?.previous ?? [],
     }));
@@ -3666,6 +3666,7 @@ Alpine.data('trainPage', () => ({
           isWarmup: false,
           ownerEmail: this.email,
           existingSets: existing,
+          supersetId: item.superset_id ?? null,
         });
         existing = [...existing, set];
       }
@@ -3889,6 +3890,50 @@ Alpine.data('trainPage', () => ({
     this.picked = this.isPicked(e) ? this.picked.filter((p) => p.id !== e.id) : [...this.picked, e];
   },
 
+  // ---- your own exercise ------------------------------------------------------
+  //
+  // For the one the shared list doesn't have. Private to whoever makes it, like
+  // a food you enter yourself; it lands picked (or, when replacing, swapped in)
+  // so making it is also choosing it.
+
+  creating: null,     // {name, muscle, equipment, error}
+
+  /** The muscles and kit to choose from, in the order people think of them. */
+  createMuscles: ['chest', 'shoulders', 'triceps', 'biceps', 'forearms', 'lats', 'middle back', 'lower back',
+    'traps', 'quads', 'hamstrings', 'glutes', 'calves', 'core', 'full body'],
+  createEquipment: ['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight', 'kettlebell', 'bands', 'plate', 'other'],
+
+  startCreateExercise() {
+    this.creating = { name: this.pickerTerm.trim(), muscle: '', equipment: '', error: '' };
+  },
+
+  async saveCreatedExercise() {
+    const c = this.creating;
+    const name = c.name.trim().replace(/\s+/g, ' ');
+    if (!name) { c.error = 'Give it a name.'; return; }
+    if (!c.muscle) { c.error = 'Pick the main muscle it works.'; return; }
+    const library = workout.libraryFor(this.data.exercises, this.email);
+    const same = library.find((e) => e.name.toLowerCase() === name.toLowerCase());
+    if (same) { c.error = `There's already ${same.name}. Search for it instead.`; return; }
+
+    const exercise = await workout.createExercise({
+      name,
+      primary_muscle: c.muscle,
+      secondary_muscles: [],
+      equipment: c.equipment || null,
+      category: workout.categoryOf(c.muscle),
+      instructions: [],
+      image_urls: [],
+    }, this.email);
+    await Alpine.store('data').refreshTraining();
+    this.creating = null;
+
+    if (this.replacing) return this.applyReplace(exercise);
+    this.pickerTerm = name;
+    if (!this.isPicked(exercise)) this.togglePick(exercise);
+    Alpine.store('ui').flash(`Made ${name}`);
+  },
+
   /** "Add 3 to workout" — or to the routine, when the builder opened the picker. */
   get pickedLabel() {
     const n = this.picked.length;
@@ -3924,6 +3969,7 @@ Alpine.data('trainPage', () => ({
 
   closePicker() {
     this.picker = false;
+    this.creating = null;
     this.replacing = null;
     this.picked = [];
     this.pickerTerm = '';
@@ -3986,6 +4032,7 @@ Alpine.data('trainPage', () => ({
       isWarmup: false,
       ownerEmail: this.email,
       existingSets: this.sets,
+      supersetId: group.supersetId ?? null,
     });
     await Alpine.store('data').refreshTraining();
   },
@@ -4049,7 +4096,10 @@ Alpine.data('trainPage', () => ({
     Alpine.store('data').patchSet(optimistic);
 
     if (!done) {
-      this.startRest(workout.DEFAULT_REST_SECONDS);
+      // Inside a superset, straight on to the next exercise: rest comes after the round.
+      const { rest, next: upNext } = workout.afterTick(this.groups, set.id);
+      if (rest) this.startRest(workout.DEFAULT_REST_SECONDS);
+      else this.goToSet(upNext);
       if (navigator.vibrate) navigator.vibrate(30);
       this.announceRecord(optimistic);
     }
@@ -4156,6 +4206,33 @@ Alpine.data('trainPage', () => ({
     const count = await workout.removeExercise(group);
     await Alpine.store('data').refreshTraining();
     Alpine.store('ui').flash(`Removed ${group.name} · ${count} sets`);
+  },
+
+  /** The card after this one in the menu, if any: what "Superset with" would join. */
+  get exMenuNext() {
+    const i = this.exMenuIndex;
+    return i === -1 ? null : this.groups[i + 1] ?? null;
+  },
+
+  get exMenuInSuperset() {
+    return Boolean(this.exMenu && this.groups.find((g) => g.key === this.exMenu.key)?.superset);
+  },
+
+  /** This card and the next, back to back with rest after both. */
+  async supersetNextFromMenu() {
+    const group = this.exMenu;
+    this.closeExMenu();
+    const link = workout.supersetWithNext(this.groups, group.key);
+    if (!link) return;
+    for (const member of link.members) await workout.setSupersetOf(member, link.id);
+    await Alpine.store('data').refreshTraining();
+  },
+
+  async leaveSupersetFromMenu() {
+    const group = this.exMenu;
+    this.closeExMenu();
+    for (const member of workout.leaveSuperset(this.groups, group.key)) await workout.setSupersetOf(member, null);
+    await Alpine.store('data').refreshTraining();
   },
 
   /** Menu equivalent of dragging: one place up or down the card list. */
@@ -4298,6 +4375,14 @@ Alpine.data('trainPage', () => ({
 
   /** Tentative until the weight is real — the chips dim like the placeholder. */
   loadoutGhost(group, set, i) { return this.loadout(group, set, i)?.ghost ?? false; },
+
+  /** Bring the next set of a superset into view, as ticking would have started the rest clock. */
+  goToSet(set) {
+    if (!set) return;
+    this.$nextTick(() => {
+      document.querySelector(`[data-set="${set.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  },
 
   // ---- rest timer ----------------------------------------------------------
 
@@ -4690,13 +4775,41 @@ Alpine.data('trainPage', () => ({
 
   get builderExercises() {
     if (!this.builder?.routine) return [];
-    return workout.routineExercises(this.data.routineExercises, this.builder.routine.id)
+    return workout.markSupersets(workout.routineExercises(this.data.routineExercises, this.builder.routine.id)
       .map((item) => ({
+        key: item.id,
+        supersetId: item.superset_id ?? null,
         item,
         exercise: this.data.exercises.find((e) => e.id === item.exercise_id) ?? null,
         name: this.data.exercises.find((e) => e.id === item.exercise_id)?.name
           ?? item.notes ?? 'Exercise',
-      }));
+      })));
+  },
+
+  /** Link a routine row with the one below it, or (when they already are) unlink it. */
+  async toggleRoutineSuperset(row) {
+    const rows = this.builderExercises;
+    const i = rows.findIndex((r) => r.key === row.key);
+    const linked = rows[i + 1] && row.supersetId && rows[i + 1].supersetId === row.supersetId;
+    if (linked) {
+      for (const { item, id } of workout.splitSupersetAfter(rows, row.key)) {
+        await workout.updateRoutineExercise(item.item, { superset_id: id });
+      }
+    } else {
+      const link = workout.supersetWithNext(rows, row.key);
+      if (!link) return;
+      for (const r of link.members) {
+        if (r.supersetId !== link.id) await workout.updateRoutineExercise(r.item, { superset_id: link.id });
+      }
+    }
+    await Alpine.store('data').refreshTraining();
+  },
+
+  /** Whether a routine row is joined to the one below it. */
+  linkedToNext(row) {
+    const rows = this.builderExercises;
+    const next = rows[rows.findIndex((r) => r.key === row.key) + 1];
+    return Boolean(next && row.supersetId && next.supersetId === row.supersetId);
   },
 
   async saveRoutineName() {

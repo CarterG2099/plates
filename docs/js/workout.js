@@ -124,13 +124,117 @@ export function groupByExercise(sets) {
         key,
         exerciseId: set.exercise_id,
         name: set.exercise_name,
+        supersetId: null,
         sets: [],
       });
     }
-    groups.get(key).sets.push(set);
+    const group = groups.get(key);
+    group.sets.push(set);
+    // Any of its sets will do: a warm-up added before linking may not carry it.
+    group.supersetId ??= set.superset_id ?? null;
   }
 
   return [...groups.values()];
+}
+
+// ---- supersets ------------------------------------------------------------------
+//
+// A superset is exercises done back to back, resting only after the round. It
+// is stored as a shared superset_id on every set of each exercise in it (and on
+// a routine's exercises), and an exercise is in one only while it sits next to
+// another with the same id: drag one away and it is on its own again, drag it
+// back and it rejoins. Anything with `supersetId` works here — workout cards and
+// routine rows alike.
+
+/** Each item with `superset`: 'first', 'middle' or 'last' of its run, or null. */
+export function markSupersets(items) {
+  return items.map((item, i) => {
+    const id = item.supersetId;
+    const before = Boolean(id) && items[i - 1]?.supersetId === id;
+    const after = Boolean(id) && items[i + 1]?.supersetId === id;
+    const superset = !before && !after ? null : !before ? 'first' : !after ? 'last' : 'middle';
+    return { ...item, superset };
+  });
+}
+
+/** The run of items around index i that share its superset, or just it. */
+function runAt(items, i) {
+  const id = items[i]?.supersetId;
+  if (!id) return [items[i]];
+  let from = i;
+  let to = i;
+  while (items[from - 1]?.supersetId === id) from--;
+  while (items[to + 1]?.supersetId === id) to++;
+  return items.slice(from, to + 1);
+}
+
+/**
+ * Join an item to the one after it: both, and any superset either is already
+ * in, end up with one id. Returns { id, members } to write, or null when there
+ * is nothing after it.
+ */
+export function supersetWithNext(items, key) {
+  const i = items.findIndex((item) => item.key === key);
+  if (i === -1 || i === items.length - 1) return null;
+  const id = items[i].supersetId || items[i + 1].supersetId || crypto.randomUUID();
+  const members = [...new Set([...runAt(items, i), ...runAt(items, i + 1)])];
+  return { id, members };
+}
+
+/**
+ * Take an item out of its superset. Returns the items to clear: it, and anyone
+ * left on their own by it going — a pair split is no superset at all.
+ */
+export function leaveSuperset(items, key) {
+  const i = items.findIndex((item) => item.key === key);
+  if (i === -1 || !items[i].supersetId) return [];
+  const after = items.map((item, j) => (j === i ? { ...item, supersetId: null } : item));
+  const alone = markSupersets(after).filter((item, j) => j !== i && item.supersetId && !item.superset);
+  return [items[i], ...items.filter((item) => alone.some((a) => a.key === item.key))];
+}
+
+/**
+ * Unlink an item from the one after it, splitting its superset there. Returns
+ * [{ item, id }] to write: each side keeps going as a superset if it still has
+ * two or more, and a side of one is on its own.
+ */
+export function splitSupersetAfter(items, key) {
+  const i = items.findIndex((item) => item.key === key);
+  if (i === -1 || !items[i].supersetId || items[i + 1]?.supersetId !== items[i].supersetId) return [];
+  const run = runAt(items, i);
+  const at = run.indexOf(items[i]);
+  const head = run.slice(0, at + 1);
+  const tail = run.slice(at + 1);
+  const tailId = tail.length > 1 ? crypto.randomUUID() : null;
+  return [
+    ...(head.length === 1 ? [{ item: head[0], id: null }] : []),
+    ...tail.map((item) => ({ item, id: tailId })),
+  ];
+}
+
+/**
+ * What ticking a set means for the rest clock. Inside a superset, not after
+ * the last exercise of the round: no rest, and `next` is the set to go to — the
+ * next exercise in it with one still to do. After the round, or with nothing
+ * left to go to: rest.
+ */
+export function afterTick(groups, setId) {
+  const marked = markSupersets(groups);
+  const i = marked.findIndex((g) => g.sets.some((s) => s.id === setId));
+  if (i === -1 || !marked[i].superset) return { rest: true, next: null };
+  // The last of the round has nothing after it in the run, so falls through to rest.
+  for (let j = i + 1; j < marked.length && marked[j].supersetId === marked[i].supersetId; j++) {
+    const next = marked[j].sets.find((s) => !s.completed_at);
+    if (next) return { rest: false, next };
+  }
+  return { rest: true, next: null };
+}
+
+/** Put a workout card's sets into a superset, or out of one (null). Writes only what changes. */
+export async function setSupersetOf(group, id) {
+  for (const set of group.sets) {
+    if ((set.superset_id ?? null) !== id) await updateSet(set, { superset_id: id });
+  }
 }
 
 /**
@@ -157,7 +261,7 @@ export function openingSets(previous) {
   return (previous ?? []).length || DEFAULT_SETS;
 }
 
-export async function addSet({ session, exercise, weight, reps, isWarmup, ownerEmail, existingSets }) {
+export async function addSet({ session, exercise, weight, reps, isWarmup, ownerEmail, existingSets, supersetId = null }) {
   const forExercise = existingSets.filter((s) => (s.exercise_id ?? s.exercise_name) === (exercise.id ?? exercise.name));
   const nextIndex = existingSets.length;
 
@@ -172,6 +276,7 @@ export async function addSet({ session, exercise, weight, reps, isWarmup, ownerE
     reps: reps == null ? null : Number(reps),
     is_warmup: Boolean(isWarmup),
     completed_at: null,
+    superset_id: supersetId,
   }, ownerEmail);
 
   sync.nudge();
@@ -260,6 +365,7 @@ export function orderGroups(groups, fromKey, toIndex) {
 export async function addWarmupSet({ session, group, exercise, weight, ownerEmail, existingSets }) {
   const { set } = await addSet({
     session, exercise, weight, reps: null, isWarmup: true, ownerEmail, existingSets,
+    supersetId: group.supersetId ?? null,
   });
 
   const keyOf = (s) => s.exercise_id ?? s.exercise_name;
@@ -305,6 +411,7 @@ export async function duplicateExercise({ session, group, ownerEmail, existingSe
       isWarmup: set.is_warmup,
       ownerEmail,
       existingSets: existing,
+      supersetId: group.supersetId ?? null,
     });
     existing = [...existing, created];
     made.push(created);
@@ -713,7 +820,9 @@ export async function updateRoutineFromSession({ routine, session, sets, ownerEm
  * silently disappearing.
  */
 async function writePlan({ routineId, session, sets, ownerEmail }) {
-  const groups = groupByExercise(setsForSession(sets, session.id));
+  // Only cards actually in a superset carry it into the plan; a stray id on a
+  // card that was dragged away from its partner is dropped here.
+  const groups = markSupersets(groupByExercise(setsForSession(sets, session.id)));
   const written = [];
   let position = 0;
 
@@ -736,6 +845,7 @@ async function writePlan({ routineId, session, sets, ownerEmail }) {
       target_weight_lb: heaviest?.weight_lb ?? null,
       rest_seconds: DEFAULT_REST_SECONDS,
       notes: group.name,      // keeps the name if the exercise row disappears
+      superset_id: group.superset ? group.supersetId : null,
     }, ownerEmail));
   }
 
@@ -1109,6 +1219,16 @@ function ownNote(notes, ownerEmail, exerciseId) {
 /** Your note for an exercise, or null. Never anyone else's. */
 export function exerciseNoteFor(notes, ownerEmail, exerciseId) {
   return ownNote(notes, ownerEmail, exerciseId)?.notes ?? null;
+}
+
+/** Push, pull, legs or core, from the main muscle, the way the shared list files them. */
+export function categoryOf(muscle) {
+  const m = String(muscle ?? '').toLowerCase();
+  if (['chest', 'shoulders', 'triceps'].includes(m)) return 'push';
+  if (['lats', 'middle back', 'lower back', 'traps', 'biceps', 'forearms', 'back'].includes(m)) return 'pull';
+  if (['quads', 'hamstrings', 'glutes', 'calves', 'legs', 'adductors'].includes(m)) return 'legs';
+  if (m === 'core') return 'core';
+  return null;
 }
 
 export async function createExercise(fields, ownerEmail) {

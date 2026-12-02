@@ -972,6 +972,20 @@ button.nf-tap:active { background: var(--color-hover); }
    must not be animated, or it lags behind by the transition duration. */
 .cardstack > .card { transition: transform var(--transition-fast); }
 
+/* A superset reads as one block: a bar down the left of each exercise in it,
+   the cards pulled close, and a label on the first. The same on routine rows. */
+.card.is-superset, .row.is-superset { box-shadow: inset 3px 0 0 var(--color-primary); }
+.cardstack > .card.superset-first,
+.cardstack > .card.superset-middle { margin-bottom: calc(var(--space-2) - var(--space-3)); }
+.superset-label {
+  margin-bottom: var(--space-2);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  color: var(--color-primary);
+}
+.superset-link { color: var(--color-text-dim); }
+.superset-link.is-on { color: var(--color-primary); }
+
 .cardstack > .card.is-dragging {
   transition: none;
   position: relative;

@@ -1783,8 +1783,12 @@
             <!-- data-card: what $dragCard measures and moves. -->
             <div class="cardstack" x-ref="cardstack">
             <template x-for="group in groups" :key="group.key">
+              <!-- A superset is drawn as one block: its cards sit closer, share a
+                   bar down the left, and the first says so. -->
               <div class="card" data-card :data-key="group.key"
-                   :class="isCardioGroup(group) && 'is-cardio'">
+                   :class="{ 'is-cardio': isCardioGroup(group), 'is-superset': group.superset,
+                             [`superset-${group.superset}`]: group.superset }">
+                <div class="superset-label" x-show="group.superset === 'first'" x-cloak>Superset · rest after the last one</div>
                 <div class="readout-head">
                   <div style="display:flex; align-items:center; gap:var(--space-3); min-width:0;">
                     <span class="grip" aria-hidden="true"
@@ -1823,7 +1827,7 @@
                     <span></span><span></span>
                   </div>
                   <template x-for="(set, i) in group.sets" :key="set.id">
-                    <div class="row-swipe" x-init="$swipeRow($el)">
+                    <div class="row-swipe" x-init="$swipeRow($el)" :data-set="set.id">
                       <button class="row-remove" @click="dropSet(set)"
                               :aria-label="`Remove set ${i + 1}`">Remove</button>
                       <!-- Object form, not an array. The array form left a literal
@@ -1919,6 +1923,9 @@
               <button class="btn btn-block" @click="replaceFromMenu()">Replace exercise</button>
               <button class="btn btn-block" @click="addWarmupFromMenu()">Add warm-up set</button>
               <button class="btn btn-block" @click="duplicateFromMenu()">Duplicate exercise</button>
+              <button class="btn btn-block" x-show="exMenuNext && !(exMenuInSuperset && groups[exMenuIndex].superset !== 'last')"
+                      @click="supersetNextFromMenu()" x-text="`Superset with ${exMenuNext?.name ?? 'next'}`"></button>
+              <button class="btn btn-block" x-show="exMenuInSuperset" @click="leaveSupersetFromMenu()">Remove from superset</button>
 
               <div class="btn-row">
                 <button class="btn" @click="nudgeExercise(-1)"
@@ -2002,12 +2009,52 @@
                 </template>
               </div>
               <p class="empty" x-show="!library.length">Nothing matches that.</p>
+              <button class="btn btn-block" x-show="pickerTerm.trim()" @click="startCreateExercise()"
+                      x-text="`Create “${pickerTerm.trim()}”`"></button>
               <button class="btn btn-primary btn-block" x-show="!replacing"
                       :disabled="!picked.length" @click="addPicked()" x-text="pickedLabel"></button>
               <button class="btn btn-ghost btn-block" @click="closePicker()">Cancel</button>
             </div>
           </div>
         </template>
+
+        <!-- Your own exercise, from the picker. After it in the page, so with the
+             same is-nested layer it paints on top of the picker. -->
+        <template x-if="creating">
+          <div class="sheet-backdrop is-nested" @click.self="creating = null">
+            <div class="sheet" x-init="$swipe($el, () =&gt; { creating = null })">
+              <div class="grabber"></div>
+              <div class="sheet-head">
+                <h2>New exercise</h2>
+                <button class="tap" @click="creating = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              </div>
+              <div class="field">
+                <label for="new-ex-name">Name <small>only you see it</small></label>
+                <input id="new-ex-name" type="text" maxlength="80" x-model="creating.name" placeholder="T Raise (Dumbbell)" autocomplete="off">
+              </div>
+              <div class="field">
+                <label>Main muscle</label>
+                <div class="chips">
+                  <template x-for="m in createMuscles" :key="m">
+                    <button class="chip" :class="creating.muscle === m && 'is-active'" @click="creating.muscle = m" x-text="m"></button>
+                  </template>
+                </div>
+              </div>
+              <div class="field">
+                <label>Equipment <small>optional</small></label>
+                <div class="chips">
+                  <template x-for="k in createEquipment" :key="k">
+                    <button class="chip" :class="creating.equipment === k && 'is-active'"
+                            @click="creating.equipment = creating.equipment === k ? '' : k" x-text="k"></button>
+                  </template>
+                </div>
+              </div>
+              <p class="notice notice-error" x-show="creating.error" x-text="creating.error"></p>
+              <button class="btn btn-primary btn-block" @click="saveCreatedExercise()">Create</button>
+            </div>
+          </div>
+        </template>
+
 
         <!-- Overflow menu ----------------------------------------------------- -->
         <template x-if="menu">
@@ -2222,7 +2269,8 @@
 
                   <div class="rows">
                     <template x-for="row in builderExercises" :key="row.item.id">
-                      <button class="row" @click="openExercise(row.item.exercise_id, row.name)">
+                      <button class="row" @click="openExercise(row.item.exercise_id, row.name)"
+                              :class="{ 'is-superset': row.superset, [`superset-${row.superset}`]: row.superset }">
                         <span class="thumb" x-html="muscleMap(row.item.exercise_id, row.name)"></span>
                         <div class="row-text">
                           <b x-text="row.name"></b>
@@ -2278,14 +2326,21 @@
               <template x-if="builder.routine">
                 <div style="display:flex; flex-direction:column; gap:var(--space-4)">
                   <div class="rows" x-ref="builderrows">
-                    <template x-for="row in builderExercises" :key="row.item.id">
-                      <div class="row" data-card :data-key="row.item.id">
+                    <template x-for="(row, ri) in builderExercises" :key="row.item.id">
+                      <div class="row" data-card :data-key="row.item.id"
+                           :class="{ 'is-superset': row.superset, [`superset-${row.superset}`]: row.superset }">
                         <span class="grip" aria-hidden="true"
                               x-init="$dragCard($el,
                                         () => [...$refs.builderrows.querySelectorAll('[data-card]')],
                                         (to, key) => reorderRoutineItemTo(key, to))">⠿</span>
                         <span class="thumb" x-html="muscleMap(row.item.exercise_id, row.name)"></span>
-                        <div class="row-text"><b x-text="row.name"></b></div>
+                        <div class="row-text"><b x-text="row.name"></b>
+                          <small x-show="row.superset" x-cloak>Superset</small></div>
+                        <!-- Joins this row to the one below: done back to back, rest after. -->
+                        <button class="tap superset-link" x-show="ri < builderExercises.length - 1"
+                                :class="linkedToNext(row) && 'is-on'" :aria-pressed="String(linkedToNext(row))"
+                                @click="toggleRoutineSuperset(row)"
+                                :aria-label="linkedToNext(row) ? `Unlink ${row.name} from the next exercise` : `Superset ${row.name} with the next exercise`"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
                         <button class="tap" @click="dropRoutineItem(row.item)"
                                 :aria-label="`Remove ${row.name}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                       </div>

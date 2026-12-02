@@ -1320,3 +1320,12 @@ grant select, insert, update on plates.chat_key_vault to authenticated;
 update storage.buckets
    set allowed_mime_types = array['image/jpeg','image/webp','image/png','video/mp4','video/webm','application/octet-stream']
  where id = 'plates-messages';
+
+-- ---- supersets and your own exercises (added 2026-12-02) ---------------------------
+-- A superset is exercises done back to back, resting after the round. Every
+-- set of each exercise in one carries the same superset_id, as does each of a
+-- routine's exercises in one; exercises are in it while they sit next to each
+-- other with that id (see workout.markSupersets). Hevy's own superset numbers
+-- become ids on import. Covered by the tables' existing policies and grants.
+alter table plates.session_sets      add column if not exists superset_id text;
+alter table plates.routine_exercises add column if not exists superset_id text;

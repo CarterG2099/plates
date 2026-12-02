@@ -89,6 +89,14 @@ const normalise = (s) => (s ?? '')
   .sort()
   .join(' ');
 
+/** One id per Hevy superset number within a workout; null for a blank one. */
+function supersetOf(ids, hevyNumber) {
+  const n = String(hevyNumber ?? '').trim();
+  if (!n) return null;
+  if (!ids.has(n)) ids.set(n, crypto.randomUUID());
+  return ids.get(n);
+}
+
 const num = (v) => {
   const n = Number(v);
   return v === '' || v == null || !Number.isFinite(n) ? null : n;
@@ -164,6 +172,8 @@ export async function importHevy(text, { ownerEmail, existingExercises }, onProg
       notes: setRows[0].description || null,
     }, ownerEmail);
 
+    // Hevy numbers a workout's supersets 0, 1, 2…; each becomes an id of its own.
+    const supersets = new Map();
     for (const [index, row] of setRows.entries()) {
       const exercise = byKey.get(normalise(row.exercise_title));
 
@@ -179,6 +189,7 @@ export async function importHevy(text, { ownerEmail, existingExercises }, onProg
         // These sets were performed. Without this they'd never count toward
         // volume or show up as "last time".
         completed_at: started.toISOString(),
+        superset_id: supersetOf(supersets, row.superset_id),
       }, ownerEmail);
       setCount++;
     }
@@ -213,7 +224,7 @@ export async function importHevy(text, { ownerEmail, existingExercises }, onProg
     for (const row of setRows) {
       const key = normalise(row.exercise_title);
       if (!stats.has(key)) {
-        stats.set(key, { name: row.exercise_title, sets: 0, best: null });
+        stats.set(key, { name: row.exercise_title, sets: 0, best: null, superset: row.superset_id ?? '' });
         order.push(key);
       }
       const s = stats.get(key);
@@ -222,6 +233,7 @@ export async function importHevy(text, { ownerEmail, existingExercises }, onProg
       if (w != null && (s.best == null || w > s.best.weight)) s.best = { weight: w, reps: num(row.reps) };
     }
 
+    const supersets = new Map();
     for (const [position, key] of order.entries()) {
       const s = stats.get(key);
       await local.save('routine_exercises', {
@@ -233,6 +245,7 @@ export async function importHevy(text, { ownerEmail, existingExercises }, onProg
         target_weight_lb: s.best?.weight ?? null,
         rest_seconds: DEFAULT_REST_SECONDS,
         notes: s.name,
+        superset_id: supersetOf(supersets, s.superset),
       }, ownerEmail);
     }
     routineCount++;
