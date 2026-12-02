@@ -2359,9 +2359,9 @@
       </main>
       </template>
 
-      <!-- Plan: Sunday meal prep — pick the batch, shop for it, eat it down
-           through the week. x-if like Stats, so its getters only run while it
-           is open. -->
+      <!-- Plan: Sunday meal prep — pick the batch and shop for it. Each recipe
+           becomes a Meal to log from search. x-if like Stats, so its getters
+           only run while it is open. -->
       <template x-if="$store.ui.view === 'plan'">
       <main class="app-main" x-data="planPage">
 
@@ -2453,7 +2453,6 @@
         <template x-if="mode === 'list'">
           <div class="plan-stack">
             <div class="plan-bar">
-              <button class="tap" @click="showList = false" aria-label="Back to the week"><svg class="icon icon-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
               <span class="card-label">Shopping list</span>
             </div>
             <section class="card">
@@ -2488,43 +2487,7 @@
                x-text="`Not in the cart, no product yet: ${cart.skipped.join(', ')}. Tap one to paste a Walmart link.`"></p>
             <a class="btn btn-primary btn-block" x-show="cart.url" :href="cart.url" target="_blank" rel="noopener"
                x-text="`Add ${cart.count} to Walmart cart`"></a>
-          </div>
-        </template>
-
-        <!-- The week as it goes: portions left, one tap to log one. -->
-        <template x-if="mode === 'week'">
-          <div class="plan-stack">
-            <section class="card" aria-label="Portions left">
-              <div class="readout-head">
-                <div>
-                  <div class="readout-total"><span x-text="totalLeft"></span><small class="plan-of" x-text="` / ${totalPortions}`"></small></div>
-                  <div class="readout-of">portions left</div>
-                </div>
-                <div class="plan-breakdown" x-text="`Prepped for the week of\n${plan.week_of}`"></div>
-              </div>
-              <div class="plan-pips" aria-hidden="true">
-                <template x-for="(full, i) in pips" :key="i">
-                  <i :class="full && 'is-left'"></i>
-                </template>
-              </div>
-            </section>
-
-            <template x-for="b in left" :key="b.recipe_id">
-              <article class="card plan-batch">
-                <div class="plan-batch-head">
-                  <div class="plan-batch-title"><h2 x-text="b.title"></h2></div>
-                  <div class="plan-batch-n">
-                    <b x-text="b.left"></b>
-                    <small>left</small>
-                  </div>
-                </div>
-                <small class="plan-scale" x-show="b.eaten" x-text="whoAte(b)"></small>
-                <button class="btn btn-primary" @click="logPortion(b)" :disabled="!b.left">Log a portion</button>
-              </article>
-            </template>
-            <small class="plan-hint">Logging a portion adds it to Today with the recipe's macros and counts it down here.</small>
-
-            <button class="btn btn-block" @click="showList = true">Shopping list</button>
+            <small class="plan-hint">Each recipe is in your Meals as one portion. Search for it on Today to log it.</small>
             <button class="btn btn-block" @click="planNext()">Plan next Sunday</button>
           </div>
         </template>

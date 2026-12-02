@@ -1,7 +1,7 @@
 /**
  * grocery.js — Sunday meal prep: one or two recipes cooked in a batch big
  * enough for the week, the shopping list they make, the link that puts that
- * list in a Walmart cart, and the portions left as the week goes.
+ * list in a Walmart cart, and the recipes saved as Meals to log from search.
  *
  * One plan for the household. The three tables are read and written the way the
  * logs are read — by the owner and whoever they share with — so either of you
@@ -20,7 +20,7 @@
 import { supabase } from './supabase.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
-import { toDateOnly, logFood } from './food.js';
+import { toDateOnly, saveCombo } from './food.js';
 
 /** A week of Sunday prep: five dinners each, no lunches, until changed. */
 export const DEFAULT_PREP = { dinners: 5, lunches: 0 };
@@ -248,27 +248,6 @@ export function weekOf(date = new Date()) {
   return toDateOnly(d);
 }
 
-/**
- * How much of each batch is left. A portion eaten is a log entry for that
- * recipe since the plan was made — by either of you, which is the point of a
- * shared prep — counted by its quantity in servings.
- */
-export function portionsLeft(plan, log) {
-  if (!plan) return [];
-  return plan.meals.map((batch) => {
-    const byOwner = {};
-    let eaten = 0;
-    for (const e of log) {
-      if (e.deleted_at || e.is_planned || e.recipe_id !== batch.recipe_id) continue;
-      if (e.logged_at < plan.accepted_at) continue;
-      const n = Number(e.quantity) || 1;
-      eaten += n;
-      byOwner[e.owner_email] = (byOwner[e.owner_email] ?? 0) + n;
-    }
-    return { ...batch, eaten, left: Math.max(0, batch.portions - eaten), byOwner };
-  });
-}
-
 async function ask(body) {
   if (!navigator.onLine) throw new Error('Suggesting recipes needs a connection.');
   const { data, error } = await supabase.functions.invoke('plan-week', { body });
@@ -318,13 +297,57 @@ export async function acceptPlan({ batches, lines, email, now = new Date() }) {
 }
 
 /**
- * One prepped portion, logged now: the recipe's macros as the plan copied
- * them, one serving, stamped with the recipe so the count goes down.
+ * The prep's recipes as Meals, one portion each, so a portion is logged from
+ * search like any other meal rather than from the Plan tab.
+ *
+ * Each of you gets your own copy: the plan is shared, but a meal belongs to
+ * whoever logs it, and only the owner may write it. So this runs on each
+ * phone for its own person, whichever phone made the plan.
+ *
+ * A Meal never changes once made. Prepping the same recipe again reuses the
+ * one you have when the macros still match, and adds a new one, named by the
+ * prep date, when they don't, so last month's version stays as it was.
+ *
+ * The id comes from the plan, the recipe and the person, so running this twice,
+ * or on two phones at once, writes the same row, and a Meal you deleted stays
+ * deleted rather than coming back on the next sync. So `combos` must include
+ * the deleted ones.
  */
-export function logPortion(batch, email) {
-  const portion = { name: batch.title, brand: 'Meal prep', recipe_id: batch.recipe_id, serving_qty: 1, serving_unit: 'serving' };
-  for (const m of RECIPE_MACROS) portion[m] = batch[m] ?? null;
-  return logFood({ food: portion, quantity: 1, unit: 'serving', ownerEmail: email, date: new Date() });
+export async function prepMeals(plan, combos, email, locale) {
+  if (!plan || !email) return [];
+  const made = [];
+  for (const batch of plan.meals ?? []) {
+    // A meal with no calories logs nothing; the batch card already says why.
+    if (batch.calories == null) continue;
+    const id = await prepMealId(plan.id, batch.recipe_id, email);
+    if (combos.some((c) => c.id === id)) continue;
+    if (combos.some((c) => c.owner_email === email && !c.deleted_at && sameMeal(c, batch))) continue;
+
+    const day = new Date(plan.accepted_at).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+    const item = { food_id: null, name: batch.title, recipe_id: batch.recipe_id, quantity: 1, unit: 'serving' };
+    for (const m of RECIPE_MACROS) item[m] = batch[m] ?? null;
+    made.push(await saveCombo({ id, name: `${batch.title} · ${day}`, items: [item] }, email));
+  }
+  return made;
+}
+
+/** A Meal that is exactly one portion of this recipe at these macros. */
+function sameMeal(combo, batch) {
+  const items = combo.items ?? [];
+  if (items.length !== 1) return false;
+  const [item] = items;
+  return item.recipe_id === batch.recipe_id && Number(item.quantity) === 1
+    && RECIPE_MACROS.every((m) => (item[m] ?? null) === (batch[m] ?? null));
+}
+
+/** A uuid that is always the same for this plan, recipe and person. */
+async function prepMealId(planId, recipeId, email) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256',
+    new TextEncoder().encode(`prep-meal:${planId}:${recipeId}:${email.toLowerCase()}`))).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;   // version 5, name-based
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;   // RFC 4122 variant
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Tick or untick. The row keeps its owner when the other of you does it. */

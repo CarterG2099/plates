@@ -196,35 +196,6 @@ test('the scale line says how much of the recipe to cook', () => {
 const ME = 'cgividen20@gmail.com';
 const AANA = 'aanabraithwaite@gmail.com';
 
-test('portions left count down by what either of you logged from the recipe since the plan', () => {
-  const plan = { accepted_at: '2026-11-09T10:00:00Z', meals: [
-    { recipe_id: 1, title: 'Salad', portions: 5 },
-    { recipe_id: 2, title: 'Bowl', portions: 5 },
-  ] };
-  const log = [
-    { recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-10T19:00:00Z' },
-    { recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-11T19:00:00Z' },
-    { recipe_id: 1, owner_email: AANA, quantity: 1, logged_at: '2026-11-11T19:00:00Z' },
-    { recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-02T19:00:00Z' },        // last week's
-    { recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-12T19:00:00Z', deleted_at: 'x' },
-    { recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-13T19:00:00Z', is_planned: true },
-    { recipe_id: 2, owner_email: AANA, quantity: 2, logged_at: '2026-11-12T19:00:00Z' },
-    { recipe_id: 9, owner_email: ME, quantity: 1, logged_at: '2026-11-12T19:00:00Z' },
-  ];
-  const [salad, bowl] = g.portionsLeft(plan, log);
-  assert.deepEqual([salad.eaten, salad.left, salad.byOwner], [3, 2, { [ME]: 2, [AANA]: 1 }]);
-  assert.deepEqual([bowl.eaten, bowl.left], [2, 3]);
-  assert.deepEqual(g.portionsLeft(null, log), []);
-});
-
-test('a portion never goes below zero left', () => {
-  const plan = { accepted_at: '2026-11-09T10:00:00Z', meals: [{ recipe_id: 1, portions: 1 }] };
-  const log = [1, 2].map(() => ({ recipe_id: 1, owner_email: ME, quantity: 1, logged_at: '2026-11-10T00:00:00Z' }));
-  assert.equal(g.portionsLeft(plan, log)[0].left, 0);
-});
-
-// ---- saving -------------------------------------------------------------------
-
 test('accepting saves the batches and their list locally, staples already ticked', async () => {
   const batches = g.batchesFor([{ recipe_id: 1 }], 4, RECIPES);
   const plan = await g.acceptPlan({
@@ -248,17 +219,85 @@ test('accepting saves the batches and their list locally, staples already ticked
   assert.ok(queued.includes('meal_plans') && queued.includes('shopping_items'), 'queued for sync');
 });
 
-test('logging a portion is one serving with the batch\'s macros, stamped with the recipe', async () => {
-  const [batch] = g.batchesFor([{ recipe_id: 5 }], 5, new Map([[5, BRISKET]]));
-  const entry = await g.logPortion(batch, AANA);
-  assert.equal(entry.owner_email, AANA);
-  assert.equal(entry.recipe_id, 5);
-  assert.equal(entry.quantity, 1);
-  assert.equal(entry.calories, 955);
-  assert.equal(entry.protein_g, 56);
-  assert.equal(entry.fiber_g, null, 'unknown fibre stays unknown');
-  assert.equal(entry.is_planned, false);
-  assert.match(entry.description, /Texas Style Smoked Beef Brisket · Meal prep/);
+// ---- prepped recipes as Meals ----------------------------------------------------
+
+const food = await import('../docs/js/food.js');
+
+async function prepPlan(recipes, when = new Date(2025, 11, 6, 18)) {
+  return g.acceptPlan({ batches: g.batchesFor(recipes.map((id) => ({ recipe_id: id })), 10,
+    new Map([...RECIPES, [5, BRISKET], [6, CHILI]])), lines: [], email: ME, now: when });
+}
+
+const CHILI = { id: 6, title: 'Turkey Chili', servings_count: 6, calories: 420, protein_g: 38, carbs_g: 30, fat_g: 14, fiber_g: 9, sodium_mg: 700 };
+const combosOf = async (email) => (await local.all('meal_combos')).filter((c) => c.owner_email === email);
+
+test('a prepped recipe becomes a Meal: one portion at its macros, named by the prep date', async () => {
+  const plan = await prepPlan([6]);
+  const [meal] = await g.prepMeals(plan, await local.allRaw('meal_combos'), ME, 'en-US');
+  assert.equal(meal.name, 'Turkey Chili · Dec 6');
+  assert.equal(meal.owner_email, ME);
+  assert.equal(meal.items.length, 1);
+  const [item] = meal.items;
+  assert.deepEqual([item.food_id, item.recipe_id, item.quantity, item.unit], [null, 6, 1, 'serving']);
+  assert.deepEqual([item.calories, item.protein_g, item.carbs_g, item.fat_g, item.fiber_g, item.sodium_mg],
+    [420, 38, 30, 14, 9, 700]);
+  assert.ok((await local.outbox()).some((e) => e.table === 'meal_combos' && e.row.id === meal.id), 'queued for sync');
+
+  // Logged from search, it is a portion of the recipe at those macros.
+  const [entry] = await food.logCombo({ combo: meal, foodsById: new Map(), ownerEmail: ME, date: new Date() });
+  assert.deepEqual([entry.calories, entry.protein_g, entry.quantity, entry.recipe_id], [420, 38, 1, 6]);
+  assert.match(entry.description, /Turkey Chili/);
+});
+
+test('a recipe with no nutrition makes no Meal, since it would log nothing', async () => {
+  const plan = await prepPlan([1]);
+  assert.deepEqual(await g.prepMeals(plan, await local.allRaw('meal_combos'), ME, 'en-US'), []);
+});
+
+test('the same prep twice, or on two phones, is one Meal, and a deleted one stays deleted', async () => {
+  const plan = await prepPlan([5], new Date(2025, 11, 13, 18));
+  const [first] = await g.prepMeals(plan, await local.allRaw('meal_combos'), AANA, 'en-US');
+  // The other phone, before the first one's Meal has synced to it, makes the same row.
+  const [again] = await g.prepMeals(plan, [], AANA, 'en-US');
+  assert.equal(again.id, first.id);
+  assert.equal((await combosOf(AANA)).filter((c) => c.items[0]?.recipe_id === 5).length, 1);
+
+  await food.deleteCombo(first.id);
+  assert.deepEqual(await g.prepMeals(plan, await local.allRaw('meal_combos'), AANA, 'en-US'), []);
+});
+
+test('each of you gets your own copy of the shared prep', async () => {
+  const plan = await prepPlan([6], new Date(2025, 11, 20, 18));
+  const mine = await g.prepMeals(plan, [], ME, 'en-US');
+  const hers = await g.prepMeals(plan, [], AANA, 'en-US');
+  assert.equal(mine[0].owner_email, ME);
+  assert.equal(hers[0].owner_email, AANA);
+  assert.notEqual(mine[0].id, hers[0].id);
+});
+
+test('prepping it again reuses the Meal while the macros match, and adds a dated one when they change', async () => {
+  const email = 'third@example.com';
+  const first = await prepPlan([6], new Date(2025, 11, 6, 18));
+  const [dec] = await g.prepMeals(first, await local.allRaw('meal_combos'), email, 'en-US');
+
+  const same = await prepPlan([6], new Date(2026, 0, 3, 18));
+  assert.deepEqual(await g.prepMeals(same, await local.allRaw('meal_combos'), email, 'en-US'), [], 'nothing changed');
+
+  // Versions are ordered by when they were saved, a month apart in life; a few ms here.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const changed = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 6 }], 10,
+    new Map([[6, { ...CHILI, calories: 450 }]])), lines: [], email: ME, now: new Date(2026, 0, 10, 18) });
+  const [jan] = await g.prepMeals(changed, await local.allRaw('meal_combos'), email, 'en-US');
+  assert.equal(jan.name, 'Turkey Chili · Jan 10');
+  assert.equal(jan.items[0].calories, 450);
+
+  const old = (await combosOf(email)).find((c) => c.id === dec.id);
+  assert.equal(old.items[0].calories, 420, 'the earlier version is left as it was');
+  assert.equal(old.deleted_at ?? null, null);
+
+  // Search shows them together, newest first.
+  const found = food.searchCombos(food.ownedCombos(await local.allRaw('meal_combos'), email), 'chili');
+  assert.deepEqual(found.map((c) => c.name), ['Turkey Chili · Jan 10', 'Turkey Chili · Dec 6']);
 });
 
 test('ticking an item off keeps its owner when the other of you does it', async () => {
@@ -401,38 +440,54 @@ test('a failed suggestion says why and saves nothing', withPlanWeek({ plan: { er
     assert.equal(page.busy, '');
   }));
 
-test('the week counts portions down as either of you logs one, and says who had what', async () => {
-  const page = planPage();
-  const plan = await g.acceptPlan({
-    batches: g.batchesFor([{ recipe_id: 5 }], 3, new Map([[5, BRISKET]])),
-    lines: [], email: ME, now: new Date(Date.now() + 120_000),
-  });
-  await Alpine.store('data').refreshCore();
-  assert.equal(page.plan.id, plan.id);
-  assert.equal(page.mode, 'week');
-  assert.equal(page.totalLeft, 3);
-
-  await local.save('food_log', { recipe_id: 5, quantity: 1, logged_at: new Date(Date.now() + 180_000).toISOString(), is_planned: false }, AANA);
-  await page.logPortion(page.left[0]);
-  // logPortion stamps now, before the plan's future accepted_at in this test, so count Aana's only.
-  await local.save('food_log', { recipe_id: 5, quantity: 1, logged_at: new Date(Date.now() + 180_000).toISOString(), is_planned: false }, ME);
-  await Alpine.store('data').refreshCore();
-  assert.equal(page.totalLeft, 1);
-  assert.deepEqual(page.pips, [false, false, true]);
-  assert.equal(page.whoAte(page.left[0]), 'You had 1 · Aana had 1');
-});
-
-test('planning next Sunday keeps this week on hand until the new list is made', async () => {
+test('planning next Sunday keeps this week\'s list on hand until the new one is made', async () => {
   const page = planPage();
   page.suggest = async () => {};
   await Alpine.store('data').refreshCore();
-  assert.equal(page.mode, 'week');
+  assert.equal(page.mode, 'list');
   page.planNext();
   assert.equal(page.mode, 'prep');
   page.cancelPlanning();
-  assert.equal(page.mode, 'week');
-  page.showList = true;
   assert.equal(page.mode, 'list');
+});
+
+test('making the list saves the recipes as Meals for whoever made it', withPlanWeek({
+  ingredients: { recipes: {} },
+}, async () => {
+  const page = planPage();
+  // Macros no earlier test used, so this is a new Meal rather than a reused one.
+  page.recipeList = [...page.recipeList, { ...CHILI, calories: 515 }];
+  page.picks = [{ recipe_id: 6 }];
+  page.count = 1;
+  await page.makeList();
+  assert.equal(page.error, '');
+  assert.equal(page.mode, 'list');
+  const meals = (await combosOf(ME)).filter((c) => c.items[0]?.recipe_id === 6 && c.items[0].calories === 515);
+  assert.ok(meals.some((c) => c.name === `Turkey Chili · ${new Date(page.plan.accepted_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`),
+    'in my Meals, named by today');
+}));
+
+test('the other phone makes its own copy when the plan syncs to it, and a deleted one stays deleted', async () => {
+  // Macros no earlier test used, so an older Chili Meal can't stand in for this one.
+  const plan = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 6 }], 10,
+    new Map([[6, { ...CHILI, calories: 611 }]])), lines: [], email: ME, now: new Date() });
+  Alpine.store('auth').session = { user: { email: AANA } };
+  const hersNow = async () => (await combosOf(AANA)).filter((c) => c.items[0]?.recipe_id === 6 && c.items[0].calories === 611);
+  try {
+    await Alpine.store('data').refreshCore();
+    assert.equal((await hersNow()).length, 0, 'not made until a sync brings the plan in');
+    await Alpine.store('data').refresh();
+    const hers = await hersNow();
+    assert.equal(hers.length, 1);
+    assert.equal(plan.owner_email, ME, 'the plan was mine');
+
+    await food.deleteCombo(hers[0].id);
+    await Alpine.store('data').refresh();
+    assert.equal((await hersNow()).length, 0, 'stays deleted');
+  } finally {
+    Alpine.store('auth').session = { user: { email: ME } };
+    await local.remove('meal_plans', plan.id);
+  }
 });
 
 test('the list puts what to buy first, tags each row with its product, and the cart follows', async () => {
@@ -491,9 +546,11 @@ test('the cart button is a plain link to the built URL, opened outside the app',
   assert.match(html, /x-text="`Not in the cart, no product yet: \$\{cart\.skipped\.join\(', '\)\}/);
 });
 
-test('the three screens are chosen by mode, and a portion is logged from the week', () => {
-  for (const mode of ['prep', 'list', 'week']) assert.match(html, new RegExp(`<template x-if="mode === '${mode}'">`));
-  assert.match(html, /@click="logPortion\(b\)" :disabled="!b\.left">Log a portion<\/button>/);
+test('two screens chosen by mode; no countdown, and the list says the recipes are in Meals', () => {
+  for (const mode of ['prep', 'list']) assert.match(html, new RegExp(`<template x-if="mode === '${mode}'">`));
+  assert.doesNotMatch(html, /mode === 'week'|logPortion|portions left/);
+  assert.match(html, /Each recipe is in your Meals as one portion\. Search for it on Today to log it\./);
+  assert.match(html, /<button class="btn btn-block" @click="planNext\(\)">Plan next Sunday<\/button>/);
   assert.match(html, /@click="setCount\(1\)">1 recipe<\/button>/);
 });
 

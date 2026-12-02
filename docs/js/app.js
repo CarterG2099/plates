@@ -528,6 +528,7 @@ Alpine.store('auth', {
       await Alpine.store('data').refreshCore();
       sync.start();
       Alpine.store('data').refreshTraining();
+      Alpine.store('data').prepMeals();    // a prep made on the other phone
       this.verify();                       // deliberately not awaited
       Alpine.store('data').refreshApiFoods();   // upkeep, also not awaited
       Alpine.store('data').refreshThumbs();     // pictures for the exercise lists
@@ -599,6 +600,7 @@ Alpine.store('auth', {
       await Alpine.store('data').refreshCore();
       sync.start();
       Alpine.store('data').refreshTraining();
+      Alpine.store('data').prepMeals();
       Alpine.store('data').refreshApiFoods();
       Alpine.store('data').refreshThumbs();
     } else {
@@ -854,6 +856,22 @@ Alpine.store('data', {
   async refresh() {
     await this.refreshCore();
     await this.refreshTraining();
+    await this.prepMeals();
+  },
+
+  /**
+   * The current prep's recipes as Meals for whoever is signed in — on the phone
+   * that made the plan, and on the other one when the plan syncs to it. See
+   * grocery.prepMeals. Upkeep: a failure here waits for the next sync.
+   */
+  async prepMeals() {
+    const email = Alpine.store('auth').email;
+    try {
+      // allRaw, tombstones included: a Meal you deleted must not be made again.
+      const combos = await local.allRaw('meal_combos');
+      const made = await grocery.prepMeals(grocery.currentPlan(raw.mealPlans), combos, email);
+      if (made.length) await this.refreshCore();
+    } catch { /* tried again on the next sync */ }
   },
 });
 
@@ -4775,7 +4793,6 @@ Alpine.data('planPage', () => ({
   count: grocery.MAX_BATCHES,
   picks: [],            // [{recipe_id, reason}] — unsaved
   planning: false,      // planning next week while this week's prep still shows
-  showList: false,
   busy: '',             // '' | 'suggesting' | 'saving'
   error: '',
   recipeList: [],       // every recipe, yours first
@@ -4798,10 +4815,9 @@ Alpine.data('planPage', () => ({
 
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },
 
-  /** Which screen: choosing recipes, the shopping list, or the week as it goes. */
+  /** Which screen: choosing recipes, or the shopping list for the ones chosen. */
   get mode() {
-    if (this.planning || !this.plan) return 'prep';
-    return this.showList ? 'list' : 'week';
+    return this.planning || !this.plan ? 'prep' : 'list';
   },
 
   // ---- choosing ----------------------------------------------------------------
@@ -4908,9 +4924,9 @@ Alpine.data('planPage', () => ({
         ingredients, this.recipesById);
       await grocery.acceptPlan({ batches, lines, email: this.email });
       await Alpine.store('data').refreshCore();
+      await Alpine.store('data').prepMeals();
       this.planning = false;
       this.picks = [];
-      this.showList = true;
     } catch (e) {
       this.error = e.message ?? String(e);
     } finally {
@@ -4920,44 +4936,11 @@ Alpine.data('planPage', () => ({
 
   planNext() {
     this.planning = true;
-    this.showList = false;
     this.picks = [];
     this.suggest();
   },
 
   cancelPlanning() { this.planning = false; this.picks = []; this.error = ''; },
-
-  // ---- the week ------------------------------------------------------------------
-
-  get left() { return grocery.portionsLeft(this.plan, snapshot().log); },
-  get totalPortions() { return this.left.reduce((n, b) => n + b.portions, 0); },
-  get totalLeft() { return this.left.reduce((n, b) => n + b.left, 0); },
-
-  /** One pip per portion, the eaten ones first. */
-  get pips() {
-    return Array.from({ length: this.totalPortions }, (_, i) => i >= this.totalPortions - this.totalLeft);
-  },
-
-  /** "You had 2 · Aana had 1". */
-  whoAte(batch) {
-    const me = this.email.toLowerCase();
-    const members = Alpine.store('auth').members;
-    return Object.entries(batch.byOwner)
-      .sort(([a], [b]) => Number(b.toLowerCase() === me) - Number(a.toLowerCase() === me))
-      .map(([owner, n]) => {
-        const who = owner.toLowerCase() === me
-          ? 'You'
-          : members.find((m) => m.email?.toLowerCase() === owner.toLowerCase())?.display_name || 'Them';
-        return `${who} had ${n}`;
-      })
-      .join(' · ');
-  },
-
-  async logPortion(batch) {
-    await grocery.logPortion(batch, this.email);
-    await Alpine.store('data').refreshCore();
-    Alpine.store('ui').flash(`Logged a portion of ${batch.title}`);
-  },
 
   // ---- the list -------------------------------------------------------------------
 
