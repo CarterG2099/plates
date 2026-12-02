@@ -138,3 +138,7 @@ test('the Recipes list on the add screen shows mine first, and a search keeps th
   log.term = 'a';   // every title but Chili
   assert.deepEqual(log.recipeRows.map((r) => r.id), [2, 4, 1]);
 });
+
+test('recipes are fetched with their read ingredient lines, so the Plan tab needs no Gemini for them', () => {
+  assert.ok(recipes.COLUMNS.split(',').includes('ingredient_items'));
+});

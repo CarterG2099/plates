@@ -28,6 +28,13 @@ export const VOLUME = {
 
 const CUP_ML = VOLUME.cup;
 
+/**
+ * Containers a recipe counts in whose size it didn't give: one of the
+ * product, whatever it holds. (A size it did give is used instead; see
+ * grocery.itemsOf. A can without one is weighed as the common 15 oz can.)
+ */
+const PACKAGES = new Set(['package', 'jar', 'bottle', 'box', 'bag']);
+
 /** A recipe "can" with nothing better known: the common 15 oz can. */
 const CAN_GRAMS = 425;
 
@@ -377,7 +384,7 @@ export function packagesFor({ key, qty, unit }, productName, learned = []) {
   const amount = amountOf(qty, unit);
   if (!amount) return { count: 1, need: [] };
   // A package in the recipe is one of the product, whatever it weighs.
-  if (amount.kind === 'count' && amount.unit === 'package') return { count: packages(amount.value, 1), need: [] };
+  if (amount.kind === 'count' && PACKAGES.has(amount.unit)) return { count: packages(amount.value, 1), need: [] };
 
   const size = sizeOf(productName);
   if (!size) return { count: 1, need: [] };

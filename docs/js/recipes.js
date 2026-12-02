@@ -21,9 +21,13 @@ import { supabase } from './supabase.js';
 
 const MACROS = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
 
-/** The columns the logger needs. Ingredients and steps stay in the other app. */
+/**
+ * The columns the logger and the Plan tab need. `ingredient_items` is each
+ * ingredient line already read into {qty, unit, size, name, staple} by the
+ * recipes app; the text lines and the steps stay there.
+ */
 export const COLUMNS = ['id', 'title', 'servings', 'servings_count', 'created_by',
-  'nutrition_source', 'updated_at', ...MACROS].join(',');
+  'nutrition_source', 'updated_at', 'ingredient_items', ...MACROS].join(',');
 
 /** A recipe with at least a calorie figure can be logged; the rest are shown greyed. */
 export function hasNutrition(recipe) {

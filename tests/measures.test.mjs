@@ -72,8 +72,10 @@ test('different kinds go through what the ingredient weighs', () => {
   assert.deepEqual(m.packagesFor({ key: 'diced tomato', qty: 2, unit: 'can' }, 'Diced Tomatoes, 28 oz Can'), { count: 1, need: [] });
 });
 
-test('a package in the recipe is one product, whatever its size', () => {
-  assert.deepEqual(m.packagesFor({ key: 'taco seasoning', qty: 2, unit: 'package' }, 'Taco Seasoning, 1 oz'), { count: 2, need: [] });
+test('a package, jar, bottle, box or bag in the recipe is one product, whatever its size', () => {
+  for (const unit of ['package', 'jar', 'bottle', 'box', 'bag']) {
+    assert.deepEqual(m.packagesFor({ key: 'taco seasoning', qty: 2, unit }, 'Taco Seasoning, 1 oz'), { count: 2, need: [] }, unit);
+  }
 });
 
 test('what nobody knows yet is named, and one is bought meanwhile', () => {

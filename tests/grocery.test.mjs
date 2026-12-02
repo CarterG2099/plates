@@ -64,6 +64,16 @@ test('plurals on the shelf match the singular key', () => {
   ]) assert.ok(g.fit(key, name) > 0, `${key} in ${name}`);
 });
 
+test('a brand or describing word in front may go, down to the last two words, and the fuller fit wins', () => {
+  assert.ok(g.fit('no-salt-added black bean', 'Great Value Black Beans, 15 oz Can') > 0);
+  assert.ok(g.fit('herdez salsa verde', 'Great Value Salsa Verde, 16 oz') > 0);
+  assert.ok(g.fit('plain nonfat greek yogurt', 'Chobani Greek Yogurt, 32 oz') > 0);
+  assert.ok(g.fit('kodiak cakes pancake mix', 'Great Value Pancake Mix, 32 oz') > 0);
+  assert.ok(g.fit('herdez salsa verde', 'Herdez Salsa Verde, 16 oz') > g.fit('herdez salsa verde', 'Great Value Salsa Verde, 16 oz'));
+  assert.equal(g.fit('peanut butter', 'Great Value Unsalted Butter, 16 oz'), 0, 'never down to one word');
+  assert.equal(g.fit('red potato', 'Russet Potatoes, 5 lb'), 0);
+});
+
 test('how something was cut or kept is not needed for a match, but helps one', () => {
   assert.ok(g.fit('diced green chile', 'Old El Paso Chopped Green Chiles, 4.5 oz Can') > 0);
   assert.ok(g.fit('fire-roasted diced tomato', 'Great Value Diced Tomatoes, 14.5 oz') > 0);
@@ -266,6 +276,45 @@ test('a recipe on the plan carries its portions and what it makes', () => {
 const ME = 'cgividen20@gmail.com';
 const AANA = 'aanabraithwaite@gmail.com';
 
+// ---- ingredients the recipes app already read ----------------------------------
+
+const ITEMS = [
+  { qty: 3, unit: 'lb', size: null, name: 'chicken breast', staple: false },
+  { qty: 2, unit: 'can', size: { qty: 15, unit: 'oz' }, name: 'great northern bean', staple: false },
+  null,                                                                   // a heading, "For the sauce:"
+  { qty: 1, unit: 'jar', size: null, name: 'Salsa Verde', staple: false },
+  { qty: 1, unit: 'tsp', size: null, name: 'salt', staple: true },
+  { qty: null, unit: null, size: null, name: 'pepper', staple: true },
+  { qty: 1, unit: null, size: null, name: '  ', staple: false },          // nothing to buy
+];
+
+test('a recipe\'s read lines become shopping entries; a container with its size becomes that much of it', () => {
+  assert.deepEqual(g.itemsOf({ ingredient_items: ITEMS }), [
+    { key: 'chicken breast', name: 'chicken breast', qty: 3, unit: 'lb', staple: false },
+    { key: 'great northern bean', name: 'great northern bean', qty: 30, unit: 'oz', staple: false },
+    { key: 'salsa verde', name: 'Salsa Verde', qty: 1, unit: 'jar', staple: false },
+    { key: 'salt', name: 'salt', qty: 1, unit: 'tsp', staple: true },
+    { key: 'pepper', name: 'pepper', qty: null, unit: null, staple: true },
+  ]);
+  assert.equal(g.itemsOf({ ingredient_items: null }), null, 'not read yet');
+  assert.equal(g.itemsOf({}), null);
+  assert.deepEqual(g.itemsOf({ ingredient_items: [] }), [], 'read, and nothing to buy');
+});
+
+test('Gemini reads only the recipes the recipes app has not', withPlanWeek({
+  ingredients: { recipes: { 3: [{ key: 'stew meat', name: 'stew meat', qty: 2, unit: 'lb', staple: false }] } },
+}, async (calls) => {
+  const byId = new Map([[1, { id: 1, ingredient_items: ITEMS }], [3, { id: 3, ingredient_items: null }]]);
+  const out = await g.ingredientsFor([1, 3], byId);
+  assert.deepEqual(calls.map((c) => c.body), [{ mode: 'ingredients', recipe_ids: [3] }]);
+  assert.equal(out[1].length, 5);
+  assert.equal(out[3][0].key, 'stew meat');
+
+  calls.length = 0;
+  await g.ingredientsFor([1], byId);
+  assert.equal(calls.length, 0, 'all read already: no call at all');
+}));
+
 test('accepting saves the batches and their list locally, staples already ticked', async () => {
   const batches = [g.batchFor(RECIPES.get(1), 4)];
   const plan = await g.acceptPlan({
@@ -419,6 +468,22 @@ test('making the list reads the ingredients at each recipe\'s portions and saves
   const beans = page.items.find((i) => i.ingredient_key === 'black bean');
   assert.deepEqual([beans.qty, beans.unit], [4, 'cup'], 'two of the first recipe plus one of the second');
   assert.deepEqual(page.picks, []);
+}));
+
+test('a list from recipes the recipes app has read is made without asking Gemini', withPlanWeek({}, async (calls) => {
+  const page = planPage();
+  page.recipeList = [{ id: 71, title: 'Bean Chili', servings_count: 4, ingredient_items: ITEMS }];
+  page.add(page.recipeList[0]);
+  page.step(0, 4);                    // 8 portions of a recipe that makes 4
+  // The plan on screen is the latest; a few ms after the last test's, not a tie with it.
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  await page.makeList();
+  assert.equal(page.error, '');
+  assert.equal(calls.filter((c) => c.body.mode === 'ingredients').length, 0);
+  const beans = page.items.find((i) => i.ingredient_key === 'great northern bean');
+  assert.deepEqual([beans.qty, beans.unit], [60, 'oz'], 'two 15 oz cans, doubled');
+  assert.equal(page.items.find((i) => i.ingredient_key === 'salt').have, true, 'a staple starts as had');
+  await local.remove('meal_plans', page.plan.id);
 }));
 
 test('a failed list says why and leaves the recipes chosen', withPlanWeek({ ingredients: { error: 'The reader is slow right now.' } }, async () => {

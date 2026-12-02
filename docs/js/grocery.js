@@ -211,17 +211,28 @@ const PREPARATION = new Set([
  * a matching preparation word a little better still. A name that is really a
  * longer ingredient ("Jif Peanut Butter" for butter, "Coconut Milk" for milk)
  * fits less well than one that isn't.
+ *
+ * Recipes name some things with a brand or a describing word in front
+ * ("herdez salsa verde", "no-salt-added black bean", "plain nonfat greek
+ * yogurt"), so when every word doesn't fit, the leading ones may go, one at a
+ * time, down to the last two: "black bean" still finds the store's black
+ * beans, and the fuller fit always scores higher. Never down to one word, or
+ * "peanut butter" would find plain butter.
  */
 export function fit(key, productName) {
   const all = words(key);
   const what = all.filter((w) => !PREPARATION.has(w));
   const want = what.length ? what : all;
   const have = words(productName);
-  if (!want.length || !want.every((w) => have.includes(w))) return 0;
-  const extra = all.filter((w) => !want.includes(w) && have.includes(w)).length;
-  const longer = COMPOUNDS.some((c) => c.length > all.length && all.every((w) => c.includes(w))
-    && c.every((w) => have.includes(w)) && c.join(' ') !== all.join(' '));
-  return want.length * 10 + extra * 2 - (longer ? 5 : 0);
+  for (let drop = 0; drop === 0 || want.length - drop >= 2; drop++) {
+    const need = want.slice(drop);
+    if (!need.length || !need.every((w) => have.includes(w))) continue;
+    const extra = all.filter((w) => !need.includes(w) && have.includes(w)).length;
+    const longer = COMPOUNDS.some((c) => c.length > all.length && all.every((w) => c.includes(w))
+      && c.every((w) => have.includes(w)) && c.join(' ') !== all.join(' '));
+    return need.length * 10 + extra * 2 - (longer ? 5 : 0);
+  }
+  return 0;
 }
 
 /** The catalog's best product for an ingredient, the newest on a tie, or null. */
@@ -340,7 +351,47 @@ async function ask(body) {
   return data;
 }
 
-/** Each recipe's ingredients as shopping entries, by recipe id. */
+/**
+ * A recipe's ingredients as shopping entries, from the lines the recipes app
+ * already read ({qty, unit, size, name, staple} each), or null when it hasn't.
+ * A container with its size given ("2 can (15 oz)") becomes that much of the
+ * size's unit (30 oz), which is what a product's size is compared with.
+ * Headings and unreadable lines are null there, and skipped here.
+ */
+export function itemsOf(recipe) {
+  const items = recipe?.ingredient_items;
+  if (!Array.isArray(items)) return null;
+  return items.filter((i) => i && String(i.name ?? '').trim()).map((i) => {
+    const name = String(i.name).trim();
+    const sized = i.qty != null && i.size?.qty > 0 && i.size?.unit;
+    return {
+      key: name.toLowerCase().replace(/\s+/g, ' '),
+      name,
+      qty: sized ? i.qty * i.size.qty : (i.qty ?? null),
+      unit: sized ? i.size.unit : (i.unit ?? null),
+      staple: i.staple === true,
+    };
+  });
+}
+
+/**
+ * Every recipe's shopping entries, by recipe id: read from the recipe where
+ * the recipes app has read its lines, which is instant, and from Gemini only
+ * for the ones it hasn't.
+ */
+export async function ingredientsFor(recipeIds, recipesById) {
+  const out = {};
+  const unread = [];
+  for (const id of recipeIds) {
+    const items = itemsOf(recipesById.get(id));
+    if (items) out[id] = items;
+    else unread.push(id);
+  }
+  if (unread.length) Object.assign(out, await readIngredients(unread));
+  return out;
+}
+
+/** Each recipe's ingredients as shopping entries, by recipe id, read by Gemini. */
 export async function readIngredients(recipeIds) {
   const data = await ask({ mode: 'ingredients', recipe_ids: recipeIds });
   return data.recipes ?? {};

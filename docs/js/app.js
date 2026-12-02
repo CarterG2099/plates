@@ -4895,7 +4895,7 @@ Alpine.data('planPage', () => ({
     this.error = '';
     this.busy = 'saving';
     try {
-      const ingredients = await grocery.readIngredients(batches.map((b) => b.recipe_id));
+      const ingredients = await grocery.ingredientsFor(batches.map((b) => b.recipe_id), this.recipesById);
       const lines = grocery.combine(batches.map((b) => ({ recipe_id: b.recipe_id, servings: b.portions })),
         ingredients, this.recipesById);
       await grocery.acceptPlan({ batches, lines, email: this.email });
