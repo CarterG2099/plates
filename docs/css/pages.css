@@ -2219,7 +2219,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .protein-flag { color: var(--color-warning); }
 
 /* ---- Plan ------------------------------------------------------------------ */
-/* Sunday meal prep. Built from Today's readout and the shared card, so the
+/* Meal prep. Built from Today's readout and the shared card, so the
    numbers read in the same mono as calories do. */
 
 .plan-stack { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -2233,13 +2233,6 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
   color: var(--color-text-muted);
 }
 
-.plan-steppers {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
 .plan-count { display: flex; align-items: center; gap: var(--space-2); }
 .plan-count-name { flex: 1; }
 .plan-count-n {
@@ -2248,80 +2241,19 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
-.plan-hint, .plan-reason { color: var(--color-text-dim); font-size: var(--text-sm); }
-.plan-reason { color: var(--color-text-muted); }
+.plan-hint { color: var(--color-text-dim); font-size: var(--text-sm); }
 
-.plan-head, .plan-bar {
+.plan-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-1) 2px 0;
 }
-.plan-bar { justify-content: flex-start; }
-
-.plan-seg {
-  display: flex;
-  padding: 2px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-}
-.plan-seg button {
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-.plan-seg button.is-active { background: var(--color-primary); color: #fff; }
 
 .plan-batch-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
 .plan-batch-title { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .plan-batch-title h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.25; }
-.plan-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.plan-tags .tag-high-protein { margin-top: 0; }
-.plan-tag {
-  padding: 2px var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-.plan-batch-n { flex: none; text-align: right; display: flex; flex-direction: column; }
-.plan-batch-n b {
-  font-family: var(--font-sans);
-  font-size: var(--text-2xl);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -.035em;
-  line-height: 1;
-}
-.plan-batch-n small {
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  color: var(--color-text-dim);
-}
 .plan-scale { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--color-text-muted); }
-
-.plan-macros { display: flex; flex-direction: column; gap: var(--space-2); }
-.plan-macro-line {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-}
-.plan-macro-line span + span { color: var(--color-text-muted); }
-.plan-macro-bar { display: flex; gap: 3px; height: 5px; }
-.plan-macro-bar i { display: block; min-width: 3px; border-radius: var(--radius-pill); }
-.plan-macro-bar .is-protein { background: var(--color-protein); }
-.plan-macro-bar .is-carbs { background: var(--color-carbs); }
-.plan-macro-bar .is-fat { background: var(--color-fat); }
-.plan-batch-foot {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
 
 .plan-list { display: flex; flex-direction: column; }
 .plan-item {
@@ -2334,6 +2266,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .plan-item input[type="checkbox"] { flex: none; width: 22px; height: 22px; accent-color: var(--color-success); }
 .plan-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plan-item-text small { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--color-text-dim); }
+.plan-item-text .plan-item-product { color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-item-tag {
   flex: none;
   min-height: 44px;
@@ -2348,7 +2281,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .plan-skipped { margin: 0; font-family: var(--font-sans); font-size: var(--text-xs); line-height: 1.6; color: var(--color-warning); }
 
 .plan-swap-list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 50vh; overflow-y: auto; }
-.plan-swap-list .setting { width: 100%; text-align: left; }
+.plan-swap-list .setting { width: 100%; text-align: left; align-items: flex-start; }
 .plan-swap-list .setting[aria-pressed="true"] { border-color: var(--color-primary); box-shadow: inset 0 0 0 1px var(--color-primary); }
 
 /* ---- Today: the day, the week, the rings ------------------------------------- */

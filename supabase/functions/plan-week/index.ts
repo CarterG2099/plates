@@ -1,15 +1,21 @@
 // plan-week — recipes to batch-cook on Sunday for the week, and each recipe's
 // ingredients as shopping-list entries.
 //
-// Two modes, one function because they share the plumbing:
+// Three modes, one function because they share the plumbing:
 //
 //   plan         — picks one or two recipes for a Sunday batch cook of N
 //                  portions from public.recipes, leaning on the household's
 //                  own recipes, the main eater's goal and what was eaten
 //                  lately. Ids only; `exclude` keeps out the ones already
 //                  chosen or turned down, which is how a swap asks for one.
+//                  The app stopped asking for suggestions on 2026-12-02, when
+//                  the Plan tab became search-and-add; kept until that settles.
 //   ingredients  — the free-text ingredient lines of the given recipes, as
 //                  {name, qty, unit, staple}, for the client to add up.
+//   measures     — what one cup, one, a clove… of each given ingredient
+//                  weighs, for the counts the client can't work out from its
+//                  own reference. The client keeps the answers, so each is
+//                  asked once.
 //
 // The client asks for ingredients separately, once the recipes are settled.
 //
@@ -22,8 +28,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // independent bundles, so a path out of this directory does not resolve.
 import { askGemini } from "./gemini.ts";
 import {
-  cleanIngredients, cleanPicks, cleanPrepRequest, cleanRecipeIds, INGREDIENTS_SCHEMA,
-  ingredientsPrompt, PLAN_SCHEMA, planPrompt,
+  cleanIngredients, cleanMeasureRequest, cleanMeasures, cleanPicks, cleanPrepRequest, cleanRecipeIds,
+  INGREDIENTS_SCHEMA, ingredientsPrompt, MEASURES_SCHEMA, measuresPrompt, PLAN_SCHEMA, planPrompt,
 } from "./plan-prompt.ts";
 
 const cors = {
@@ -62,6 +68,19 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch (_) { /* empty body: caught below */ }
+
+  if (body?.mode === "measures") {
+    const items = cleanMeasureRequest(body.items);
+    if (!items.length) return json({ error: "Nothing to measure." }, 400);
+    const answer = await askGemini(apiKey, measuresPrompt(items), [], { schema: MEASURES_SCHEMA, model });
+    if ("error" in answer) return json({ error: answer.error });
+    try {
+      return json({ measures: cleanMeasures(JSON.parse(stripFences(answer.text)), items) });
+    } catch (e) {
+      console.error("measures parse", String(e));
+      return json({ error: "Couldn't work out those amounts — try again." });
+    }
+  }
 
   if (body?.mode === "ingredients") {
     const ids = cleanRecipeIds(body.recipe_ids);

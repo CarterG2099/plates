@@ -1,32 +1,26 @@
 /**
- * grocery.js — Sunday meal prep: one or two recipes cooked in a batch big
- * enough for the week, the shopping list they make, the link that puts that
- * list in a Walmart cart, and the recipes saved as Meals to log from search.
+ * grocery.js — meal prep: the recipes you're cooking and how many portions of
+ * each, the shopping list they make, and the link that puts that list in a
+ * Walmart cart.
  *
- * One plan for the household. The three tables are read and written the way the
- * logs are read — by the owner and whoever they share with — so either of you
- * can tick things off the same list.
+ * One plan for the household. Its tables are read and written the way the logs
+ * are read — by the owner and whoever they share with — so either of you can
+ * tick things off the same list, and the products and measures either of you
+ * adds serve you both.
  *
- * The week is counted in portions, not days: dinners (and sometimes lunches)
- * times the people eating. The plan-week function suggests the recipes as an
- * unsaved draft; only taking it to the shopping list writes anything. After that the
- * list and the usuals are local-first like everything else.
- *
- * Walmart has no cart API. Its add-to-cart link takes item numbers, so each
- * ingredient is mapped once to a product you paste a link for (a "usual"), and
- * the button builds the link from those.
+ * Walmart has no cart API. Its add-to-cart link takes item numbers, so the
+ * products you buy are kept in a catalog (walmart_products), added by sharing a
+ * product page to Plates or pasting its link. Each line of a list is matched to
+ * a product by name, and how many to buy is worked out from the recipe's amount
+ * and the product's size (measures.js). Picking a different product for a line
+ * is remembered for that ingredient (walmart_items) and wins from then on.
  */
 
 import { supabase } from './supabase.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
-import { toDateOnly, saveCombo } from './food.js';
-
-/** A week of Sunday prep: five dinners each, no lunches, until changed. */
-export const DEFAULT_PREP = { dinners: 5, lunches: 0 };
-
-/** Batches cooked on a Sunday: one or two recipes. */
-export const MAX_BATCHES = 2;
+import { toDateOnly } from './food.js';
+import { MASS, VOLUME, packagesFor, REFERENCE } from './measures.js';
 
 /**
  * Walmart's add-to-cart link. Not documented by Walmart — it came from a
@@ -65,53 +59,25 @@ export function sharedProduct(params) {
   if (!title && !text && !url) return null;
 
   const link = [url, text, title].map((s) => s.match(/https?:\/\/\S+/)?.[0] ?? '').find(walmartItemId) ?? '';
-  const name = (title || text).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const name = (title || text).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
   return { itemId: walmartItemId(link), name };
 }
 
-const words = (text) => String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
-  .split(/[^a-z0-9]+/).filter(Boolean)
-  // "beans" is "bean": ingredient keys are singular, product names often aren't.
-  .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
-
-/**
- * The ingredients a shared product could be for, best guess first: this week's
- * list, then anything mapped before. An ingredient fits when every word of it
- * is in the product's name, and more words is a closer fit ("black bean" over
- * "bean"). An unmapped line on this week's list wins a tie, since that's the
- * gap the share is most likely filling.
- */
-export function ingredientChoices(name, items, usuals) {
-  const choices = new Map();
-  for (const item of items) {
-    if (!choices.has(item.ingredient_key)) {
-      choices.set(item.ingredient_key, { key: item.ingredient_key, label: item.label, onList: true });
-    }
-  }
-  for (const u of usuals) {
-    if (!u.deleted_at && !choices.has(u.ingredient_key)) {
-      choices.set(u.ingredient_key, { key: u.ingredient_key, label: u.ingredient_key, onList: false });
-    }
-  }
-
-  const have = new Set(words(name));
-  return [...choices.values()]
-    .map((c) => {
-      const need = words(c.label);
-      const score = need.length && need.every((w) => have.has(w)) ? need.length : 0;
-      return { ...c, mapped: Boolean(usualFor(c.key, usuals)), score };
-    })
-    .sort((a, b) => b.score - a.score
-      || Number(b.onList && !b.mapped) - Number(a.onList && !a.mapped)
-      || a.label.localeCompare(b.label));
+/** One word, singular: ingredient keys are singular, product names often aren't. */
+function singular(w) {
+  // A word that only looks plural (molasses, swiss) is cut the same way in the key and the name, so still matches.
+  if (w.length <= 3 || !w.endsWith('s')) return w;
+  if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;                     // berries
+  if (/(oes|ches|shes|xes)$/.test(w)) return w.slice(0, -2);              // tomatoes, peaches, radishes, boxes
+  return w.slice(0, -1);                                                  // beans, chiles
 }
+
+const words = (text) => String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  .split(/[^a-z0-9]+/).filter(Boolean).map(singular);
 
 // ---- amounts ------------------------------------------------------------------
 
-/** Grams and millilitres per unit. Units outside these only add to themselves. */
-const MASS = { g: 1, kg: 1000, oz: 28.3495, lb: 453.592 };
-const VOLUME = { ml: 1, l: 1000, tsp: 4.92892, tbsp: 14.7868, cup: 236.588, 'fl oz': 29.5735 };
-
+/** Weights add to weights and volumes to volumes (measures.js); any other unit only to itself. */
 function family(unit) {
   if (unit in MASS) return 'mass';
   if (unit in VOLUME) return 'volume';
@@ -209,24 +175,96 @@ export function usualFor(key, usuals) {
   return best;
 }
 
+/** Longer ingredients the reference knows ("peanut butter", "coconut milk"). */
+const COMPOUNDS = Object.keys(REFERENCE).map(words).filter((w) => w.length > 1);
+
 /**
- * The add-to-cart link for what's still to buy.
- *
- * Only items mapped to a numeric Walmart id go in; the rest come back in
- * `skipped` so the button can name them. A product two ingredients share is
- * one entry with their quantities added. A quantity of 1 is the bare id.
+ * How a thing was cut or kept, not what it is: "diced green chile" is the
+ * "Chopped Green Chiles" on the shelf, so these words help a match but aren't
+ * needed for one.
  */
-export function cartLink(items, usuals) {
+const PREPARATION = new Set([
+  'diced', 'chopped', 'minced', 'sliced', 'shredded', 'grated', 'crushed', 'cubed', 'halved',
+  'fresh', 'dried', 'frozen', 'canned', 'cooked', 'raw', 'fire', 'roasted', 'toasted',
+  'boneless', 'skinless', 'large', 'medium', 'small', 'whole',
+]);
+
+/**
+ * How well a product's name fits an ingredient: 0 unless every word of the
+ * ingredient that says what it is is in the name; more of them is better, and
+ * a matching preparation word a little better still. A name that is really a
+ * longer ingredient ("Jif Peanut Butter" for butter, "Coconut Milk" for milk)
+ * fits less well than one that isn't.
+ */
+export function fit(key, productName) {
+  const all = words(key);
+  const what = all.filter((w) => !PREPARATION.has(w));
+  const want = what.length ? what : all;
+  const have = words(productName);
+  if (!want.length || !want.every((w) => have.includes(w))) return 0;
+  const extra = all.filter((w) => !want.includes(w) && have.includes(w)).length;
+  const longer = COMPOUNDS.some((c) => c.length > all.length && all.every((w) => c.includes(w))
+    && c.every((w) => have.includes(w)) && c.join(' ') !== all.join(' '));
+  return want.length * 10 + extra * 2 - (longer ? 5 : 0);
+}
+
+/** The catalog's best product for an ingredient, the newest on a tie, or null. */
+export function bestProduct(key, products) {
+  let best = null;
+  let bestFit = 0;
+  for (const p of products) {
+    if (p.deleted_at) continue;
+    const f = fit(key, p.name);
+    if (f > bestFit || (f === bestFit && f > 0 && p.updated_at > best.updated_at)) { best = p; bestFit = f; }
+  }
+  return best;
+}
+
+/**
+ * A list line with its product and how many to buy.
+ *
+ * The product is the one picked for this ingredient before, if any, or else
+ * the catalog's best fit. The count is the one typed on this line, if any, or
+ * else worked out (measures.js). `need` is the weights that would let the count
+ * be worked out better, for learnMeasures.
+ */
+export function lineFor(item, { products, usuals, measures }) {
+  const usual = usualFor(item.ingredient_key, usuals);
+  const product = usual
+    ? (products.find((p) => !p.deleted_at && p.walmart_item_id === usual.walmart_item_id)
+      ?? { walmart_item_id: usual.walmart_item_id, name: usual.label || `Walmart item ${usual.walmart_item_id}` })
+    : bestProduct(item.ingredient_key, products);
+  if (!product) return { item, product: null, count: null, chosen: false, need: [] };
+
+  const worked = packagesFor({ key: item.ingredient_key, qty: item.qty, unit: item.unit }, product.name, measures);
+  const typed = typedCount(item);
+  return { item, product, count: typed ?? worked.count, chosen: Boolean(usual), need: typed ? [] : worked.need };
+}
+
+const typedCount = (item) => (Number(item.buy_qty) > 0 ? Number(item.buy_qty) : null);
+
+/** How many of this product the line buys: typed on the line, or worked out. */
+export function countFor(item, productName, measures) {
+  return typedCount(item)
+    ?? packagesFor({ key: item.ingredient_key, qty: item.qty, unit: item.unit }, productName, measures).count;
+}
+
+/**
+ * The add-to-cart link for what's still to buy, from lineFor's lines.
+ *
+ * Lines with no product come back in `skipped` so the button can name them. A
+ * product two lines share is one entry with their counts added. A count of 1 is
+ * the bare id.
+ */
+export function cartLink(lines) {
   const quantities = new Map();
   const skipped = [];
 
-  for (const item of items) {
+  for (const { item, product, count } of lines) {
     if (item.have || item.deleted_at) continue;
-    const usual = usualFor(item.ingredient_key, usuals);
-    const id = usual?.walmart_item_id;
+    const id = product?.walmart_item_id;
     if (!id || !/^\d+$/.test(id)) { skipped.push(item.label); continue; }
-    const qty = Math.max(1, Math.ceil(Number(usual.default_qty) || 1));
-    quantities.set(id, (quantities.get(id) ?? 0) + qty);
+    quantities.set(id, (quantities.get(id) ?? 0) + Math.max(1, Math.ceil(Number(count) || 1)));
   }
 
   const parts = [...quantities].map(([id, qty]) => (qty === 1 ? id : `${id}|${qty}`));
@@ -239,43 +277,14 @@ export function cartLink(items, usuals) {
 
 // ---- the plan -----------------------------------------------------------------
 
-/** Portions to cook: every dinner and lunch, for everyone eating. */
-export function portionCount({ dinners, lunches, people }) {
-  return Math.max(0, (Number(dinners) || 0) + (Number(lunches) || 0)) * Math.max(1, Number(people) || 1);
-}
-
-/** Portions shared as evenly as they go, the odd ones to the first batches. */
-export function splitPortions(total, batches) {
-  if (batches < 1) return [];
-  const base = Math.floor(total / batches);
-  return Array.from({ length: batches }, (_, i) => base + (i < total - base * batches ? 1 : 0));
-}
-
-const RECIPE_MACROS = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
-
-/**
- * The batches for these picks: each recipe, its share of the portions, and
- * its per-serving macros as they stand now — a portion is one of the recipe's
- * servings, and the plan keeps its own copy so an edited recipe can't change
- * what a portion logged on Thursday weighed in at.
- */
-export function batchesFor(picks, total, recipesById) {
-  const shares = splitPortions(total, picks.length);
-  return picks.map((pick, i) => {
-    const recipe = recipesById.get(pick.recipe_id) ?? {};
-    const batch = {
-      recipe_id: pick.recipe_id,
-      title: recipe.title ?? pick.title ?? 'Recipe',
-      portions: shares[i],
-      makes: recipeYield(recipe),
-      reason: pick.reason ?? '',
-    };
-    for (const m of RECIPE_MACROS) {
-      const v = recipe[m];
-      batch[m] = v == null || v === '' ? null : Number(v);
-    }
-    return batch;
-  });
+/** A recipe on the plan: its portions, and what it makes so the list can scale it. */
+export function batchFor(recipe, portions) {
+  return {
+    recipe_id: recipe.id,
+    title: recipe.title ?? 'Recipe',
+    portions,
+    makes: recipeYield(recipe),
+  };
 }
 
 /** "Makes 4 → cook ×1¼", or what to do when the recipe doesn't say what it makes. */
@@ -307,18 +316,12 @@ export function weekOf(date = new Date()) {
 }
 
 async function ask(body) {
-  if (!navigator.onLine) throw new Error('Suggesting recipes needs a connection.');
+  if (!navigator.onLine) throw new Error('Making a list needs a connection.');
   const { data, error } = await supabase.functions.invoke('plan-week', { body });
   // The function answers a readable failure as 200 with `error`, as read-food-photo does.
   if (error) throw new Error(error.message ?? String(error));
   if (data?.error) throw new Error(data.error);
   return data;
-}
-
-/** Recipes to batch-cook: [{recipe_id, reason}]. Nothing is saved. */
-export async function suggestRecipes({ batches, portions, exclude = [] }) {
-  const data = await ask({ mode: 'plan', batches, portions, exclude });
-  return data.picks ?? [];
 }
 
 /** Each recipe's ingredients as shopping entries, by recipe id. */
@@ -354,60 +357,6 @@ export async function acceptPlan({ batches, lines, email, now = new Date() }) {
   return plan;
 }
 
-/**
- * The prep's recipes as Meals, one portion each, so a portion is logged from
- * search like any other meal rather than from the Plan tab.
- *
- * Each of you gets your own copy: the plan is shared, but a meal belongs to
- * whoever logs it, and only the owner may write it. So this runs on each
- * phone for its own person, whichever phone made the plan.
- *
- * A Meal never changes once made. Prepping the same recipe again reuses the
- * one you have when the macros still match, and adds a new one, named by the
- * prep date, when they don't, so last month's version stays as it was.
- *
- * The id comes from the plan, the recipe and the person, so running this twice,
- * or on two phones at once, writes the same row, and a Meal you deleted stays
- * deleted rather than coming back on the next sync. So `combos` must include
- * the deleted ones.
- */
-export async function prepMeals(plan, combos, email, locale) {
-  if (!plan || !email) return [];
-  const made = [];
-  for (const batch of plan.meals ?? []) {
-    // A meal with no calories logs nothing; the batch card already says why.
-    if (batch.calories == null) continue;
-    const id = await prepMealId(plan.id, batch.recipe_id, email);
-    if (combos.some((c) => c.id === id)) continue;
-    if (combos.some((c) => c.owner_email === email && !c.deleted_at && sameMeal(c, batch))) continue;
-
-    const day = new Date(plan.accepted_at).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
-    const item = { food_id: null, name: batch.title, recipe_id: batch.recipe_id, quantity: 1, unit: 'serving' };
-    for (const m of RECIPE_MACROS) item[m] = batch[m] ?? null;
-    made.push(await saveCombo({ id, name: `${batch.title} · ${day}`, items: [item] }, email));
-  }
-  return made;
-}
-
-/** A Meal that is exactly one portion of this recipe at these macros. */
-function sameMeal(combo, batch) {
-  const items = combo.items ?? [];
-  if (items.length !== 1) return false;
-  const [item] = items;
-  return item.recipe_id === batch.recipe_id && Number(item.quantity) === 1
-    && RECIPE_MACROS.every((m) => (item[m] ?? null) === (batch[m] ?? null));
-}
-
-/** A uuid that is always the same for this plan, recipe and person. */
-async function prepMealId(planId, recipeId, email) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256',
-    new TextEncoder().encode(`prep-meal:${planId}:${recipeId}:${email.toLowerCase()}`))).slice(0, 16);
-  bytes[6] = (bytes[6] & 0x0f) | 0x50;   // version 5, name-based
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;   // RFC 4122 variant
-  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
 /** Tick or untick. The row keeps its owner when the other of you does it. */
 export async function setHave(item, have) {
   const row = await local.save('shopping_items', { ...item, have }, item.owner_email);
@@ -415,7 +364,53 @@ export async function setHave(item, have) {
   return row;
 }
 
-/** Map an ingredient to a Walmart product, or change the mapping. */
+/** A line's count, typed over the worked-out one; null goes back to working it out. */
+export async function setBuyQty(item, qty) {
+  const n = qty == null ? null : Math.round(Number(qty));
+  if (n != null && !(n >= 1 && n <= 99)) throw new Error('Quantity must be 1 to 99.');
+  const row = await local.save('shopping_items', { ...item, buy_qty: n }, item.owner_email);
+  sync.nudge();
+  return row;
+}
+
+/**
+ * Add a product to the catalog, or rename the one already there with the same
+ * item number. Shared to Plates or pasted, it is the same product either way.
+ */
+export async function addProduct({ itemId, name }, email, products) {
+  const existing = products.find((p) => !p.deleted_at && p.walmart_item_id === itemId);
+  const row = await local.save('walmart_products', {
+    ...(existing ?? {}),
+    walmart_item_id: itemId,
+    name: String(name ?? '').trim() || existing?.name || `Walmart item ${itemId}`,
+  }, existing?.owner_email ?? email);
+  sync.nudge();
+  return row;
+}
+
+/**
+ * Ask once what one `unit` of each ingredient weighs, and keep the answers, so
+ * the same question never goes to Gemini again. `needs` is [{key, name, unit}].
+ * Returns the rows saved.
+ */
+export async function learnMeasures(needs, email, measures) {
+  if (!needs.length) return [];
+  const data = await ask({ mode: 'measures', items: needs });
+  const saved = [];
+  for (const m of data.measures ?? []) {
+    const existing = measures.find((r) => !r.deleted_at && r.ingredient_key === m.key && r.unit === m.unit);
+    saved.push(await local.save('ingredient_measures', {
+      ...(existing ?? {}),
+      ingredient_key: m.key,
+      unit: m.unit,
+      grams: m.grams,
+    }, existing?.owner_email ?? email));
+  }
+  sync.nudge();
+  return saved;
+}
+
+/** Remember this product for an ingredient, or change what was remembered. */
 export async function saveUsual({ id, key, link, label, qty }, email, existing = null) {
   const itemId = walmartItemId(link);
   if (!itemId) throw new Error('That isn\'t a Walmart product link. It should look like walmart.com/ip/…/12345678.');

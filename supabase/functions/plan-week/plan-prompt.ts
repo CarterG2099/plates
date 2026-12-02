@@ -217,3 +217,77 @@ export function cleanIngredients(parsed: unknown, recipeIds: Set<number>) {
   }
   return out;
 }
+
+// ---- measures ------------------------------------------------------------------
+
+/** The units a weight is asked for: what recipes count in, and a cup for volume. Matches the table's check. */
+export const MEASURE_UNITS = ["cup", "each", "clove", "slice", "bunch", "can"];
+
+/** Weights asked in one request: a whole list's unknowns with room to spare. */
+export const MAX_MEASURES = 60;
+
+export const MEASURES_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    measures: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          key: { type: "STRING" },
+          unit: { type: "STRING", enum: MEASURE_UNITS },
+          grams: { type: "NUMBER" },
+        },
+        required: ["key", "unit", "grams"],
+      },
+    },
+  },
+  required: ["measures"],
+};
+
+/** What was asked: known units, a key and a readable name each, once, capped. */
+export function cleanMeasureRequest(value: unknown): Array<{ key: string; name: string; unit: string }> {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: Array<{ key: string; name: string; unit: string }> = [];
+  for (const raw of value as Array<Record<string, unknown>>) {
+    const key = ingredientKey(String(raw?.key ?? "")).slice(0, 80);
+    const unit = String(raw?.unit ?? "");
+    if (!key || !MEASURE_UNITS.includes(unit) || seen.has(`${key}|${unit}`)) continue;
+    seen.add(`${key}|${unit}`);
+    out.push({ key, unit, name: String(raw?.name ?? key).trim().slice(0, 80) || key });
+    if (out.length >= MAX_MEASURES) break;
+  }
+  return out;
+}
+
+/** The weights prompt: one line per ingredient and unit, keys echoed back so answers can't drift. */
+export function measuresPrompt(items: Array<{ key: string; name: string; unit: string }>): string {
+  return "For each grocery ingredient below, give the typical weight in grams of ONE of the given unit, " +
+    "for home cooking in the US.\n\n" +
+    "- cup: one US cup of it as recipes usually mean it (chopped, shredded, cooked or drained as " +
+    "is usual for that ingredient; a liquid by volume).\n" +
+    "- each: one of it as sold at the store (one onion, one head of lettuce, one breast, one bulb of garlic).\n" +
+    "- clove, slice, bunch: one clove, slice or bunch of it.\n" +
+    "- can: one standard can of it as sold, by its net weight.\n" +
+    "Give a single typical number, not a range. Echo each key and unit exactly as given.\n\n" +
+    "Return ONLY JSON: {\"measures\": [{\"key\": string, \"unit\": string, \"grams\": number}]}.\n\n" +
+    items.map((i) => JSON.stringify({ key: i.key, name: i.name, unit: i.unit })).join("\n");
+}
+
+/** The model's weights, kept to what was asked, each a believable positive number. */
+export function cleanMeasures(parsed: unknown, asked: Array<{ key: string; unit: string }>) {
+  const wanted = new Set(asked.map((a) => `${a.key}|${a.unit}`));
+  const raw = (parsed as { measures?: unknown })?.measures;
+  const out: Array<{ key: string; unit: string; grams: number }> = [];
+  for (const m of (Array.isArray(raw) ? raw : []) as Array<Record<string, unknown>>) {
+    const key = ingredientKey(String(m?.key ?? ""));
+    const unit = String(m?.unit ?? "");
+    const grams = Number(m?.grams);
+    const id = `${key}|${unit}`;
+    if (!wanted.has(id) || !(grams > 0 && grams < 100000)) continue;
+    wanted.delete(id);
+    out.push({ key, unit, grams: Math.round(grams * 10) / 10 });
+  }
+  return out;
+}

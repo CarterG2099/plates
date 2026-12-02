@@ -36,41 +36,129 @@ test('anything that is not a product link gives no item number', () => {
   assert.equal(g.walmartItemId(null), null);
 });
 
-const USUALS = [
-  { id: 'u1', ingredient_key: 'milk', walmart_item_id: '10804537', default_qty: 1, updated_at: '1' },
-  { id: 'u2', ingredient_key: 'chicken breast', walmart_item_id: '27935840', default_qty: 2, updated_at: '1' },
-  { id: 'u3', ingredient_key: 'greek yogurt', walmart_item_id: '26559565', default_qty: 3, updated_at: '1' },
+// ---- matching and the cart -------------------------------------------------------
+
+const product = (id, name, extra = {}) => ({ id: `p${id}`, walmart_item_id: String(id), name, updated_at: '2026-12-01', ...extra });
+const PRODUCTS = [
+  product(10804537, 'Great Value Milk 1% Low-fat, Half Gallon, 64 fl oz'),
+  product(10315396, 'Great Value Black Beans, 15 oz Can'),
+  product(27935840, 'Great Value Boneless Skinless Chicken Breasts, 3 lb'),
+  product(30000001, 'Jif Creamy Peanut Butter, 16 oz'),
+  product(30000002, 'Great Value Unsalted Butter, 16 oz'),
 ];
-const item = (key, label, extra = {}) => ({ id: key, ingredient_key: key, label, have: false, ...extra });
+const item = (key, label, extra = {}) => ({ id: key, ingredient_key: key, label, have: false, qty: null, unit: null, ...extra });
+const NONE = { products: [], usuals: [], measures: [] };
+
+test('an ingredient fits a product when all its words are in the name, plurals forgiven', () => {
+  assert.equal(g.fit('black bean', 'Great Value Black Beans, 15 oz Can'), 20);
+  assert.equal(g.fit('bean', 'Great Value Black Beans, 15 oz Can') > 0, true);
+  assert.equal(g.fit('pinto bean', 'Great Value Black Beans, 15 oz Can'), 0);
+  assert.equal(g.fit('', 'anything'), 0);
+});
+
+test('plurals on the shelf match the singular key', () => {
+  for (const [key, name] of [
+    ['tomato', 'Roma Tomatoes, 2 lb'], ['potato', 'Russet Potatoes, 5 lb Bag'], ['strawberry', 'Fresh Strawberries, 1 lb'],
+    ['peach', 'Sliced Peaches, 15 oz'], ['radish', 'Fresh Radishes, Each'], ['black bean', 'Black Beans, 15 oz'],
+    ['green chile', 'Chopped Green Chiles, 4 oz'], ['molasses', 'Grandma\'s Molasses, 12 fl oz'],
+  ]) assert.ok(g.fit(key, name) > 0, `${key} in ${name}`);
+});
+
+test('how something was cut or kept is not needed for a match, but helps one', () => {
+  assert.ok(g.fit('diced green chile', 'Old El Paso Chopped Green Chiles, 4.5 oz Can') > 0);
+  assert.ok(g.fit('fire-roasted diced tomato', 'Great Value Diced Tomatoes, 14.5 oz') > 0);
+  assert.ok(g.fit('diced tomato', 'Great Value Diced Tomatoes, 14.5 oz') > g.fit('diced tomato', 'Great Value Whole Peeled Tomatoes, 28 oz'),
+    'the one that says diced wins');
+  assert.equal(g.fit('diced green chile', 'Great Value Diced Tomatoes, 14.5 oz'), 0, 'what it is still has to match');
+  assert.ok(g.fit('fresh', 'Fresh Express Salad') > 0, 'an ingredient that is only such words still matches on them');
+});
+
+test('a product that is really a longer ingredient fits less well: butter is not peanut butter', () => {
+  assert.ok(g.fit('butter', 'Great Value Unsalted Butter, 16 oz') > g.fit('butter', 'Jif Creamy Peanut Butter, 16 oz'));
+  assert.equal(g.bestProduct('butter', PRODUCTS).walmart_item_id, '30000002');
+  assert.equal(g.bestProduct('peanut butter', PRODUCTS).walmart_item_id, '30000001');
+});
+
+test('the newest product wins a tie, and a removed one is never picked', () => {
+  const products = [
+    product(1, 'Store Milk, 1 gal', { updated_at: '2026-11-01' }),
+    product(2, 'Other Milk, 1 gal', { updated_at: '2026-11-20' }),
+    product(3, 'Gone Milk, 1 gal', { updated_at: '2026-11-30', deleted_at: 'x' }),
+  ];
+  assert.equal(g.bestProduct('milk', products).walmart_item_id, '2');
+  assert.equal(g.bestProduct('kale', products), null);
+});
+
+test('a line gets its best product and a worked-out count', () => {
+  const line = g.lineFor(item('black bean', 'black bean', { qty: 3, unit: 'cup' }), { ...NONE, products: PRODUCTS });
+  assert.equal(line.product.walmart_item_id, '10315396');
+  assert.equal(line.count, 2, '3 cups of beans is two 15 oz cans');
+  assert.equal(line.chosen, false);
+  assert.deepEqual(line.need, []);
+});
+
+test('a product picked by hand for an ingredient wins over the best fit, even one not in the catalog', () => {
+  const usuals = [{ id: 'u', ingredient_key: 'milk', walmart_item_id: '30000002', label: 'x', updated_at: '1' }];
+  const line = g.lineFor(item('milk', 'milk', { qty: 1, unit: 'cup' }), { ...NONE, products: PRODUCTS, usuals });
+  assert.equal(line.product.walmart_item_id, '30000002');
+  assert.equal(line.chosen, true);
+
+  const unknown = g.lineFor(item('milk', 'milk'), { ...NONE, usuals: [{ ...usuals[0], walmart_item_id: '777777', label: 'Some Milk' }] });
+  assert.deepEqual([unknown.product.walmart_item_id, unknown.product.name], ['777777', 'Some Milk']);
+});
+
+test('a count typed on the line wins, and asks nothing', () => {
+  const line = g.lineFor(item('onion', 'onion', { qty: 1, unit: 'cup', buy_qty: 4 }),
+    { ...NONE, products: [product(5, 'Yellow Onions, Each')] });
+  assert.equal(line.count, 4);
+  assert.deepEqual(line.need, []);
+  assert.equal(g.countFor({ ...line.item, buy_qty: null }, 'Yellow Onions, Each', []), 2, 'a cup of onion is 160 g, an onion 150 g');
+});
+
+test('a line no weight can settle says what it needs, and buys one meanwhile', () => {
+  const line = g.lineFor(item('quark', 'quark', { qty: 2, unit: 'cup' }), { ...NONE, products: [product(6, 'Quark Cheese, 16 oz')] });
+  assert.equal(line.count, 1);
+  assert.deepEqual(line.need, [{ key: 'quark', unit: 'cup' }]);
+});
+
+test('no product for a line is no product, not a guess', () => {
+  const line = g.lineFor(item('kale', 'curly kale'), { ...NONE, products: PRODUCTS });
+  assert.deepEqual([line.product, line.count], [null, null]);
+});
 
 test('the cart link is the confirmed format: bare id for one, id|qty for more, commas between', () => {
-  const { url, count, skipped } = g.cartLink(
-    [item('milk', 'milk'), item('chicken breast', 'chicken breast'), item('greek yogurt', 'greek yogurt')], USUALS);
+  const lines = [
+    { item: item('milk', 'milk'), product: product(10804537, 'm'), count: 1 },
+    { item: item('chicken breast', 'chicken breast'), product: product(27935840, 'c'), count: 2 },
+    { item: item('greek yogurt', 'greek yogurt'), product: product(26559565, 'y'), count: 3 },
+  ];
+  const { url, count, skipped } = g.cartLink(lines);
   assert.equal(url, 'https://www.walmart.com/sc/cart/addToCart?items=10804537,27935840|2,26559565|3');
   assert.equal(count, 3);
   assert.deepEqual(skipped, []);
 });
 
-test('unmapped items stay out of the link and are named; ticked ones are left out quietly', () => {
+test('lines with no product stay out of the link and are named; ticked ones are left out quietly', () => {
   const { url, skipped } = g.cartLink([
-    item('milk', 'milk'),
-    item('kale', 'curly kale'),
-    item('greek yogurt', 'greek yogurt', { have: true }),
-  ], USUALS);
+    { item: item('milk', 'milk'), product: product(10804537, 'm'), count: 1 },
+    { item: item('kale', 'curly kale'), product: null, count: null },
+    { item: item('greek yogurt', 'greek yogurt', { have: true }), product: product(26559565, 'y'), count: 1 },
+  ]);
   assert.equal(url, 'https://www.walmart.com/sc/cart/addToCart?items=10804537');
   assert.deepEqual(skipped, ['curly kale']);
 });
 
-test('a mapping without a numeric id never reaches the link', () => {
-  const { url, skipped } = g.cartLink([item('milk', 'milk')],
-    [{ ...USUALS[0], walmart_item_id: '10804537abc' }]);
+test('a product without a numeric id never reaches the link', () => {
+  const { url, skipped } = g.cartLink([{ item: item('milk', 'milk'), product: { walmart_item_id: '10804537abc' }, count: 1 }]);
   assert.equal(url, null);
   assert.deepEqual(skipped, ['milk']);
 });
 
-test('two ingredients on one product are one entry with their quantities added', () => {
-  const usuals = [USUALS[1], { id: 'u4', ingredient_key: 'chicken', walmart_item_id: '27935840', default_qty: 1, updated_at: '1' }];
-  const { url } = g.cartLink([item('chicken breast', 'chicken breast'), item('chicken', 'chicken')], usuals);
+test('two lines on one product are one entry with their counts added', () => {
+  const { url } = g.cartLink([
+    { item: item('chicken breast', 'chicken breast'), product: product(27935840, 'c'), count: 2 },
+    { item: item('chicken', 'chicken'), product: product(27935840, 'c'), count: 1 },
+  ]);
   assert.equal(url, 'https://www.walmart.com/sc/cart/addToCart?items=27935840|3');
 });
 
@@ -161,31 +249,6 @@ test('the plan on screen is the latest accepted, ignoring discarded ones', () =>
   assert.equal(g.currentPlan([]), null);
 });
 
-// ---- portions -----------------------------------------------------------------
-
-test('portions are every dinner and lunch, for everyone eating', () => {
-  assert.equal(g.portionCount({ dinners: 5, lunches: 0, people: 2 }), 10);
-  assert.equal(g.portionCount({ dinners: 5, lunches: 3, people: 2 }), 16);
-  assert.equal(g.portionCount({ dinners: 4, lunches: 0, people: 1 }), 4);
-});
-
-test('portions split as evenly as they go, the odd one to the first batch', () => {
-  assert.deepEqual(g.splitPortions(10, 2), [5, 5]);
-  assert.deepEqual(g.splitPortions(11, 2), [6, 5]);
-  assert.deepEqual(g.splitPortions(7, 1), [7]);
-  assert.deepEqual(g.splitPortions(7, 0), []);
-});
-
-const BRISKET = { id: 5, title: 'Texas Style Smoked Beef Brisket', servings_count: '18', calories: '955', protein_g: '56', carbs_g: '1', fat_g: '79', fiber_g: null };
-
-test('a batch carries its share, what the recipe makes, and its macros as they stand', () => {
-  const [a, b] = g.batchesFor([{ recipe_id: 1, reason: 'Yours.' }, { recipe_id: 5 }], 11,
-    new Map([...RECIPES, [5, BRISKET]]));
-  assert.deepEqual([a.title, a.portions, a.makes, a.reason], ['Peanut Chicken', 6, 4, 'Yours.']);
-  assert.equal(a.calories, null, 'unknown stays unknown');
-  assert.deepEqual([b.portions, b.makes, b.calories, b.protein_g, b.fiber_g], [5, 18, 955, 56, null]);
-});
-
 test('the scale line says how much of the recipe to cook', () => {
   assert.equal(g.scaleLine({ portions: 5, makes: 4 }), 'Makes 4 → cook ×1¼');
   assert.equal(g.scaleLine({ portions: 4, makes: 4 }), 'Makes 4 → cook ×1');
@@ -193,11 +256,18 @@ test('the scale line says how much of the recipe to cook', () => {
   assert.equal(g.scaleLine({ portions: 5, makes: null }), 'Servings not listed · cook enough for 5');
 });
 
+const BRISKET = { id: 5, title: 'Texas Style Smoked Beef Brisket', servings_count: '18', calories: '955', protein_g: '56', carbs_g: '1', fat_g: '79', fiber_g: null };
+
+test('a recipe on the plan carries its portions and what it makes', () => {
+  assert.deepEqual(g.batchFor(RECIPES.get(1), 6), { recipe_id: 1, title: 'Peanut Chicken', portions: 6, makes: 4 });
+  assert.deepEqual(g.batchFor(RECIPES.get(3), 2), { recipe_id: 3, title: 'Mystery Stew', portions: 2, makes: null });
+});
+
 const ME = 'cgividen20@gmail.com';
 const AANA = 'aanabraithwaite@gmail.com';
 
 test('accepting saves the batches and their list locally, staples already ticked', async () => {
-  const batches = g.batchesFor([{ recipe_id: 1 }], 4, RECIPES);
+  const batches = [g.batchFor(RECIPES.get(1), 4)];
   const plan = await g.acceptPlan({
     batches,
     lines: [
@@ -219,86 +289,18 @@ test('accepting saves the batches and their list locally, staples already ticked
   assert.ok(queued.includes('meal_plans') && queued.includes('shopping_items'), 'queued for sync');
 });
 
-// ---- prepped recipes as Meals ----------------------------------------------------
-
-const food = await import('../docs/js/food.js');
-
-async function prepPlan(recipes, when = new Date(2025, 11, 6, 18)) {
-  return g.acceptPlan({ batches: g.batchesFor(recipes.map((id) => ({ recipe_id: id })), 10,
-    new Map([...RECIPES, [5, BRISKET], [6, CHILI]])), lines: [], email: ME, now: when });
+/** Answer plan-week the way the function does, and record what was asked. */
+function withPlanWeek(answers, fn) {
+  return async () => {
+    const real = supabase.functions.invoke;
+    const calls = [];
+    supabase.functions.invoke = async (name, { body }) => {
+      calls.push({ name, body });
+      return { data: answers[body.mode], error: null };
+    };
+    try { await fn(calls); } finally { supabase.functions.invoke = real; }
+  };
 }
-
-const CHILI = { id: 6, title: 'Turkey Chili', servings_count: 6, calories: 420, protein_g: 38, carbs_g: 30, fat_g: 14, fiber_g: 9, sodium_mg: 700 };
-const combosOf = async (email) => (await local.all('meal_combos')).filter((c) => c.owner_email === email);
-
-test('a prepped recipe becomes a Meal: one portion at its macros, named by the prep date', async () => {
-  const plan = await prepPlan([6]);
-  const [meal] = await g.prepMeals(plan, await local.allRaw('meal_combos'), ME, 'en-US');
-  assert.equal(meal.name, 'Turkey Chili · Dec 6');
-  assert.equal(meal.owner_email, ME);
-  assert.equal(meal.items.length, 1);
-  const [item] = meal.items;
-  assert.deepEqual([item.food_id, item.recipe_id, item.quantity, item.unit], [null, 6, 1, 'serving']);
-  assert.deepEqual([item.calories, item.protein_g, item.carbs_g, item.fat_g, item.fiber_g, item.sodium_mg],
-    [420, 38, 30, 14, 9, 700]);
-  assert.ok((await local.outbox()).some((e) => e.table === 'meal_combos' && e.row.id === meal.id), 'queued for sync');
-
-  // Logged from search, it is a portion of the recipe at those macros.
-  const [entry] = await food.logCombo({ combo: meal, foodsById: new Map(), ownerEmail: ME, date: new Date() });
-  assert.deepEqual([entry.calories, entry.protein_g, entry.quantity, entry.recipe_id], [420, 38, 1, 6]);
-  assert.match(entry.description, /Turkey Chili/);
-});
-
-test('a recipe with no nutrition makes no Meal, since it would log nothing', async () => {
-  const plan = await prepPlan([1]);
-  assert.deepEqual(await g.prepMeals(plan, await local.allRaw('meal_combos'), ME, 'en-US'), []);
-});
-
-test('the same prep twice, or on two phones, is one Meal, and a deleted one stays deleted', async () => {
-  const plan = await prepPlan([5], new Date(2025, 11, 13, 18));
-  const [first] = await g.prepMeals(plan, await local.allRaw('meal_combos'), AANA, 'en-US');
-  // The other phone, before the first one's Meal has synced to it, makes the same row.
-  const [again] = await g.prepMeals(plan, [], AANA, 'en-US');
-  assert.equal(again.id, first.id);
-  assert.equal((await combosOf(AANA)).filter((c) => c.items[0]?.recipe_id === 5).length, 1);
-
-  await food.deleteCombo(first.id);
-  assert.deepEqual(await g.prepMeals(plan, await local.allRaw('meal_combos'), AANA, 'en-US'), []);
-});
-
-test('each of you gets your own copy of the shared prep', async () => {
-  const plan = await prepPlan([6], new Date(2025, 11, 20, 18));
-  const mine = await g.prepMeals(plan, [], ME, 'en-US');
-  const hers = await g.prepMeals(plan, [], AANA, 'en-US');
-  assert.equal(mine[0].owner_email, ME);
-  assert.equal(hers[0].owner_email, AANA);
-  assert.notEqual(mine[0].id, hers[0].id);
-});
-
-test('prepping it again reuses the Meal while the macros match, and adds a dated one when they change', async () => {
-  const email = 'third@example.com';
-  const first = await prepPlan([6], new Date(2025, 11, 6, 18));
-  const [dec] = await g.prepMeals(first, await local.allRaw('meal_combos'), email, 'en-US');
-
-  const same = await prepPlan([6], new Date(2026, 0, 3, 18));
-  assert.deepEqual(await g.prepMeals(same, await local.allRaw('meal_combos'), email, 'en-US'), [], 'nothing changed');
-
-  // Versions are ordered by when they were saved, a month apart in life; a few ms here.
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const changed = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 6 }], 10,
-    new Map([[6, { ...CHILI, calories: 450 }]])), lines: [], email: ME, now: new Date(2026, 0, 10, 18) });
-  const [jan] = await g.prepMeals(changed, await local.allRaw('meal_combos'), email, 'en-US');
-  assert.equal(jan.name, 'Turkey Chili · Jan 10');
-  assert.equal(jan.items[0].calories, 450);
-
-  const old = (await combosOf(email)).find((c) => c.id === dec.id);
-  assert.equal(old.items[0].calories, 420, 'the earlier version is left as it was');
-  assert.equal(old.deleted_at ?? null, null);
-
-  // Search shows them together, newest first.
-  const found = food.searchCombos(food.ownedCombos(await local.allRaw('meal_combos'), email), 'chili');
-  assert.deepEqual(found.map((c) => c.name), ['Turkey Chili · Jan 10', 'Turkey Chili · Dec 6']);
-});
 
 test('ticking an item off keeps its owner when the other of you does it', async () => {
   const row = await local.save('shopping_items', { plan_id: 'p', ingredient_key: 'milk', label: 'milk', have: false }, ME);
@@ -328,121 +330,108 @@ test('replacing a usual keeps its id and owner — switching brands is an edit, 
   assert.equal((await local.all('walmart_items')).some((u) => u.id === first.id), false, 'soft deleted');
 });
 
+// ---- the catalog, typed counts, learned weights ------------------------------------
+
+test('a product is added once by item number; the same one again renames it, keeping its row and owner', async () => {
+  const first = await g.addProduct({ itemId: '44444444', name: 'Great Value Diced Tomatoes, 14.5 oz' }, AANA, []);
+  assert.deepEqual([first.walmart_item_id, first.name, first.owner_email], ['44444444', 'Great Value Diced Tomatoes, 14.5 oz', AANA]);
+  const again = await g.addProduct({ itemId: '44444444', name: 'GV Diced Tomatoes 14.5 oz Can' }, ME, await local.all('walmart_products'));
+  assert.deepEqual([again.id, again.owner_email, again.name], [first.id, AANA, 'GV Diced Tomatoes 14.5 oz Can']);
+  const unnamed = await g.addProduct({ itemId: '44444444', name: '' }, ME, await local.all('walmart_products'));
+  assert.equal(unnamed.name, 'GV Diced Tomatoes 14.5 oz Can', 'a share with no name keeps the one it had');
+  const fresh = await g.addProduct({ itemId: '55555556', name: '' }, ME, []);
+  assert.equal(fresh.name, 'Walmart item 55555556');
+  assert.ok((await local.outbox()).some((e) => e.table === 'walmart_products' && e.row.id === first.id), 'queued for sync');
+});
+
+test('a typed count is kept on its line; clearing it goes back to working it out', async () => {
+  const row = await local.save('shopping_items', { plan_id: 'p', ingredient_key: 'lime', label: 'lime', have: false }, AANA);
+  const typed = await g.setBuyQty(row, 3);
+  assert.deepEqual([typed.buy_qty, typed.owner_email], [3, AANA]);
+  assert.equal((await g.setBuyQty(typed, null)).buy_qty, null);
+  await assert.rejects(g.setBuyQty(row, 0), /1 to 99/);
+});
+
+test('weights are asked once and kept; asking again for one already known updates that row', withPlanWeek({
+  measures: { measures: [{ key: 'quark', unit: 'cup', grams: 240 }, { key: 'quark', unit: 'each', grams: 500 }] },
+}, async (calls) => {
+  const saved = await g.learnMeasures([{ key: 'quark', name: 'quark', unit: 'cup' }, { key: 'quark', name: 'quark', unit: 'each' }],
+    ME, await local.all('ingredient_measures'));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { name: 'plan-week', body: { mode: 'measures', items: [
+    { key: 'quark', name: 'quark', unit: 'cup' }, { key: 'quark', name: 'quark', unit: 'each' }] } });
+  assert.deepEqual(saved.map((r) => [r.ingredient_key, r.unit, r.grams, r.owner_email]), [['quark', 'cup', 240, ME], ['quark', 'each', 500, ME]]);
+
+  const again = await g.learnMeasures([{ key: 'quark', name: 'quark', unit: 'cup' }], AANA, await local.all('ingredient_measures'));
+  assert.equal(again[0].id, saved[0].id);
+  assert.equal(again[0].owner_email, ME);
+  assert.equal((await local.all('ingredient_measures')).filter((r) => r.ingredient_key === 'quark' && r.unit === 'cup').length, 1);
+  assert.deepEqual(await g.learnMeasures([], ME, []), [], 'nothing to ask is no call');
+  assert.equal(calls.length, 2);
+}));
+
 // ---- the Plan tab ---------------------------------------------------------------
 
-/** Answer plan-week the way the function does, and record what was asked. */
-function withPlanWeek(answers, fn) {
-  return async () => {
-    const real = supabase.functions.invoke;
-    const calls = [];
-    supabase.functions.invoke = async (name, { body }) => {
-      calls.push({ name, body });
-      return { data: answers[body.mode], error: null };
-    };
-    try { await fn(calls); } finally { supabase.functions.invoke = real; }
-  };
-}
-
-function planPage(members = [{ email: ME, sharing: true }, { email: AANA, sharing: true, display_name: 'Aana' }]) {
+function planPage() {
   Alpine.store('auth').session = { user: { email: ME } };
-  Alpine.store('auth').members = members;
   const page = Alpine.reactive(components.planPage());
   page.recipeList = [...RECIPES.values(), { ...BRISKET, id: 5, created_by: ME }];
   return page;
 }
 
-test('the tab starts at five dinners for the two of you, two recipes', () => {
+test('search finds recipes, adding one sets its portions to what it makes, and steps stay 1 to 99', () => {
   const page = planPage();
-  page.loadRecipes = async () => {};
-  page.suggest = async () => {};
-  page.init();
-  assert.equal(page.portions, 10);
-  assert.equal(page.count, 2);
-  assert.equal(page.portionsBreakdown, '5 dinners × 2');
-  page.stepLunches(3);
-  assert.equal(page.portions, 16);
-  assert.equal(page.portionsBreakdown, '5 dinners × 2\n3 lunches × 2');
+  page.term = 'chick';
+  assert.deepEqual(page.searchRows.map((r) => r.title), ['Peanut Chicken', 'Chicken Tacos']);
+  page.add(page.searchRows[0]);
+  assert.equal(page.term, '', 'the search clears for the next one');
+  assert.deepEqual(page.batches.map((b) => [b.title, b.portions]), [['Peanut Chicken', 4]]);
+  page.term = 'chick';
+  assert.deepEqual(page.searchRows.map((r) => r.title), ['Chicken Tacos'], 'an added recipe leaves the results');
 
-  const alone = planPage([{ email: ME, sharing: true }]);
-  alone.loadRecipes = async () => {};
-  alone.suggest = async () => {};
-  alone.init();
-  assert.equal(alone.portions, 5, 'on your own, one each');
+  page.add(RECIPES.get(3));
+  assert.equal(page.batches[1].portions, 4, 'a recipe that does not say what it makes starts at four');
+  page.step(0, 2);
+  assert.equal(page.batches[0].portions, 6);
+  page.step(1, -10);
+  assert.equal(page.batches[1].portions, 1);
+  page.removePick(0);
+  assert.deepEqual(page.batches.map((b) => b.title), ['Mystery Stew']);
 });
 
-test('suggestions fill the batches, a swap replaces one, and only the list saves anything', withPlanWeek({
-  plan: { picks: [{ recipe_id: 1, reason: 'Yours.' }, { recipe_id: 2, reason: 'Quick.' }] },
+test('making the list reads the ingredients at each recipe\'s portions and saves one list', withPlanWeek({
   ingredients: { recipes: {
-    1: [{ key: 'chicken breast', name: 'chicken breast', qty: 1, unit: 'lb', staple: false }],
-    3: [{ key: 'carrot', name: 'carrot', qty: 3, unit: null, staple: false }],
+    1: [{ key: 'black bean', name: 'black bean', qty: 1, unit: 'cup', staple: false }],
+    5: [{ key: 'black bean', name: 'black bean', qty: 2, unit: 'cup', staple: false },
+      { key: 'salt', name: 'salt', qty: 1, unit: 'tsp', staple: true }],
   } },
 }, async (calls) => {
   const page = planPage();
-  page.people = 2;
-  const plansBefore = (await local.all('meal_plans')).length;
-
-  await page.suggest();
-  assert.deepEqual(calls[0], { name: 'plan-week', body: { mode: 'plan', batches: 2, portions: 10, exclude: [] } });
-  assert.deepEqual(page.batches.map((b) => [b.recipe_id, b.portions]), [[1, 5], [2, 5]]);
-  assert.equal((await local.all('meal_plans')).length, plansBefore, 'suggesting saves nothing');
-
-  page.openSwap(1);
-  assert.ok(!page.swapRows.some((r) => r.id === 1 || r.id === 2), 'what is already cooking is not offered');
-  page.chooseSwap(3);
-  assert.equal(page.swapIndex, null);
-  assert.deepEqual(page.batches.map((b) => b.recipe_id), [1, 3]);
-
+  page.add(RECIPES.get(1));
+  page.add({ ...BRISKET, id: 5 });
+  page.step(0, 4);                    // Peanut Chicken: 8 portions of a recipe that makes 4
   await page.makeList();
-  assert.deepEqual(calls[1].body, { mode: 'ingredients', recipe_ids: [1, 3] });
+  assert.equal(page.error, '');
+  assert.deepEqual(calls.map((c) => c.body), [{ mode: 'ingredients', recipe_ids: [1, 5] }]);
   assert.equal(page.mode, 'list');
-  assert.deepEqual(page.plan.meals.map((b) => [b.title, b.portions]), [['Peanut Chicken', 5], ['Mystery Stew', 5]]);
-  // 1 lb for a recipe that makes 4, cooked for 5: 1¼ lb. Mystery Stew doesn't say, so whole.
-  assert.deepEqual(page.items.map((i) => [i.label, i.qty, i.unit]), [['carrot', 3, null], ['chicken breast', 1.25, 'lb']]);
+  assert.deepEqual(page.plan.meals.map((b) => [b.title, b.portions]), [['Peanut Chicken', 8], ['Texas Style Smoked Beef Brisket', 18]]);
+  const beans = page.items.find((i) => i.ingredient_key === 'black bean');
+  assert.deepEqual([beans.qty, beans.unit], [4, 'cup'], 'two of the first recipe plus one of the second');
+  assert.deepEqual(page.picks, []);
 }));
 
-test('one recipe drops the second; going back to two asks for one more, leaving out the first', withPlanWeek({
-  plan: { picks: [{ recipe_id: 2, reason: '' }] },
-}, async (calls) => {
+test('a failed list says why and leaves the recipes chosen', withPlanWeek({ ingredients: { error: 'The reader is slow right now.' } }, async () => {
   const page = planPage();
-  page.picks = [{ recipe_id: 1, reason: '' }, { recipe_id: 3, reason: '' }];
-  page.setCount(1);
-  assert.deepEqual(page.batches.map((b) => [b.recipe_id, b.portions]), [[1, page.portions]]);
-  assert.equal(calls.length, 0);
-
-  await page.setCount(2);
-  assert.deepEqual(calls[0].body, { mode: 'plan', batches: 1, portions: page.portions, exclude: [1] });
-  assert.deepEqual(page.picks.map((p) => p.recipe_id), [1, 2]);
+  page.planning = true;
+  page.add(RECIPES.get(2));
+  await page.makeList();
+  assert.match(page.error, /slow right now/);
+  assert.equal(page.picks.length, 1);
+  assert.equal(page.busy, '');
 }));
 
-test('"let Plates suggest one" replaces just that batch, excluding what is chosen', withPlanWeek({
-  plan: { picks: [{ recipe_id: 5, reason: 'High protein.' }] },
-}, async (calls) => {
+test('a new list keeps the current one on hand until it is made', async () => {
   const page = planPage();
-  page.picks = [{ recipe_id: 1, reason: '' }, { recipe_id: 2, reason: '' }];
-  page.openSwap(0);
-  await page.suggestSwap();
-  assert.deepEqual(calls[0].body.exclude, [1, 2]);
-  assert.equal(calls[0].body.batches, 1);
-  assert.deepEqual(page.picks.map((p) => p.recipe_id), [5, 2]);
-  // 56 g protein of 955 kcal is 24% from protein: not the 40% that High protein means.
-  assert.equal(page.isHighProtein(page.batches[0]), false);
-  assert.equal(page.isHighProtein({ calories: 245, protein_g: 40, carbs_g: 10, fat_g: 5 }), true);
-  assert.equal(page.isHighProtein({ calories: null, protein_g: null }), false, 'no nutrition, no tag');
-  assert.equal(page.isMine(page.batches[0]), true);
-}));
-
-test('a failed suggestion says why and saves nothing', withPlanWeek({ plan: { error: 'The reader is slow right now — try again in a moment.' } },
-  async () => {
-    const page = planPage();
-    await page.suggest();
-    assert.deepEqual(page.picks, []);
-    assert.match(page.error, /slow right now/);
-    assert.equal(page.busy, '');
-  }));
-
-test('planning next Sunday keeps this week\'s list on hand until the new one is made', async () => {
-  const page = planPage();
-  page.suggest = async () => {};
   await Alpine.store('data').refreshCore();
   assert.equal(page.mode, 'list');
   page.planNext();
@@ -451,83 +440,161 @@ test('planning next Sunday keeps this week\'s list on hand until the new one is 
   assert.equal(page.mode, 'list');
 });
 
-test('making the list saves the recipes as Meals for whoever made it', withPlanWeek({
-  ingredients: { recipes: {} },
-}, async () => {
+/** A plan on screen with these lines, and these products in the catalog. */
+async function listOf(lines, products = []) {
+  const plan = await g.acceptPlan({ batches: [g.batchFor(RECIPES.get(1), 4)], lines, email: ME, now: new Date(Date.now() + 60 * 60_000 + Math.random() * 1000) });
+  for (const p of products) {
+    // A few ms apart, so "newest" means the order given, not a tie inside one millisecond.
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    await g.addProduct(p, ME, await local.all('walmart_products'));
+  }
+  await Alpine.store('data').refreshCore();
+  return plan;
+}
+
+test('the list puts what to buy first, with each line\'s product and count, and the cart follows', async () => {
   const page = planPage();
-  // Macros no earlier test used, so this is a new Meal rather than a reused one.
-  page.recipeList = [...page.recipeList, { ...CHILI, calories: 515 }];
-  page.picks = [{ recipe_id: 6 }];
-  page.count = 1;
-  await page.makeList();
-  assert.equal(page.error, '');
-  assert.equal(page.mode, 'list');
-  const meals = (await combosOf(ME)).filter((c) => c.items[0]?.recipe_id === 6 && c.items[0].calories === 515);
-  assert.ok(meals.some((c) => c.name === `Turkey Chili · ${new Date(page.plan.accepted_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`),
-    'in my Meals, named by today');
+  const plan = await listOf([
+    { key: 'black bean', label: 'black bean', qty: 3, unit: 'cup', staple: false, recipes: [] },
+    { key: 'curly kale', label: 'curly kale', qty: 6, unit: 'cup', staple: false, recipes: [] },
+    { key: 'salt', label: 'salt', qty: null, unit: null, staple: true, recipes: [] },
+  ], [{ itemId: '10315396', name: 'Great Value Black Beans, 15 oz Can' }]);
+  try {
+    assert.deepEqual(page.lines.map((l) => l.item.label), ['black bean', 'curly kale', 'salt']);
+    assert.deepEqual(page.lines.map((l) => page.productTag(l)), ['×2', 'No product', 'Have']);
+    assert.equal(page.productLine(page.lines[0]), 'Great Value Black Beans, 15 oz Can');
+    assert.equal(page.productLine(page.lines[1]), '');
+    assert.deepEqual([page.toBuyCount, page.haveCount], [2, 1]);
+    assert.equal(page.cart.url, 'https://www.walmart.com/sc/cart/addToCart?items=10315396|2');
+    assert.deepEqual(page.cart.skipped, ['curly kale']);
+  } finally { await local.remove('meal_plans', plan.id); }
+});
+
+test('counts nobody can work out are asked once, kept, and the counts redo themselves', withPlanWeek({
+  measures: { measures: [{ key: 'quark spread', unit: 'cup', grams: 240 }] },
+}, async (calls) => {
+  const page = planPage();
+  const plan = await listOf([{ key: 'quark spread', label: 'quark spread', qty: 4, unit: 'cup', staple: false, recipes: [] }],
+    [{ itemId: '66666666', name: 'Quark Spread, 16 oz' }]);
+  try {
+    assert.equal(page.lines[0].count, 1);
+    const asking = page.learn();
+    assert.equal(page.learning, true);
+    assert.match(page.productLine(page.lines[0]), /working out how many/);
+    await asking;
+    assert.equal(page.learning, false);
+    assert.deepEqual(calls.map((c) => c.body), [{ mode: 'measures', items: [{ key: 'quark spread', name: 'quark spread', unit: 'cup' }] }]);
+    assert.equal(page.lines[0].count, 3, '4 cups at 240 g is 960 g: three 16 oz tubs');
+    await page.learn();
+    assert.equal(calls.length, 1, 'never asked twice');
+  } finally { await local.remove('meal_plans', plan.id); }
 }));
 
-test('the other phone makes its own copy when the plan syncs to it, and a deleted one stays deleted', async () => {
-  // Macros no earlier test used, so an older Chili Meal can't stand in for this one.
-  const plan = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 6 }], 10,
-    new Map([[6, { ...CHILI, calories: 611 }]])), lines: [], email: ME, now: new Date() });
-  Alpine.store('auth').session = { user: { email: AANA } };
-  const hersNow = async () => (await combosOf(AANA)).filter((c) => c.items[0]?.recipe_id === 6 && c.items[0].calories === 611);
+test('a line already ticked as had is never asked about', withPlanWeek({ measures: { measures: [] } }, async (calls) => {
+  const page = planPage();
+  const plan = await listOf([{ key: 'labneh', label: 'labneh', qty: 1, unit: 'cup', staple: true, recipes: [] }],
+    [{ itemId: '66666668', name: 'Labneh, 8 oz' }]);
   try {
-    await Alpine.store('data').refreshCore();
-    assert.equal((await hersNow()).length, 0, 'not made until a sync brings the plan in');
-    await Alpine.store('data').refresh();
-    const hers = await hersNow();
-    assert.equal(hers.length, 1);
-    assert.equal(plan.owner_email, ME, 'the plan was mine');
+    assert.equal(page.lines[0].item.have, true, 'a staple starts ticked');
+    assert.deepEqual(page.lines[0].need, [{ key: 'labneh', unit: 'cup' }]);
+    await page.learn();
+    assert.equal(calls.length, 0);
+  } finally { await local.remove('meal_plans', plan.id); }
+}));
 
-    await food.deleteCombo(hers[0].id);
-    await Alpine.store('data').refresh();
-    assert.equal((await hersNow()).length, 0, 'stays deleted');
-  } finally {
-    Alpine.store('auth').session = { user: { email: ME } };
-    await local.remove('meal_plans', plan.id);
-  }
+test('a failed ask leaves the count at one and is not retried in a loop', withPlanWeek({ measures: { error: 'busy' } }, async (calls) => {
+  const page = planPage();
+  const plan = await listOf([{ key: 'skyr dip', label: 'skyr dip', qty: 4, unit: 'cup', staple: false, recipes: [] }],
+    [{ itemId: '66666667', name: 'Skyr Dip, 16 oz' }]);
+  try {
+    await page.learn();
+    await page.learn();
+    assert.equal(calls.length, 1);
+    assert.equal(page.lines[0].count, 1);
+    assert.equal(page.learning, false);
+  } finally { await local.remove('meal_plans', plan.id); }
+}));
+
+test('the product sheet picks from the catalog, redoes the count, and remembers a different product', async () => {
+  const page = planPage();
+  const plan = await listOf([{ key: 'pinto bean', label: 'pinto bean', qty: 3, unit: 'cup', staple: false, recipes: [] }],
+    [{ itemId: '77777771', name: 'Great Value Pinto Beans, 15 oz Can' }, { itemId: '77777772', name: 'Great Value Pinto Beans, 47 oz Can' }]);
+  try {
+    // Both cans fit; the newest added, the 47 oz, is the best fit, and one holds it.
+    assert.equal(page.lines[0].product.walmart_item_id, '77777772');
+    page.openProduct(page.lines[0]);
+    assert.equal(page.choosing.qty, 1);
+    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id).sort(), ['77777771', '77777772'],
+      'only the products that fit');
+    page.choosing.term = 'pinto 15';
+    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['77777771']);
+
+    page.pickProduct(page.productRows[0]);
+    assert.equal(page.choosing.qty, 2, 'three cups is two small cans');
+    await page.saveProduct();
+    assert.equal(page.choosing, null);
+    assert.equal(page.lines[0].product.walmart_item_id, '77777771');
+    assert.equal(page.lines[0].chosen, true);
+    assert.equal(page.lines[0].item.buy_qty ?? null, null, 'the worked-out count is not pinned');
+    assert.equal(g.usualFor('pinto bean', await local.all('walmart_items')).walmart_item_id, '77777771');
+
+    page.openProduct(page.lines[0]);
+    page.stepQty(2);
+    await page.saveProduct();
+    assert.equal(page.lines[0].count, 4);
+    assert.equal(page.lines[0].item.buy_qty, 4, 'a different count is kept on the line');
+
+    page.openProduct(page.lines[0]);
+    await page.resetProduct();
+    assert.equal(page.lines[0].chosen, false);
+    assert.equal(page.lines[0].item.buy_qty, null);
+    assert.equal(page.lines[0].product.walmart_item_id, '77777772');
+    assert.equal(page.lines[0].count, 1, 'back to the best fit and its worked-out count');
+  } finally { await local.remove('meal_plans', plan.id); }
 });
 
-test('the list puts what to buy first, tags each row with its product, and the cart follows', async () => {
+test('only changing the count does not pin the product', async () => {
   const page = planPage();
-  const plan = await g.acceptPlan({
-    batches: g.batchesFor([{ recipe_id: 1 }], 4, RECIPES),
-    lines: [
-      { key: 'milk', label: 'milk', qty: 1, unit: 'cup', staple: false, recipes: [] },
-      { key: 'zz-unmapped', label: 'curly kale', qty: 6, unit: 'cup', staple: false, recipes: [] },
-      { key: 'salt', label: 'salt', qty: null, unit: null, staple: true, recipes: [] },
-    ],
-    email: ME,
-    now: new Date(Date.now() + 240_000),   // newest, so it is the plan on screen
-  });
-  await g.saveUsual({ key: 'milk', link: '10804537', label: 'GV milk', qty: 2 }, ME);
-  await Alpine.store('data').refreshCore();
-
-  assert.equal(page.plan.id, plan.id);
-  assert.deepEqual(page.items.map((i) => i.label), ['curly kale', 'milk', 'salt']);
-  assert.deepEqual(page.items.map((i) => page.productTag(i)), ['No product', 'Walmart ×2', 'Have']);
-  assert.equal(page.toBuyCount, 2);
-  assert.equal(page.haveCount, 1);
-  assert.equal(page.cart.url, 'https://www.walmart.com/sc/cart/addToCart?items=10804537|2');
-  assert.deepEqual(page.cart.skipped, ['curly kale']);
+  const plan = await listOf([{ key: 'garbanzo bean', label: 'garbanzo bean', qty: 1, unit: 'cup', staple: false, recipes: [] }],
+    [{ itemId: '77777773', name: 'Great Value Garbanzo Beans, 15.5 oz Can' }]);
+  try {
+    page.openProduct(page.lines[0]);
+    page.stepQty(1);
+    await page.saveProduct();
+    assert.equal(page.lines[0].count, 2);
+    assert.equal(page.lines[0].chosen, false);
+    assert.equal(g.usualFor('garbanzo bean', await local.all('walmart_items')), null);
+  } finally { await local.remove('meal_plans', plan.id); }
 });
 
-test('the mapping sheet opens on what is there and saves a pasted link', async () => {
+test('a pasted link adds its product to the catalog and picks it; a bad one says why', async () => {
   const page = planPage();
-  page.openUsual({ ingredient_key: 'oats', label: 'rolled oats' });
-  assert.deepEqual({ ...page.usual, existing: null }, { key: 'oats', label: 'rolled oats', link: '', qty: 1, existing: null });
+  const plan = await listOf([{ key: 'tahini', label: 'tahini', qty: 0.5, unit: 'cup', staple: false, recipes: [] }]);
+  try {
+    page.openProduct(page.lines[0]);
+    assert.equal(page.choosing.itemId, '');
+    assert.ok(page.productRows.length > 1, 'nothing fits tahini, so the whole catalog shows');
+    await page.saveProduct();
+    assert.match(page.choosingError, /Pick a product, or paste/);
 
-  page.usual.link = 'not a link';
-  await page.saveUsual();
-  assert.match(page.usualError, /isn't a Walmart product link/);
-  assert.ok(page.usual, 'stays open to fix');
+    page.choosing.link = 'https://www.walmart.com/search?q=tahini';
+    await page.saveProduct();
+    assert.match(page.choosingError, /isn't a Walmart product link/);
 
-  page.usual.link = 'https://www.walmart.com/ip/Oats/10315394';
-  await page.saveUsual();
-  assert.equal(page.usual, null);
-  assert.equal(g.usualFor('oats', page.usuals).walmart_item_id, '10315394');
+    page.choosing.link = 'https://www.walmart.com/ip/Tahini/88888881';
+    page.choosing.name = 'Soom Tahini, 16 oz';
+    await page.saveProduct();
+    assert.equal(page.choosing, null);
+    assert.ok((await local.all('walmart_products')).some((p) => p.walmart_item_id === '88888881' && p.name === 'Soom Tahini, 16 oz'));
+    assert.equal(page.lines[0].product.walmart_item_id, '88888881');
+    assert.equal(page.lines[0].count, 1);
+  } finally { await local.remove('meal_plans', plan.id); }
+});
+
+test('a ticked line opens no product sheet', async () => {
+  const page = planPage();
+  page.openProduct({ item: { have: true }, product: null, count: null, chosen: false, need: [] });
+  assert.equal(page.choosing, null);
 });
 
 // ---- markup and wiring ---------------------------------------------------------
@@ -537,46 +604,67 @@ const html = await read('../docs/index.html');
 
 test('Plan is a tab, mounted only while open, and swipeable', async () => {
   assert.match(html, /<button[^>]*\$store\.ui\.go\('plan'\)">\s*<svg class="icon"[\s\S]*?<\/svg>\s*<span>Plan<\/span>\s*<\/button>/);
-  assert.match(html, /<template x-if="\$store\.ui\.view === 'plan'">\s*<main class="app-main" x-data="planPage" x-effect="takeShared\(\)">/);
+  assert.match(html, /<template x-if="\$store\.ui\.view === 'plan'">\s*<main class="app-main" x-data="planPage">/);
   assert.match(await read('../docs/js/app.js'), /const TABS = \['today', 'plan', 'train', 'stats'\]/);
 });
 
 test('the cart button is a plain link to the built URL, opened outside the app', () => {
   assert.match(html, /<a class="btn btn-primary btn-block" x-show="cart\.url" :href="cart\.url" target="_blank"/);
-  assert.match(html, /x-text="`Not in the cart, no product yet: \$\{cart\.skipped\.join\(', '\)\}/);
+  assert.match(html, /x-text="`No product yet: \$\{cart\.skipped\.join\(', '\)\}/);
 });
 
-test('two screens chosen by mode; no countdown, and the list says the recipes are in Meals', () => {
+test('two screens: search-and-add, and the list with each line\'s product sheet; no suggestions', () => {
   for (const mode of ['prep', 'list']) assert.match(html, new RegExp(`<template x-if="mode === '${mode}'">`));
-  assert.doesNotMatch(html, /mode === 'week'|logPortion|portions left/);
-  assert.match(html, /Each recipe is in your Meals as one portion\. Search for it on Today to log it\./);
-  assert.match(html, /<button class="btn btn-block" @click="planNext\(\)">Plan next Sunday<\/button>/);
-  assert.match(html, /@click="setCount\(1\)">1 recipe<\/button>/);
+  assert.match(html, /<input type="search" x-model="term" placeholder="Search your recipes"/);
+  assert.match(html, /<button class="setting setting-text" @click="add\(r\)">/);
+  assert.match(html, /@click="step\(i, -1\)"/);
+  assert.match(html, /\$store\.ui\.count\(batches\.length, 'recipe'\)/);
+  assert.match(html, /<button class="plan-item-tag" @click="openProduct\(line\)"/);
+  assert.match(html, /<template x-if="choosing">/);
+  assert.match(html, /@click="saveProduct\(\)">Save<\/button>/);
+  assert.match(html, /<button class="btn btn-block" @click="planNext\(\)">Make a new list<\/button>/);
+  assert.doesNotMatch(html, /suggest\(|setCount|openSwap|mode === 'week'|takeShared|x-if="sharing"/);
 });
 
-test('the three tables are stored locally, synced, and the module is precached', async () => {
+test('the plan tables are stored locally, synced, and the modules are precached', async () => {
   const sync = await read('../docs/js/sync.js');
-  for (const t of ['meal_plans', 'shopping_items', 'walmart_items']) {
+  for (const t of ['meal_plans', 'shopping_items', 'walmart_items', 'walmart_products', 'ingredient_measures']) {
     assert.ok(local.TABLES.includes(t), t);
     assert.match(sync, new RegExp(`'${t}',`));
   }
-  assert.match(await read('../docs/sw.js'), /'\/js\/grocery\.js',/);
+  assert.match(await read('../docs/js/local.js'), /const DB_VERSION = 10;/);
+  const sw = await read('../docs/sw.js');
+  assert.match(sw, /'\/js\/grocery\.js',/);
+  assert.match(sw, /'\/js\/measures\.js',/);
 });
 
-test('the tables are shared with the household through can_read, never world-readable', async () => {
+for (const [heading, tables] of [
+  ['-- ---- meal plan, shopping list, Walmart usuals', "array\\['meal_plans', 'shopping_items', 'walmart_items'\\]"],
+  ['-- ---- Walmart catalog and ingredient weights', "array\\['walmart_products', 'ingredient_measures'\\]"],
+]) {
+  test(`${heading.slice(8)}: shared with the household through can_read, never world-readable`, async () => {
+    const sql = await read('../supabase/schema.sql');
+    const start = sql.indexOf(heading);
+    assert.ok(start > 0);
+    // Its own section only: later sections (the message bucket) need a delete policy.
+    const block = sql.slice(start, sql.indexOf('\n-- ---- ', start + 1));
+    assert.match(block, new RegExp(tables));
+    assert.match(block, /for select using \(plates\.can_read\(owner_email\)\)/);
+    // Insert matches update: sync's upserts are held to the insert policy even
+    // when they land as an update, and owner-only stopped Aana ticking Carter's list.
+    assert.match(block, /for insert with check \(plates\.can_read\(owner_email\)\)/);
+    assert.match(block, /for update using \(plates\.can_read\(owner_email\)\) with check \(plates\.can_read\(owner_email\)\)/);
+    assert.match(block, /revoke all on plates\.%I from anon, authenticated/);
+    assert.doesNotMatch(block, /using \(true\)|allowed_emails|for delete/);
+    assert.match(block, /walmart_item_id text not null check \(walmart_item_id ~ '\^\[0-9\]\+\$'\)/);
+  });
+}
+
+test('a learned weight is one of the units the app asks for, and a believable number', async () => {
   const sql = await read('../supabase/schema.sql');
-  const start = sql.indexOf('-- ---- meal plan, shopping list, Walmart usuals');
-  // Its own section only: later sections (the message bucket) need a delete policy.
-  const block = sql.slice(start, sql.indexOf('\n-- ---- ', start + 1));
-  assert.match(block, /array\['meal_plans', 'shopping_items', 'walmart_items'\]/);
-  assert.match(block, /for select using \(plates\.can_read\(owner_email\)\)/);
-  // Insert matches update: sync's upserts are held to the insert policy even
-  // when they land as an update, and owner-only stopped Aana ticking Carter's list.
-  assert.match(block, /for insert with check \(plates\.can_read\(owner_email\)\)/);
-  assert.match(block, /for update using \(plates\.can_read\(owner_email\)\) with check \(plates\.can_read\(owner_email\)\)/);
-  assert.match(block, /revoke all on plates\.%I from anon, authenticated/);
-  assert.doesNotMatch(block, /using \(true\)|allowed_emails|for delete/);
-  assert.match(block, /walmart_item_id text not null check \(walmart_item_id ~ '\^\[0-9\]\+\$'\)/);
+  assert.match(sql, /unit\s+text not null check \(unit in \('cup', 'each', 'clove', 'slice', 'bunch', 'can'\)\)/);
+  assert.match(sql, /grams\s+numeric not null check \(grams > 0 and grams < 100000\)/);
+  assert.match(sql, /add column if not exists buy_qty smallint\s+check \(buy_qty between 1 and 99\)/);
 });
 
 // ---- shared from Walmart ------------------------------------------------------------
@@ -593,7 +681,8 @@ test('a shared product page gives its item number and name, whichever field the 
     { itemId: '10315396', name: 'Great Value Black Beans, 15 oz' });
   assert.deepEqual(g.sharedProduct(share({ share_text: 'Great Value Milk 1% Low-fat, Half Gallon https://www.walmart.com/ip/10450115' })),
     { itemId: '10450115', name: 'Great Value Milk 1% Low-fat, Half Gallon' });
-  assert.equal(g.sharedProduct(share({ share_title: 'x'.repeat(200), share_url: 'https://walmart.com/ip/12345678' })).name.length, 80);
+  assert.equal(g.sharedProduct(share({ share_title: 'x'.repeat(300), share_url: 'https://walmart.com/ip/12345678' })).name.length, 200,
+    'room for the size, which Walmart puts at the end of long names');
 });
 
 test('nothing shared is no share; a page that is not a product is a share with no item', () => {
@@ -602,101 +691,36 @@ test('nothing shared is no share; a page that is not a product is a share with n
   assert.equal(g.sharedProduct(share({ share_text: 'https://example.com/ip/12345678' })).itemId, null);
 });
 
-test('the likeliest ingredient comes first: every word in the name, the most words, plurals forgiven', () => {
-  const items = [
-    { ingredient_key: 'bean', label: 'bean' },
-    { ingredient_key: 'black bean', label: 'black bean' },
-    { ingredient_key: 'onion', label: 'onion' },
-  ];
-  const usuals = [{ ingredient_key: 'milk', walmart_item_id: '1', updated_at: '2026-11-01' }];
-  const choices = g.ingredientChoices('Great Value Black Beans, 15 oz Can', items, usuals);
-  assert.deepEqual(choices.map((c) => [c.key, c.score]), [['black bean', 2], ['bean', 1], ['onion', 0], ['milk', 0]]);
-  assert.deepEqual(choices.slice(0, 2).map((c) => c.key), ['black bean', 'bean']);
-  assert.equal(choices.find((c) => c.key === 'milk').onList, false, 'mapped before, not on this list');
-  assert.equal(choices.find((c) => c.key === 'milk').mapped, true);
-});
-
-test('on a tie, an unmapped line on this week\'s list wins over one that already has a product', () => {
-  const tied = g.ingredientChoices('Great Value Whole Milk', [{ ingredient_key: 'a', label: 'whole milk' }, { ingredient_key: 'b', label: 'milk whole' }],
-    [{ ingredient_key: 'a', walmart_item_id: '1', updated_at: '2026-11-01' }]);
-  assert.deepEqual(tied.map((c) => c.key), ['b', 'a']);
-});
-
-test('opening from the share menu goes to Plan with the product; an ordinary open does nothing', () => {
+test('a share adds the product to the catalog, with nothing to answer, and opens Plan', async () => {
   const ui = Alpine.store('ui');
   ui.go('today');
   assert.equal(ui.openShare(''), false);
   assert.equal(ui.view, 'today');
-  assert.equal(ui.openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F10315396&share_title=Black%20Beans'), true);
+
+  assert.equal(ui.openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F91919191&share_title=Great%20Value%20Corn%2C%2012%20oz'), true);
   assert.equal(ui.view, 'plan');
-  assert.deepEqual({ ...ui.shared }, { itemId: '10315396', name: 'Black Beans' });
-  ui.shared = null;
+  await ui.addShared({ itemId: '91919192', name: 'Great Value Peas, 12 oz' });
+  const products = await local.all('walmart_products');
+  assert.ok(products.some((p) => p.walmart_item_id === '91919191'), 'openShare adds it');
+  assert.ok(products.some((p) => p.walmart_item_id === '91919192' && p.name === 'Great Value Peas, 12 oz'));
+  assert.equal(ui.toast, 'Added Great Value Peas, 12 oz');
 });
 
-test('a shared product opens the sheet on the best guess, and one tap saves it as that ingredient\'s product', async () => {
-  const page = planPage();
-  const plan = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 1 }], 4, RECIPES),
-    lines: [{ key: 'black bean', label: 'black bean', qty: 1, unit: 'can', staple: false, recipes: [] }],
-    email: ME, now: new Date(Date.now() + 60 * 60_000) });
-  await Alpine.store('data').refreshCore();
-  try {
-    Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2Fx%2F10315396&share_title=Great%20Value%20Black%20Beans%2C%2015%20oz');
-    page.takeShared();
-    assert.equal(Alpine.store('ui').shared, null, 'taken once');
-    assert.equal(page.sharing.key, 'black bean');
-    assert.equal(page.sharingKey, 'black bean');
-
-    await page.saveShared();
-    assert.equal(page.sharing, null);
-    assert.equal(page.sharingError, '');
-    const usual = g.usualFor('black bean', await local.all('walmart_items'));
-    assert.deepEqual([usual.walmart_item_id, usual.label, usual.default_qty, usual.owner_email],
-      ['10315396', 'Great Value Black Beans, 15 oz', 1, ME]);
-    assert.equal(page.cart.url, `${g.WALMART_CART_URL}?items=10315396`, 'and it is in the cart link');
-    assert.match(Alpine.store('ui').toast, /Saved for black bean/);
-
-    // Sharing another can for it replaces the product, keeping the row and its quantity.
-    await g.saveUsual({ id: usual.id, key: 'black bean', link: '10315396', label: usual.label, qty: 3 }, ME, usual);
-    await Alpine.store('data').refreshCore();
-    Alpine.store('ui').openShare('?share_text=Bush%27s%20Black%20Beans%20https%3A%2F%2Fwww.walmart.com%2Fip%2F55555555');
-    page.takeShared();
-    await page.saveShared();
-    const replaced = g.usualFor('black bean', await local.all('walmart_items'));
-    assert.deepEqual([replaced.id, replaced.walmart_item_id, replaced.default_qty], [usual.id, '55555555', 3]);
-  } finally {
-    await local.remove('meal_plans', plan.id);
-  }
+test('a share that is not a product says so, and adds nothing', async () => {
+  const ui = Alpine.store('ui');
+  const before = (await local.all('walmart_products')).length;
+  ui.go('today');
+  assert.equal(ui.openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fsearch%3Fq%3Dyogurt'), true);
+  assert.match(ui.toast, /isn't a Walmart product/);
+  assert.equal(ui.view, 'today');
+  assert.equal((await local.all('walmart_products')).length, before);
 });
 
-test('a typed ingredient wins over the ticked one; nothing picked says so; a non-product page never opens the sheet', async () => {
-  const page = planPage();
-  Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F77777777&share_title=Chobani%20Plain');
-  page.takeShared();
-  assert.equal(page.sharing.key, '', 'nothing fits, so nothing is guessed');
-  await page.saveShared();
-  assert.match(page.sharingError, /Pick the ingredient/);
-  assert.equal(g.usualFor('', await local.all('walmart_items')), null);
-
-  page.sharing.key = 'black bean';   // ticked, then typed over
-  page.sharing.custom = '  Greek Yogurt ';
-  assert.equal(page.sharingKey, 'greek yogurt');
-  await page.saveShared();
-  assert.equal(g.usualFor('greek yogurt', await local.all('walmart_items')).walmart_item_id, '77777777');
-
-  Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fsearch%3Fq%3Dyogurt');
-  page.takeShared();
-  assert.equal(page.sharing, null);
-  assert.match(Alpine.store('ui').toast, /isn't a Walmart product/);
-});
-
-test('Plates is in Android\'s share menu, and a share is picked up on open and on the Plan tab', async () => {
+test('Plates is in Android\'s share menu, and a share is picked up when the app opens', async () => {
   const manifest = JSON.parse(await read('../docs/manifest.webmanifest'));
   assert.deepEqual(manifest.share_target, {
     action: '/', method: 'GET', params: { title: 'share_title', text: 'share_text', url: 'share_url' },
   });
   const app = await read('../docs/js/app.js');
   assert.match(app, /if \(this\.isMember && Alpine\.store\('ui'\)\.openShare\(globalThis\.location\?\.search\)\) \{\s*history\.replaceState\(null, '', location\.pathname \+ location\.hash\);/);
-  assert.match(html, /<main class="app-main" x-data="planPage" x-effect="takeShared\(\)">/);
-  assert.match(html, /<template x-if="sharing">/);
-  assert.match(html, /@click="saveShared\(\)" :disabled="!sharingKey"/);
 });

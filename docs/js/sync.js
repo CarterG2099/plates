@@ -31,6 +31,8 @@ const PULL_ORDER = [
   'meal_plans',
   'shopping_items',
   'walmart_items',
+  'walmart_products',
+  'ingredient_measures',
   'messages',
   'message_reactions',
 ];

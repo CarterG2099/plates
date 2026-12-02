@@ -471,7 +471,8 @@ test('a reaction arrives live like a message does', async () => {
 test('reactions are stored locally, synced, and in a new local database version', async () => {
   assert.ok(local.TABLES.includes('message_reactions'));
   assert.match(await read('../docs/js/sync.js'), /'message_reactions',/);
-  assert.match(await read('../docs/js/local.js'), /const DB_VERSION = 9;/);
+  // 9 added reactions; later tables only raise it.
+  assert.ok(Number((await read('../docs/js/local.js')).match(/const DB_VERSION = (\d+);/)[1]) >= 9);
 });
 
 test('only the two people in a message see or add reactions to it, and only as themselves', async () => {

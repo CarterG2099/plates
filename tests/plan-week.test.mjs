@@ -103,10 +103,56 @@ test('the response schemas bind the units and ids the client relies on', () => {
   assert.equal(p.PLAN_SCHEMA.properties.picks.items.properties.recipe_id.type, 'INTEGER');
 });
 
+// ---- measures -----------------------------------------------------------------
+
+test('a weights request keeps known units, one of each ingredient and unit, and is capped', () => {
+  assert.deepEqual(p.cleanMeasureRequest([
+    { key: '  Quark ', name: 'quark', unit: 'cup' },
+    { key: 'quark', name: 'quark', unit: 'cup' },
+    { key: 'quark', unit: 'each' },
+    { key: 'onion', name: 'onion', unit: 'pound' },
+    { key: '', name: 'x', unit: 'cup' },
+  ]), [{ key: 'quark', unit: 'cup', name: 'quark' }, { key: 'quark', unit: 'each', name: 'quark' }]);
+  assert.deepEqual(p.cleanMeasureRequest('nope'), []);
+  const many = Array.from({ length: 100 }, (_, i) => ({ key: `thing ${i}`, unit: 'cup' }));
+  assert.equal(p.cleanMeasureRequest(many).length, p.MAX_MEASURES);
+});
+
+test('the weights prompt explains each unit and carries the asks as data', () => {
+  const prompt = p.measuresPrompt([{ key: 'quark', name: 'quark', unit: 'cup' }]);
+  assert.match(prompt, /grams of ONE of the given unit/);
+  assert.match(prompt, /- cup: one US cup/);
+  assert.match(prompt, /- each: one of it as sold/);
+  assert.match(prompt, /\{"key":"quark","name":"quark","unit":"cup"\}/);
+  assert.deepEqual(p.MEASURES_SCHEMA.properties.measures.items.properties.unit.enum, p.MEASURE_UNITS);
+});
+
+test('only weights that were asked for, once each, and believable, are kept', () => {
+  const asked = [{ key: 'quark', unit: 'cup' }, { key: 'quark', unit: 'each' }, { key: 'skyr', unit: 'cup' }];
+  assert.deepEqual(p.cleanMeasures({ measures: [
+    { key: 'Quark', unit: 'cup', grams: 240.04 },
+    { key: 'quark', unit: 'cup', grams: 999 },
+    { key: 'quark', unit: 'each', grams: -5 },
+    { key: 'skyr', unit: 'cup', grams: 'heavy' },
+    { key: 'skyr', unit: 'cup', grams: 250000 },
+    { key: 'invented', unit: 'cup', grams: 100 },
+  ] }, asked), [{ key: 'quark', unit: 'cup', grams: 240 }]);
+  assert.deepEqual(p.cleanMeasures(null, asked), []);
+});
+
+test('the units a weight is asked for are the ones the table accepts and the app learns', async () => {
+  const sql = await read('../supabase/schema.sql');
+  const units = p.MEASURE_UNITS.map((u) => `'${u}'`).join(', ');
+  assert.ok(sql.includes(`unit in (${units})`));
+  const { LEARNABLE } = await import('../docs/js/measures.js');
+  assert.deepEqual(LEARNABLE, p.MEASURE_UNITS);
+});
+
 // ---- the function --------------------------------------------------------------
 
 test('plan-week checks membership with the caller\'s token and uses the anon key, never service role', async () => {
   const src = await read('../supabase/functions/plan-week/index.ts');
+  assert.ok(src.indexOf('rpc("is_member")') < src.indexOf('body?.mode === "measures"'), 'membership is checked before any mode');
   assert.match(src, /rpc\("is_member"\)/);
   assert.match(src, /SUPABASE_ANON_KEY/);
   assert.doesNotMatch(src, /SERVICE_ROLE/);

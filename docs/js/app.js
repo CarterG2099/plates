@@ -528,7 +528,6 @@ Alpine.store('auth', {
       await Alpine.store('data').refreshCore();
       sync.start();
       Alpine.store('data').refreshTraining();
-      Alpine.store('data').prepMeals();    // a prep made on the other phone
       this.verify();                       // deliberately not awaited
       Alpine.store('data').refreshApiFoods();   // upkeep, also not awaited
       Alpine.store('data').refreshThumbs();     // pictures for the exercise lists
@@ -605,7 +604,6 @@ Alpine.store('auth', {
       await Alpine.store('data').refreshCore();
       sync.start();
       Alpine.store('data').refreshTraining();
-      Alpine.store('data').prepMeals();
       Alpine.store('data').refreshApiFoods();
       Alpine.store('data').refreshThumbs();
     } else {
@@ -674,7 +672,7 @@ const raw = {
   goals: [], foods: [], log: [], combos: [], templates: [], weightLog: [], dayMarks: [],
   exercises: [], routines: [], routineExercises: [], sessions: [], sessionSets: [],
   progressPhotos: [],
-  mealPlans: [], shoppingItems: [], walmartItems: [],
+  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [],
   messages: [], messageReactions: [],
   index: workout.buildIndex([], [], ''),
   prior: new Map(),
@@ -737,7 +735,8 @@ Alpine.store('data', {
 
   async refreshCore() {
     const [goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
-      mealPlans, shoppingItems, walmartItems, messageRows, reactionRows] = await Promise.all([
+      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures,
+      messageRows, reactionRows] = await Promise.all([
       local.all('goals'),
       local.all('foods'),
       local.all('food_log'),
@@ -749,12 +748,15 @@ Alpine.store('data', {
       local.all('meal_plans'),
       local.all('shopping_items'),
       local.all('walmart_items'),
+      local.all('walmart_products'),
+      local.all('ingredient_measures'),
       local.all('messages'),
       local.all('message_reactions'),
     ]);
 
     Object.assign(raw, { goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
-      mealPlans, shoppingItems, walmartItems, messages: messageRows, messageReactions: reactionRows });
+      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures,
+      messages: messageRows, messageReactions: reactionRows });
     this.ready = true;
     this.version++;
   },
@@ -861,22 +863,6 @@ Alpine.store('data', {
   async refresh() {
     await this.refreshCore();
     await this.refreshTraining();
-    await this.prepMeals();
-  },
-
-  /**
-   * The current prep's recipes as Meals for whoever is signed in — on the phone
-   * that made the plan, and on the other one when the plan syncs to it. See
-   * grocery.prepMeals. Upkeep: a failure here waits for the next sync.
-   */
-  async prepMeals() {
-    const email = Alpine.store('auth').email;
-    try {
-      // allRaw, tombstones included: a Meal you deleted must not be made again.
-      const combos = await local.allRaw('meal_combos');
-      const made = await grocery.prepMeals(grocery.currentPlan(raw.mealPlans), combos, email);
-      if (made.length) await this.refreshCore();
-    } catch { /* tried again on the next sync */ }
   },
 });
 
@@ -893,16 +879,31 @@ Alpine.store('ui', {
 
   go(view) { this.view = view; },
 
-  /** A Walmart product shared to the app, waiting for Plan to pick it up. */
-  shared: null,
-
-  /** The share menu opened the app: Plan asks which ingredient the product is. */
+  /**
+   * The share menu opened the app with a Walmart product: it goes in the
+   * catalog the shopping list picks products from. Nothing to answer; a list
+   * that needs it finds it by name.
+   */
   openShare(search) {
     const shared = grocery.sharedProduct(new URLSearchParams(search ?? ''));
     if (!shared) return false;
-    this.shared = shared;
+    if (!shared.itemId) {
+      this.flash('That isn\'t a Walmart product. Share it from the product\'s own page.');
+      return true;
+    }
     this.go('plan');
+    this.addShared(shared);
     return true;
+  },
+
+  async addShared(shared) {
+    try {
+      const row = await grocery.addProduct(shared, Alpine.store('auth').email, snapshot().walmartProducts);
+      await Alpine.store('data').refreshCore();
+      this.flash(`Added ${row.name}`);
+    } catch (e) {
+      this.flash(`Couldn't add that product: ${e.message ?? e}`);
+    }
   },
 
   // ---- Messages from the top bar ------------------------------------------------
@@ -4796,40 +4797,38 @@ const tracksPointer = (event) =>
   event.pointerType === 'mouse' || event.type === 'pointerdown' || event.buttons > 0;
 
 /**
- * The Plan tab: Sunday meal prep. Pick one or two recipes and how many
- * portions to cook, take that to a shopping list and the Walmart cart, then
- * count the portions down through the week. Shared by the household — see
- * grocery.js. The recipes stay a draft here until "Shopping list" saves them.
+ * The Plan tab: meal prep. Search your recipes, add the ones you're cooking with
+ * how many portions of each, and make one shopping list from them. The list
+ * picks a Walmart product for each line and works out how many to buy; tick
+ * what you have and the rest goes to the cart. Shared by the household — see
+ * grocery.js. The recipes stay a draft here until "Make the list" saves them.
  */
+
+/** Weights already asked of Gemini this session, so a failed or empty answer isn't asked again in a loop. */
+const askedMeasures = new Set();
+
 Alpine.data('planPage', () => ({
   get email() { return Alpine.store('auth').email; },
 
-  dinners: grocery.DEFAULT_PREP.dinners,
-  lunches: grocery.DEFAULT_PREP.lunches,
-  people: 1,
-  count: grocery.MAX_BATCHES,
-  picks: [],            // [{recipe_id, reason}] — unsaved
-  planning: false,      // planning next week while this week's prep still shows
-  busy: '',             // '' | 'suggesting' | 'saving'
+  term: '',             // the recipe search
+  picks: [],            // [{recipe_id, portions}] — unsaved
+  planning: false,      // making a new list while the current one still shows
+  busy: '',             // '' | 'saving'
+  learning: false,      // asking what some ingredients weigh
   error: '',
   recipeList: [],       // every recipe, yours first
-  swapIndex: null,      // the batch the swap sheet is replacing
-  swapTerm: '',
-  usual: null,          // the mapping sheet: {key, label, link, qty, existing}
-  usualError: '',
-  sharing: null,        // a product shared from Walmart: {itemId, name, choices, key, custom}
-  sharingError: '',
+  choosing: null,       // the product sheet: {item, term, itemId, link, name, qty}
+  choosingError: '',
 
   init() {
-    this.people = partnerOf(Alpine.store('auth').members, this.email) ? 2 : 1;
     this.loadRecipes();
-    if (!this.plan) this.suggest();
+    this.learn();
   },
 
   async loadRecipes() {
     try {
       this.recipeList = recipes.mineFirst(await recipes.fetchRecipes(), this.email);
-    } catch { /* offline: titles come from the saved plan, and suggesting says why */ }
+    } catch { /* offline: the saved list still shows, and making one says why */ }
   },
 
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },
@@ -4839,99 +4838,35 @@ Alpine.data('planPage', () => ({
     return this.planning || !this.plan ? 'prep' : 'list';
   },
 
-  // ---- choosing ----------------------------------------------------------------
-
-  get portions() {
-    return grocery.portionCount({ dinners: this.dinners, lunches: this.lunches, people: this.people });
-  },
-
-  get portionsBreakdown() {
-    const per = this.people > 1 ? ` × ${this.people}` : '';
-    return [`${this.dinners} dinners${per}`, this.lunches ? `${this.lunches} lunches${per}` : ''].filter(Boolean).join('\n');
-  },
-
-  stepDinners(by) { this.dinners = Math.max(1, Math.min(7, this.dinners + by)); },
-  stepLunches(by) { this.lunches = Math.max(0, Math.min(7, this.lunches + by)); },
+  // ---- choosing recipes --------------------------------------------------------
 
   get recipesById() { return new Map(this.recipeList.map((r) => [r.id, r])); },
 
-  get batches() { return grocery.batchesFor(this.picks.slice(0, this.count), this.portions, this.recipesById); },
+  /** The search's matches, yours first, the ones already added left out. */
+  get searchRows() {
+    const added = new Set(this.picks.map((p) => p.recipe_id));
+    return recipes.searchRecipes(this.recipeList, this.term).filter((r) => !added.has(r.id));
+  },
+
+  get batches() {
+    return this.picks.map((p) => grocery.batchFor(this.recipesById.get(p.recipe_id) ?? { id: p.recipe_id }, p.portions));
+  },
+
+  /** Added at what the recipe makes, or four when it doesn't say. */
+  add(recipe) {
+    this.picks = [...this.picks, { recipe_id: recipe.id, portions: grocery.recipeYield(recipe) ?? 4 }];
+    this.term = '';
+  },
+
+  step(index, by) {
+    this.picks = this.picks.map((p, i) => (i === index ? { ...p, portions: Math.max(1, Math.min(99, p.portions + by)) } : p));
+  },
+
+  removePick(index) { this.picks = this.picks.filter((_, i) => i !== index); },
 
   scaleLine(batch) { return grocery.scaleLine(batch); },
-  hasMacros(batch) { return batch.calories != null; },
-  isMine(batch) { return (this.recipesById.get(batch.recipe_id)?.created_by ?? '').toLowerCase() === this.email.toLowerCase(); },
-  isHighProtein(batch) { return batch.calories != null && food.isHighProtein(batch); },
-  share(batch) { return food.calorieShare(batch); },
-  macroLine(batch) {
-    return ['protein_g', 'carbs_g', 'fat_g']
-      .map((m, i) => (batch[m] == null ? null : `${Math.round(batch[m])}${'PCF'[i]}`))
-      .filter(Boolean).join(' · ');
-  },
 
-  /** Fill the empty batches with suggestions, keeping any already chosen. */
-  async suggest() {
-    const missing = this.count - this.picks.length;
-    if (missing <= 0) return;
-    this.error = '';
-    this.busy = 'suggesting';
-    try {
-      const more = await grocery.suggestRecipes({
-        batches: missing, portions: this.portions, exclude: this.picks.map((p) => p.recipe_id),
-      });
-      this.picks = [...this.picks, ...more].slice(0, this.count);
-    } catch (e) {
-      this.error = e.message ?? String(e);
-    } finally {
-      this.busy = '';
-    }
-  },
-
-  setCount(n) {
-    this.count = n;
-    if (this.picks.length > n) this.picks = this.picks.slice(0, n);
-    return this.suggest();
-  },
-
-  openSwap(index) { this.swapIndex = index; this.swapTerm = ''; },
-  closeSwap() { this.swapIndex = null; },
-
-  /** Your recipes first, the ones already cooking this week left out. */
-  get swapRows() {
-    const chosen = new Set(this.picks.map((p) => p.recipe_id));
-    return recipes.searchRecipes(this.recipeList, this.swapTerm).filter((r) => !chosen.has(r.id));
-  },
-
-  chooseSwap(recipeId) {
-    const picks = [...this.picks];
-    picks[this.swapIndex] = { recipe_id: recipeId, reason: '' };
-    this.picks = picks;
-    this.closeSwap();
-  },
-
-  /** "Let Plates suggest one": a different recipe for this batch. */
-  async suggestSwap() {
-    const index = this.swapIndex;
-    this.closeSwap();
-    this.error = '';
-    this.busy = 'suggesting';
-    try {
-      const [pick] = await grocery.suggestRecipes({
-        batches: 1, portions: this.batches[index]?.portions ?? this.portions,
-        exclude: this.picks.map((p) => p.recipe_id),
-      });
-      if (pick) {
-        const picks = [...this.picks];
-        picks[index] = pick;
-        this.picks = picks;
-      }
-    } catch (e) {
-      this.error = e.message ?? String(e);
-    } finally {
-      this.busy = '';
-    }
-  },
-
-  /** Read the recipes' ingredients, add them up, save the prep and its list. */
+  /** Read the recipes' ingredients, add them up, save the plan and its list. */
   async makeList() {
     const batches = this.batches;
     if (!batches.length) return;
@@ -4943,7 +4878,6 @@ Alpine.data('planPage', () => ({
         ingredients, this.recipesById);
       await grocery.acceptPlan({ batches, lines, email: this.email });
       await Alpine.store('data').refreshCore();
-      await Alpine.store('data').prepMeals();
       this.planning = false;
       this.picks = [];
     } catch (e) {
@@ -4951,12 +4885,13 @@ Alpine.data('planPage', () => ({
     } finally {
       this.busy = '';
     }
+    await this.learn();
   },
 
   planNext() {
     this.planning = true;
     this.picks = [];
-    this.suggest();
+    this.term = '';
   },
 
   cancelPlanning() { this.planning = false; this.picks = []; this.error = ''; },
@@ -4971,22 +4906,35 @@ Alpine.data('planPage', () => ({
       .sort((a, b) => Number(a.have) - Number(b.have) || a.label.localeCompare(b.label));
   },
 
-  get usuals() { return snapshot().walmartItems; },
+  get catalog() {
+    const data = snapshot();
+    return { products: data.walmartProducts, usuals: data.walmartItems, measures: data.ingredientMeasures };
+  },
 
-  usualOf(item) { return grocery.usualFor(item.ingredient_key, this.usuals); },
+  /** Each item with its product and how many to buy. */
+  get lines() {
+    const catalog = this.catalog;
+    return this.items.map((item) => grocery.lineFor(item, catalog));
+  },
 
   get toBuyCount() { return this.items.filter((i) => !i.have).length; },
   get haveCount() { return this.items.filter((i) => i.have).length; },
 
-  get cart() { return grocery.cartLink(this.items, this.usuals); },
+  get cart() { return grocery.cartLink(this.lines); },
 
   amount(item) { return grocery.amountLabel(item.qty, item.unit); },
 
-  /** The tag on the right of a row: had, the product's quantity, or the gap. */
-  productTag(item) {
-    if (item.have) return 'Have';
-    const usual = this.usualOf(item);
-    return usual ? `Walmart ×${usual.default_qty}` : 'No product';
+  /** The tag on the right of a row: had, how many, or the gap. */
+  productTag(line) {
+    if (line.item.have) return 'Have';
+    if (!line.product) return 'No product';
+    return `×${line.count}`;
+  },
+
+  /** Under the amount: the product, and whether its count is still being worked out. */
+  productLine(line) {
+    if (line.item.have || !line.product) return '';
+    return this.learning && line.need.length ? `${line.product.name} · working out how many…` : line.product.name;
   },
 
   async toggleHave(item) {
@@ -4994,88 +4942,120 @@ Alpine.data('planPage', () => ({
     await Alpine.store('data').refreshCore();
   },
 
-  // ---- usuals ---------------------------------------------------------------------
-
-  openUsual(item) {
-    const existing = this.usualOf(item);
-    this.usualError = '';
-    this.usual = {
-      key: item.ingredient_key,
-      label: existing?.label || item.label,
-      link: existing ? existing.walmart_item_id : '',
-      qty: existing?.default_qty ?? 1,
-      existing,
-    };
-  },
-
-  async saveUsual() {
-    this.usualError = '';
+  /**
+   * Counts that need an ingredient's weight nobody knows yet: ask Gemini once,
+   * keep the answers, and the counts redo themselves. Offline, or if it
+   * fails, the count stays at 1 and it's asked again next session.
+   */
+  async learn() {
+    if (!navigator.onLine) return;
+    const needs = [];
+    for (const line of this.lines) {
+      if (line.item.have) continue;
+      for (const n of line.need) {
+        const id = `${n.key}|${n.unit}`;
+        if (askedMeasures.has(id)) continue;
+        askedMeasures.add(id);
+        needs.push({ key: n.key, name: line.item.label, unit: n.unit });
+      }
+    }
+    if (!needs.length) return;
+    this.learning = true;
     try {
-      const u = this.usual;
-      await grocery.saveUsual({ id: u.existing?.id, key: u.key, link: u.link, label: u.label, qty: u.qty },
-        this.email, u.existing);
+      await grocery.learnMeasures(needs, this.email, snapshot().ingredientMeasures);
       await Alpine.store('data').refreshCore();
-      this.usual = null;
-    } catch (e) {
-      this.usualError = e.message ?? String(e);
+    } catch { /* the count stays at 1; asked again next session */ } finally {
+      this.learning = false;
     }
   },
 
-  async removeUsual() {
-    if (!this.usual?.existing) return;
-    await grocery.removeUsual(this.usual.existing.id);
+  // ---- choosing a line's product ---------------------------------------------------
+
+  openProduct(line) {
+    if (line.item.have) return;
+    this.choosingError = '';
+    this.choosing = {
+      item: line.item,
+      chosen: line.chosen,
+      was: line.product?.walmart_item_id ?? '',
+      term: '',
+      itemId: line.product?.walmart_item_id ?? '',
+      link: '',
+      name: '',
+      qty: line.count ?? 1,
+    };
+  },
+
+  /**
+   * The products that fit this line, best first; the whole catalog when none
+   * do; or whatever matches what's typed.
+   */
+  get productRows() {
+    if (!this.choosing) return [];
+    const key = this.choosing.item.ingredient_key;
+    const term = this.choosing.term.trim();
+    const all = this.catalog.products.filter((p) => !p.deleted_at);
+    const fitting = all.filter((p) => grocery.fit(key, p.name) > 0);
+    const shown = term ? all.filter((p) => grocery.fit(term, p.name) > 0) : (fitting.length ? fitting : all);
+    return shown.sort((a, b) => grocery.fit(key, b.name) - grocery.fit(key, a.name) || a.name.localeCompare(b.name));
+  },
+
+  /** Picking a product redoes the count for it. */
+  pickProduct(product) {
+    const c = this.choosing;
+    c.itemId = product.walmart_item_id;
+    c.link = '';
+    c.qty = grocery.countFor({ ...c.item, buy_qty: null }, product.name, this.catalog.measures);
+  },
+
+  stepQty(by) { this.choosing.qty = Math.max(1, Math.min(99, (Number(this.choosing.qty) || 1) + by)); },
+
+  /**
+   * Save the line's product and count. A pasted link adds its product to the
+   * catalog. A different product is remembered for this ingredient; a count
+   * other than the worked-out one is kept on this line only.
+   */
+  async saveProduct() {
+    const c = this.choosing;
+    this.choosingError = '';
+    try {
+      let itemId = c.itemId;
+      let name = this.catalog.products.find((p) => p.walmart_item_id === itemId)?.name ?? '';
+      if (c.link.trim()) {
+        itemId = grocery.walmartItemId(c.link);
+        if (!itemId) throw new Error('That isn\'t a Walmart product link. It should look like walmart.com/ip/…/12345678.');
+        name = (await grocery.addProduct({ itemId, name: c.name }, this.email, this.catalog.products)).name;
+      }
+      if (!itemId) throw new Error('Pick a product, or paste a Walmart link.');
+
+      const key = c.item.ingredient_key;
+      if (itemId !== c.was || c.chosen) {
+        const existing = grocery.usualFor(key, this.catalog.usuals);
+        await grocery.saveUsual({ key, link: itemId, label: name, qty: 1 }, this.email, existing);
+      }
+      const worked = grocery.countFor({ ...c.item, buy_qty: null }, name, this.catalog.measures);
+      const typed = Number(c.qty) === worked ? null : Number(c.qty);
+      if (typed !== (c.item.buy_qty ?? null)) await grocery.setBuyQty(c.item, typed);
+
+      await Alpine.store('data').refreshCore();
+      this.choosing = null;
+      await this.learn();
+    } catch (e) {
+      this.choosingError = e.message ?? String(e);
+    }
+  },
+
+  /** Back to the catalog's best fit and the worked-out count. */
+  async resetProduct() {
+    const c = this.choosing;
+    const existing = grocery.usualFor(c.item.ingredient_key, this.catalog.usuals);
+    if (existing) await grocery.removeUsual(existing.id);
+    if (c.item.buy_qty != null) await grocery.setBuyQty(c.item, null);
     await Alpine.store('data').refreshCore();
-    this.usual = null;
-  },
-
-  // ---- shared from Walmart ----------------------------------------------------------
-
-  /** Run from an x-effect: a product shared to the app opens the sheet asking what it's for. */
-  takeShared() {
-    const ui = Alpine.store('ui');
-    const shared = ui.shared;
-    if (!shared) return;
-    ui.shared = null;
-    if (!shared.itemId) {
-      ui.flash('That isn\'t a Walmart product. Share it from the product\'s own page.');
-      return;
-    }
-    const choices = grocery.ingredientChoices(shared.name, this.items, this.usuals);
-    this.sharingError = '';
-    this.sharing = {
-      itemId: shared.itemId,
-      name: shared.name,
-      choices,
-      key: choices[0]?.score ? choices[0].key : '',
-      custom: '',
-    };
-  },
-
-  /** The ingredient it'll be saved for: a typed one wins over the one ticked. */
-  get sharingKey() {
-    const typed = (this.sharing?.custom ?? '').trim().toLowerCase();
-    return typed || this.sharing?.key || '';
-  },
-
-  async saveShared() {
-    const key = this.sharingKey;
-    if (!key) { this.sharingError = 'Pick the ingredient this is, or type one.'; return; }
-    this.sharingError = '';
-    try {
-      const existing = grocery.usualFor(key, this.usuals);
-      await grocery.saveUsual({
-        key, link: this.sharing.itemId,
-        label: this.sharing.name || existing?.label || key,
-        qty: existing?.default_qty ?? 1,
-      }, this.email, existing);
-      await Alpine.store('data').refreshCore();
-      Alpine.store('ui').flash(`Saved for ${key}. It goes in the cart from now on.`);
-      this.sharing = null;
-    } catch (e) {
-      this.sharingError = e.message ?? String(e);
-    }
+    this.choosing = null;
   },
 }));
+
 
 /**
  * The live camera, outside Alpine: a MediaStream wrapped in a reactive proxy

@@ -2359,97 +2359,54 @@
       </main>
       </template>
 
-      <!-- Plan: Sunday meal prep — pick the batch and shop for it. Each recipe
-           becomes a Meal to log from search. x-if like Stats, so its getters
-           only run while it is open. -->
+      <!-- Plan: meal prep — the recipes you're cooking and their portions, then
+           one shopping list with a Walmart product and count on each line.
+           x-if like Stats, so its getters only run while it is open. -->
       <template x-if="$store.ui.view === 'plan'">
-      <main class="app-main" x-data="planPage" x-effect="takeShared()">
+      <main class="app-main" x-data="planPage">
 
-        <!-- Choosing: portions, then one or two recipes to cook. -->
+        <!-- Choosing: search a recipe, add it, set its portions; as many as you're cooking. -->
         <template x-if="mode === 'prep'">
           <div class="plan-stack">
-            <section class="card" aria-label="Portions to cook">
-              <div class="readout-head">
-                <div>
-                  <div class="readout-total" x-text="portions"></div>
-                  <div class="readout-of">portions to cook</div>
-                </div>
-                <div class="plan-breakdown" x-text="portionsBreakdown"></div>
-              </div>
-              <div class="plan-steppers">
-                <div class="plan-count">
-                  <span class="plan-count-name">Dinners</span>
-                  <button class="chip" @click="stepDinners(-1)" aria-label="Fewer dinners"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                  <span class="plan-count-n" x-text="dinners"></span>
-                  <button class="chip" @click="stepDinners(1)" aria-label="More dinners"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                </div>
-                <div class="plan-count">
-                  <span class="plan-count-name">Lunches too</span>
-                  <button class="chip" @click="stepLunches(-1)" aria-label="Fewer lunches"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                  <span class="plan-count-n" x-text="lunches"></span>
-                  <button class="chip" @click="stepLunches(1)" aria-label="More lunches"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                </div>
-                <small class="plan-hint" x-text="people > 1 ? 'For both of you · breakfast-for-dinner counts' : 'Breakfast-for-dinner counts'"></small>
-              </div>
-            </section>
-
-            <div class="plan-head">
-              <span class="card-label">Cooking this Sunday</span>
-              <div class="plan-seg" role="group" aria-label="How many recipes">
-                <button :class="count === 1 && 'is-active'" @click="setCount(1)">1 recipe</button>
-                <button :class="count === 2 && 'is-active'" @click="setCount(2)">2 recipes</button>
-              </div>
-            </div>
-
             <template x-for="(b, i) in batches" :key="b.recipe_id">
               <article class="card plan-batch">
                 <div class="plan-batch-head">
                   <div class="plan-batch-title">
                     <h2 x-text="b.title"></h2>
-                    <div class="plan-tags">
-                      <span class="plan-tag" x-show="isMine(b)">Yours</span>
-                      <span class="tag-high-protein" x-show="isHighProtein(b)">High protein</span>
-                    </div>
+                    <small class="plan-scale" x-text="scaleLine(b)"></small>
                   </div>
-                  <div class="plan-batch-n">
-                    <b x-text="b.portions"></b>
-                    <small>portions</small>
-                  </div>
+                  <button class="tap" @click="removePick(i)" :aria-label="`Remove ${b.title}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </div>
-                <div class="plan-scale" x-text="scaleLine(b)"></div>
-                <template x-if="hasMacros(b)">
-                  <div class="plan-macros">
-                    <div class="plan-macro-line">
-                      <span x-text="`${Math.round(b.calories)} kcal / portion`"></span>
-                      <span x-text="macroLine(b)"></span>
-                    </div>
-                    <div class="plan-macro-bar" aria-hidden="true">
-                      <i class="is-protein" :style="`flex: ${share(b).protein_g} 1 0`"></i>
-                      <i class="is-carbs" :style="`flex: ${share(b).carbs_g} 1 0`"></i>
-                      <i class="is-fat" :style="`flex: ${share(b).fat_g} 1 0`"></i>
-                    </div>
-                  </div>
-                </template>
-                <small class="plan-hint" x-show="!hasMacros(b)">No nutrition on this recipe yet</small>
-                <small class="plan-reason" x-show="b.reason" x-text="b.reason"></small>
-                <div class="plan-batch-foot">
-                  <button class="btn" @click="openSwap(i)" :disabled="busy">Swap</button>
+                <div class="plan-count">
+                  <span class="plan-count-name">Portions</span>
+                  <button class="chip" @click="step(i, -1)" :aria-label="`Fewer portions of ${b.title}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                  <span class="plan-count-n" x-text="b.portions"></span>
+                  <button class="chip" @click="step(i, 1)" :aria-label="`More portions of ${b.title}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 </div>
               </article>
             </template>
 
-            <p class="empty" x-show="busy === 'suggesting'">Finding recipes…</p>
-            <p class="notice notice-error" x-show="error" x-text="error"></p>
-            <button class="btn btn-block" x-show="!busy && batches.length < count" @click="suggest()">Suggest recipes</button>
+            <div class="search">
+              <input type="search" x-model="term" placeholder="Search your recipes" aria-label="Search your recipes">
+            </div>
+            <div class="plan-swap-list">
+              <template x-for="r in searchRows" :key="r.id">
+                <button class="setting setting-text" @click="add(r)">
+                  <b x-text="r.title"></b>
+                  <small x-text="[(r.created_by || '').toLowerCase() === email.toLowerCase() ? 'Yours' : '', r.servings_count ? `Makes ${r.servings_count}` : ''].filter(Boolean).join(' · ')"></small>
+                </button>
+              </template>
+              <p class="empty" x-show="!searchRows.length" x-text="recipeList.length ? 'No recipe matches that.' : 'Loading your recipes…'"></p>
+            </div>
 
-            <button class="btn btn-primary btn-block" @click="makeList()"
-                    :disabled="busy || !batches.length"
-                    x-text="busy === 'saving' ? 'Making the list…' : `Shopping list · ${portions} portions`"></button>
-            <button class="btn btn-block" x-show="planning" @click="cancelPlanning()" :disabled="busy">Back to this week</button>
+            <p class="notice notice-error" x-show="error" x-text="error"></p>
+            <button class="btn btn-primary btn-block" @click="makeList()" :disabled="busy || !batches.length"
+                    x-text="busy === 'saving' ? 'Making the list…' : batches.length ? `Make the list · ${$store.ui.count(batches.length, 'recipe')}` : 'Add a recipe to start'"></button>
+            <button class="btn btn-block" x-show="planning" @click="cancelPlanning()" :disabled="busy">Back to the list</button>
           </div>
         </template>
 
-        <!-- The shopping list: tick what you have, the rest goes to Walmart. -->
+        <!-- The shopping list: a product and count on each line; tick what you have, the rest goes to Walmart. -->
         <template x-if="mode === 'list'">
           <div class="plan-stack">
             <div class="plan-bar">
@@ -2461,118 +2418,81 @@
                   <div class="readout-total" x-text="toBuyCount"></div>
                   <div class="readout-of">to buy</div>
                 </div>
-                <div class="plan-breakdown" x-text="plan.meals.map((b) => b.title).join('\n') + (haveCount ? `\n${haveCount} already have` : '')"></div>
+                <div class="plan-breakdown" x-text="plan.meals.map((b) => `${b.title} · ${b.portions}`).join('\n') + (haveCount ? `\n${haveCount} already have` : '')"></div>
               </div>
             </section>
-            <small class="plan-hint">Tick what you already have. The rest goes in the cart.</small>
+            <small class="plan-hint">Tick what you already have. The rest goes in the cart. Tap a line's count to change its product or how many.</small>
 
             <div class="plan-list">
-              <template x-for="item in items" :key="item.id">
-                <div class="plan-item" :class="{ 'is-had': item.have, 'is-unmapped': !item.have && !usualOf(item) }">
-                  <input type="checkbox" :checked="item.have" @change="toggleHave(item)"
-                         :aria-label="`Already have ${item.label}`">
+              <template x-for="line in lines" :key="line.item.id">
+                <div class="plan-item" :class="{ 'is-had': line.item.have, 'is-unmapped': !line.item.have && !line.product }">
+                  <input type="checkbox" :checked="line.item.have" @change="toggleHave(line.item)"
+                         :aria-label="`Already have ${line.item.label}`">
                   <span class="plan-item-text">
-                    <b x-text="item.label"></b>
-                    <small x-text="amount(item)"></small>
+                    <b x-text="line.item.label"></b>
+                    <small x-text="amount(line.item)"></small>
+                    <small class="plan-item-product" x-show="productLine(line)" x-text="productLine(line)"></small>
                   </span>
-                  <button class="plan-item-tag" @click="openUsual(item)" :disabled="item.have"
-                          x-text="productTag(item)"
-                          :aria-label="usualOf(item) ? `Change the Walmart product for ${item.label}` : `Add a Walmart product for ${item.label}`"></button>
+                  <button class="plan-item-tag" @click="openProduct(line)" :disabled="line.item.have"
+                          x-text="productTag(line)"
+                          :aria-label="line.product ? `Change the product or count for ${line.item.label}` : `Pick a product for ${line.item.label}`"></button>
                 </div>
               </template>
               <p class="empty" x-show="!items.length">These recipes have no ingredients listed.</p>
             </div>
 
             <p class="plan-skipped" x-show="cart.skipped.length"
-               x-text="`Not in the cart, no product yet: ${cart.skipped.join(', ')}. Tap one to paste a Walmart link.`"></p>
+               x-text="`No product yet: ${cart.skipped.join(', ')}. Share one from the Walmart app, or tap the line to paste a link.`"></p>
             <a class="btn btn-primary btn-block" x-show="cart.url" :href="cart.url" target="_blank" rel="noopener"
                x-text="`Add ${cart.count} to Walmart cart`"></a>
-            <small class="plan-hint">Each recipe is in your Meals as one portion. Search for it on Today to log it.</small>
-            <button class="btn btn-block" @click="planNext()">Plan next Sunday</button>
+            <button class="btn btn-block" @click="planNext()">Make a new list</button>
           </div>
         </template>
 
-        <!-- Swap one batch's recipe: yours first, or let Plates suggest. -->
-        <template x-if="swapIndex !== null">
-          <div class="sheet-backdrop" @click.self="closeSwap()">
-            <div class="sheet" x-init="$swipe($el, () => closeSwap())">
+        <!-- One line's product and count: the catalog, best fit first, or a pasted link. -->
+        <template x-if="choosing">
+          <div class="sheet-backdrop" @click.self="choosing = null">
+            <div class="sheet" x-init="$swipe($el, () => { choosing = null })">
               <div class="grabber"></div>
               <div class="sheet-head">
-                <h2 x-text="`Instead of ${batches[swapIndex] ? batches[swapIndex].title : 'this'}`"></h2>
-                <button class="tap" @click="closeSwap()" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                <h2 x-text="choosing.item.label"></h2>
+                <button class="tap" @click="choosing = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
               </div>
+              <small class="plan-hint" x-show="amount(choosing.item)" x-text="`The recipes need ${amount(choosing.item)}`"></small>
               <div class="search">
-                <input type="search" x-model="swapTerm" placeholder="Search your recipes" aria-label="Search your recipes">
+                <input type="search" x-model="choosing.term" placeholder="Search your products" aria-label="Search your products">
               </div>
               <div class="plan-swap-list">
-                <template x-for="r in swapRows" :key="r.id">
-                  <button class="setting setting-text" @click="chooseSwap(r.id)">
-                    <b x-text="r.title"></b>
-                    <small x-text="[(r.created_by || '').toLowerCase() === email.toLowerCase() ? 'Yours' : '', r.calories != null ? `${Math.round(r.calories)} kcal` : 'no nutrition yet'].filter(Boolean).join(' · ')"></small>
+                <template x-for="p in productRows" :key="p.id">
+                  <button class="setting setting-text" :aria-pressed="String(!choosing.link.trim() && choosing.itemId === p.walmart_item_id)"
+                          @click="pickProduct(p)">
+                    <b x-text="p.name"></b>
                   </button>
                 </template>
-              </div>
-              <button class="btn btn-block" @click="suggestSwap()">Let Plates suggest one</button>
-            </div>
-          </div>
-        </template>
-
-        <!-- A product shared from Walmart (Android's share menu): which ingredient
-             it is, best guess already ticked, so saving is one tap. -->
-        <template x-if="sharing">
-          <div class="sheet-backdrop" @click.self="sharing = null">
-            <div class="sheet" x-init="$swipe($el, () => { sharing = null })">
-              <div class="grabber"></div>
-              <div class="sheet-head">
-                <h2>Which ingredient is this?</h2>
-                <button class="tap" @click="sharing = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-              </div>
-              <small class="plan-hint" x-text="sharing.name || `Walmart item ${sharing.itemId}`"></small>
-              <div class="plan-swap-list" role="group" aria-label="Ingredients">
-                <template x-for="c in sharing.choices" :key="c.key">
-                  <button class="setting setting-text" :aria-pressed="String(!sharing.custom.trim() && sharing.key === c.key)"
-                          @click="sharing.key = c.key; sharing.custom = ''">
-                    <b x-text="c.label"></b>
-                    <small x-show="!c.onList || c.mapped"
-                           x-text="[c.onList ? '' : 'Not on this week\'s list', c.mapped ? 'Has a product, this replaces it' : ''].filter(Boolean).join(' · ')"></small>
-                  </button>
-                </template>
+                <p class="empty" x-show="!productRows.length">No products yet. Share one from the Walmart app, or paste a link below.</p>
               </div>
               <div class="field">
-                <label for="shared-custom">Or another ingredient</label>
-                <input id="shared-custom" type="text" maxlength="60" x-model="sharing.custom" placeholder="e.g. greek yogurt" autocomplete="off">
-              </div>
-              <p class="notice notice-error" x-show="sharingError" x-text="sharingError"></p>
-              <button class="btn btn-primary btn-block" @click="saveShared()" :disabled="!sharingKey"
-                      x-text="sharingKey ? `Save for ${sharingKey}` : 'Save'"></button>
-            </div>
-          </div>
-        </template>
-
-        <template x-if="usual">
-          <div class="sheet-backdrop" @click.self="usual = null">
-            <div class="sheet" x-init="$swipe($el, () => { usual = null })">
-              <div class="grabber"></div>
-              <div class="sheet-head">
-                <h2 x-text="usual.key"></h2>
-                <button class="tap" @click="usual = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                <label for="product-qty">How many to buy</label>
+                <div class="qty">
+                  <button class="qty-step" @click="stepQty(-1)" aria-label="Fewer"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                  <label class="qty-amount">
+                    <input id="product-qty" type="number" inputmode="numeric" min="1" max="99" x-model.number="choosing.qty">
+                  </label>
+                  <button class="qty-step" @click="stepQty(1)" aria-label="More"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                </div>
               </div>
               <div class="field">
-                <label for="usual-link">Walmart product link</label>
-                <input id="usual-link" type="url" inputmode="url" x-model="usual.link"
+                <label for="product-link">Or paste a Walmart product link</label>
+                <input id="product-link" type="url" inputmode="url" x-model="choosing.link"
                        placeholder="https://www.walmart.com/ip/…/12345678">
               </div>
-              <div class="field">
-                <label for="usual-label">Name on the list</label>
-                <input id="usual-label" type="text" maxlength="80" x-model="usual.label">
+              <div class="field" x-show="choosing.link.trim()">
+                <label for="product-name">Its name, with the size (e.g. 15 oz)</label>
+                <input id="product-name" type="text" maxlength="200" x-model="choosing.name">
               </div>
-              <div class="field">
-                <label for="usual-qty">How many to buy</label>
-                <input id="usual-qty" type="number" inputmode="numeric" min="1" max="99" x-model.number="usual.qty">
-              </div>
-              <p class="notice notice-error" x-show="usualError" x-text="usualError"></p>
-              <button class="btn btn-primary btn-block" @click="saveUsual()">Save</button>
-              <button class="btn btn-block" x-show="usual.existing" @click="removeUsual()">Forget this product</button>
+              <p class="notice notice-error" x-show="choosingError" x-text="choosingError"></p>
+              <button class="btn btn-primary btn-block" @click="saveProduct()">Save</button>
+              <button class="btn btn-block" x-show="choosing.chosen || choosing.item.buy_qty != null" @click="resetProduct()">Go back to automatic</button>
             </div>
           </div>
         </template>

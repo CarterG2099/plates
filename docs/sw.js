@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v249';
+const CACHE_VERSION = 'plates-v250';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -68,6 +68,7 @@ const SHELL = [
   '/js/reminders.js',
   '/js/rings.js',
   '/js/grocery.js',
+  '/js/measures.js',
   '/js/watch.js',
   '/js/recipes.js',
   '/js/vendor/alpine.esm.js',

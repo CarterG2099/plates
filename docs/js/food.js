@@ -1075,8 +1075,6 @@ export async function saveCombo({ id, name, items }, ownerEmail) {
       // Snapshot items carry their own macros because they point at nothing: a
       // meal built from a photo is a set of estimates, not a set of foods.
       ...(i.food_id ? {} : Object.fromEntries(MACROS.map((m) => [m, i[m] ?? null]))),
-      // A prepped recipe's meal says which recipe, so prepping it again can find it.
-      ...(i.recipe_id != null && !i.food_id ? { recipe_id: i.recipe_id } : {}),
     })),
   }, ownerEmail);
 
@@ -1102,7 +1100,6 @@ function itemFood(item, foodsById) {
     brand: null,
     serving_qty: 1,
     serving_unit: item.unit ?? 'serving',
-    recipe_id: item.recipe_id ?? null,
     ...Object.fromEntries(MACROS.map((m) => [m, item[m] ?? null])),
   };
 }
@@ -1117,19 +1114,7 @@ export async function deleteCombo(id) {
 export function ownedCombos(combos, ownerEmail) {
   return combos
     .filter((c) => c.owner_email === ownerEmail && !c.deleted_at)
-    .sort(byName);
-}
-
-/**
- * Alphabetical, except that a prepped recipe's versions ("Chili · Dec 7",
- * "Chili · Jan 4") sit together newest first, where the alphabet would put
- * Dec before Jan whatever the year.
- */
-function byName(a, b) {
-  const base = (c) => c.name.split(' · ')[0];
-  return base(a).localeCompare(base(b))
-    || String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? ''))
-    || a.name.localeCompare(b.name);
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -1159,7 +1144,7 @@ export function searchCombos(combos, term) {
   return combos
     .map((c) => ({ combo: c, weight: matchWeight({ name: c.name }, q) }))
     .filter((m) => m.weight > 0)
-    .sort((a, b) => b.weight - a.weight || byName(a.combo, b.combo))
+    .sort((a, b) => b.weight - a.weight || a.combo.name.localeCompare(b.combo.name))
     .map((m) => m.combo);
 }
 

@@ -936,6 +936,69 @@ begin
   end loop;
 end $$;
 
+-- ---- Walmart catalog and ingredient weights (added 2026-12-02) --------------------
+-- walmart_products is every product either of you has shared to Plates or
+-- pasted: the item number the cart link takes, and its name as Walmart gives
+-- it, size included ("Great Value Black Beans, 15 oz Can"), which is what the
+-- list matches ingredients against and reads the size from.
+-- ingredient_measures is what one unit of an ingredient weighs, asked of Gemini
+-- once when the built-in reference doesn't know, and kept so it is never asked
+-- again. walmart_items now means a product picked by hand for an ingredient,
+-- which wins over the catalog's best match; its default_qty is no longer used.
+-- shopping_items.buy_qty is a count typed over the worked-out one, on that
+-- line only. Same household read/write rules as the plan tables above.
+create table if not exists plates.walmart_products (
+  id              uuid primary key,
+  owner_email     text not null default auth.email(),
+  walmart_item_id text not null check (walmart_item_id ~ '^[0-9]+$'),
+  name            text not null default '',
+  updated_at      timestamptz not null default now(),
+  deleted_at      timestamptz
+);
+
+create table if not exists plates.ingredient_measures (
+  id             uuid primary key,
+  owner_email    text not null default auth.email(),
+  ingredient_key text not null,
+  unit           text not null check (unit in ('cup', 'each', 'clove', 'slice', 'bunch', 'can')),
+  grams          numeric not null check (grams > 0 and grams < 100000),
+  updated_at     timestamptz not null default now(),
+  deleted_at     timestamptz
+);
+
+alter table plates.shopping_items add column if not exists buy_qty smallint
+  check (buy_qty between 1 and 99);
+
+do $$
+declare t text;
+begin
+  foreach t in array array['walmart_products', 'ingredient_measures'] loop
+    execute format('alter table plates.%I enable row level security', t);
+    execute format('drop policy if exists %1$s_read   on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_write  on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_update on plates.%1$I', t);
+    execute format(
+      'create policy %1$s_read on plates.%1$I for select using (plates.can_read(owner_email))', t);
+    execute format(
+      'create policy %1$s_write on plates.%1$I for insert with check (plates.can_read(owner_email))', t);
+    execute format(
+      'create policy %1$s_update on plates.%1$I for update using (plates.can_read(owner_email)) with check (plates.can_read(owner_email))', t);
+    execute format('revoke all on plates.%I from anon, authenticated', t);
+    execute format('grant select, insert, update on plates.%I to authenticated', t);
+    execute format('grant select, insert, update, delete on plates.%I to service_role', t);
+  end loop;
+end $$;
+
+-- The products mapped before the catalog existed, so lists find them by name.
+insert into plates.walmart_products (id, owner_email, walmart_item_id, name, updated_at)
+select gen_random_uuid(), w.owner_email, w.walmart_item_id, w.label, now()
+from (
+  select distinct on (walmart_item_id) owner_email, walmart_item_id, label
+  from plates.walmart_items where deleted_at is null and label <> ''
+  order by walmart_item_id, updated_at desc
+) w
+where not exists (select 1 from plates.walmart_products p where p.walmart_item_id = w.walmart_item_id);
+
 -- ---- keep reminding until checked off (added 2026-11-12) --------------------------
 -- A food or med reminder switched to persistent comes back every 15 minutes,
 -- uncapped, until checked off for the day — Taken for a med, Done for food — in
