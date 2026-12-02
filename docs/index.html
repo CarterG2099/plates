@@ -2411,7 +2411,7 @@
           </div>
         </template>
 
-        <!-- The shopping list: a product and count on each line; tick what you have, the rest goes to Walmart. -->
+        <!-- The shopping list: a product and count on each line; ticked lines go to Walmart. -->
         <template x-if="mode === 'list'">
           <div class="plan-stack">
             <div class="plan-bar">
@@ -2426,13 +2426,14 @@
                 <div class="plan-breakdown" x-text="plan.meals.map((b) => `${b.title} · ${b.portions}`).join('\n') + (haveCount ? `\n${haveCount} already have` : '')"></div>
               </div>
             </section>
-            <small class="plan-hint">Tick what you already have. The rest goes in the cart. Tap a line's count to change its product or how many.</small>
+            <small class="plan-hint">Ticked goes in the cart. Untick what you already have. Tap a line's count to change its product or how many.</small>
 
             <div class="plan-list">
               <template x-for="line in lines" :key="line.item.id">
                 <div class="plan-item" :class="{ 'is-had': line.item.have, 'is-unmapped': !line.item.have && !line.product }">
-                  <input type="checkbox" :checked="line.item.have" @change="toggleHave(line.item)"
-                         :aria-label="`Already have ${line.item.label}`">
+                  <!-- Ticked is buy: the stored flag is "have", so the box shows its opposite. -->
+                  <input type="checkbox" :checked="!line.item.have" @change="toggleHave(line.item)"
+                         :aria-label="`Buy ${line.item.label}`">
                   <span class="plan-item-text">
                     <b x-text="line.item.label"></b>
                     <small x-text="amount(line.item)"></small>

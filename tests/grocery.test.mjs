@@ -621,6 +621,9 @@ test('two screens: search-and-add, and the list with each line\'s product sheet;
   assert.match(html, /@click="step\(i, -1\)"/);
   assert.match(html, /\$store\.ui\.count\(batches\.length, 'recipe'\)/);
   assert.match(html, /<button class="plan-item-tag" @click="openProduct\(line\)"/);
+  // Ticked is buy, unticked is have: the box shows the opposite of the stored flag.
+  assert.match(html, /<input type="checkbox" :checked="!line\.item\.have" @change="toggleHave\(line\.item\)"\s*:aria-label="`Buy \$\{line\.item\.label\}`">/);
+  assert.match(html, /Ticked goes in the cart\. Untick what you already have\./);
   assert.match(html, /<template x-if="choosing">/);
   assert.match(html, /<template x-if="\$store\.ui\.naming">/);
   assert.match(html, /@click="\$store\.ui\.saveNaming\(\)">Save<\/button>/);
