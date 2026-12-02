@@ -550,6 +550,11 @@ Alpine.store('auth', {
     if (this.isMember && Alpine.store('ui').openLink(globalThis.location?.hash)) {
       history.replaceState(null, '', location.pathname + location.search);
     }
+
+    // Opened from Android's share menu with a Walmart product. Cleared for the same reason.
+    if (this.isMember && Alpine.store('ui').openShare(globalThis.location?.search)) {
+      history.replaceState(null, '', location.pathname + location.hash);
+    }
   },
 
   /** Confirm the cached membership against the server, after the app is usable. */
@@ -887,6 +892,18 @@ Alpine.store('ui', {
   _toastTimer: null,
 
   go(view) { this.view = view; },
+
+  /** A Walmart product shared to the app, waiting for Plan to pick it up. */
+  shared: null,
+
+  /** The share menu opened the app: Plan asks which ingredient the product is. */
+  openShare(search) {
+    const shared = grocery.sharedProduct(new URLSearchParams(search ?? ''));
+    if (!shared) return false;
+    this.shared = shared;
+    this.go('plan');
+    return true;
+  },
 
   // ---- Messages from the top bar ------------------------------------------------
   //
@@ -4800,6 +4817,8 @@ Alpine.data('planPage', () => ({
   swapTerm: '',
   usual: null,          // the mapping sheet: {key, label, link, qty, existing}
   usualError: '',
+  sharing: null,        // a product shared from Walmart: {itemId, name, choices, key, custom}
+  sharingError: '',
 
   init() {
     this.people = partnerOf(Alpine.store('auth').members, this.email) ? 2 : 1;
@@ -5007,6 +5026,54 @@ Alpine.data('planPage', () => ({
     await grocery.removeUsual(this.usual.existing.id);
     await Alpine.store('data').refreshCore();
     this.usual = null;
+  },
+
+  // ---- shared from Walmart ----------------------------------------------------------
+
+  /** Run from an x-effect: a product shared to the app opens the sheet asking what it's for. */
+  takeShared() {
+    const ui = Alpine.store('ui');
+    const shared = ui.shared;
+    if (!shared) return;
+    ui.shared = null;
+    if (!shared.itemId) {
+      ui.flash('That isn\'t a Walmart product. Share it from the product\'s own page.');
+      return;
+    }
+    const choices = grocery.ingredientChoices(shared.name, this.items, this.usuals);
+    this.sharingError = '';
+    this.sharing = {
+      itemId: shared.itemId,
+      name: shared.name,
+      choices,
+      key: choices[0]?.score ? choices[0].key : '',
+      custom: '',
+    };
+  },
+
+  /** The ingredient it'll be saved for: a typed one wins over the one ticked. */
+  get sharingKey() {
+    const typed = (this.sharing?.custom ?? '').trim().toLowerCase();
+    return typed || this.sharing?.key || '';
+  },
+
+  async saveShared() {
+    const key = this.sharingKey;
+    if (!key) { this.sharingError = 'Pick the ingredient this is, or type one.'; return; }
+    this.sharingError = '';
+    try {
+      const existing = grocery.usualFor(key, this.usuals);
+      await grocery.saveUsual({
+        key, link: this.sharing.itemId,
+        label: this.sharing.name || existing?.label || key,
+        qty: existing?.default_qty ?? 1,
+      }, this.email, existing);
+      await Alpine.store('data').refreshCore();
+      Alpine.store('ui').flash(`Saved for ${key}. It goes in the cart from now on.`);
+      this.sharing = null;
+    } catch (e) {
+      this.sharingError = e.message ?? String(e);
+    }
   },
 }));
 

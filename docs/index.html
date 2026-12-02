@@ -2363,7 +2363,7 @@
            becomes a Meal to log from search. x-if like Stats, so its getters
            only run while it is open. -->
       <template x-if="$store.ui.view === 'plan'">
-      <main class="app-main" x-data="planPage">
+      <main class="app-main" x-data="planPage" x-effect="takeShared()">
 
         <!-- Choosing: portions, then one or two recipes to cook. -->
         <template x-if="mode === 'prep'">
@@ -2513,6 +2513,38 @@
                 </template>
               </div>
               <button class="btn btn-block" @click="suggestSwap()">Let Plates suggest one</button>
+            </div>
+          </div>
+        </template>
+
+        <!-- A product shared from Walmart (Android's share menu): which ingredient
+             it is, best guess already ticked, so saving is one tap. -->
+        <template x-if="sharing">
+          <div class="sheet-backdrop" @click.self="sharing = null">
+            <div class="sheet" x-init="$swipe($el, () => { sharing = null })">
+              <div class="grabber"></div>
+              <div class="sheet-head">
+                <h2>Which ingredient is this?</h2>
+                <button class="tap" @click="sharing = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              </div>
+              <small class="plan-hint" x-text="sharing.name || `Walmart item ${sharing.itemId}`"></small>
+              <div class="plan-swap-list" role="group" aria-label="Ingredients">
+                <template x-for="c in sharing.choices" :key="c.key">
+                  <button class="setting setting-text" :aria-pressed="String(!sharing.custom.trim() && sharing.key === c.key)"
+                          @click="sharing.key = c.key; sharing.custom = ''">
+                    <b x-text="c.label"></b>
+                    <small x-show="!c.onList || c.mapped"
+                           x-text="[c.onList ? '' : 'Not on this week\'s list', c.mapped ? 'Has a product, this replaces it' : ''].filter(Boolean).join(' · ')"></small>
+                  </button>
+                </template>
+              </div>
+              <div class="field">
+                <label for="shared-custom">Or another ingredient</label>
+                <input id="shared-custom" type="text" maxlength="60" x-model="sharing.custom" placeholder="e.g. greek yogurt" autocomplete="off">
+              </div>
+              <p class="notice notice-error" x-show="sharingError" x-text="sharingError"></p>
+              <button class="btn btn-primary btn-block" @click="saveShared()" :disabled="!sharingKey"
+                      x-text="sharingKey ? `Save for ${sharingKey}` : 'Save'"></button>
             </div>
           </div>
         </template>

@@ -537,7 +537,7 @@ const html = await read('../docs/index.html');
 
 test('Plan is a tab, mounted only while open, and swipeable', async () => {
   assert.match(html, /<button[^>]*\$store\.ui\.go\('plan'\)">\s*<svg class="icon"[\s\S]*?<\/svg>\s*<span>Plan<\/span>\s*<\/button>/);
-  assert.match(html, /<template x-if="\$store\.ui\.view === 'plan'">\s*<main class="app-main" x-data="planPage">/);
+  assert.match(html, /<template x-if="\$store\.ui\.view === 'plan'">\s*<main class="app-main" x-data="planPage" x-effect="takeShared\(\)">/);
   assert.match(await read('../docs/js/app.js'), /const TABS = \['today', 'plan', 'train', 'stats'\]/);
 });
 
@@ -577,4 +577,126 @@ test('the tables are shared with the household through can_read, never world-rea
   assert.match(block, /revoke all on plates\.%I from anon, authenticated/);
   assert.doesNotMatch(block, /using \(true\)|allowed_emails|for delete/);
   assert.match(block, /walmart_item_id text not null check \(walmart_item_id ~ '\^\[0-9\]\+\$'\)/);
+});
+
+// ---- shared from Walmart ------------------------------------------------------------
+//
+// Android only: the manifest's share_target puts Plates in the share menu, and
+// the share opens the app with share_title / share_text / share_url. Which of
+// them carries the link differs between the Walmart app and the browser, so
+// each shape is covered.
+
+const share = (fields) => new URLSearchParams(fields);
+
+test('a shared product page gives its item number and name, whichever field the link is in', () => {
+  assert.deepEqual(g.sharedProduct(share({ share_url: 'https://www.walmart.com/ip/Great-Value-Black-Beans-15-oz/10315396?athbdg=L1600', share_title: 'Great Value Black Beans, 15 oz' })),
+    { itemId: '10315396', name: 'Great Value Black Beans, 15 oz' });
+  assert.deepEqual(g.sharedProduct(share({ share_text: 'Great Value Milk 1% Low-fat, Half Gallon https://www.walmart.com/ip/10450115' })),
+    { itemId: '10450115', name: 'Great Value Milk 1% Low-fat, Half Gallon' });
+  assert.equal(g.sharedProduct(share({ share_title: 'x'.repeat(200), share_url: 'https://walmart.com/ip/12345678' })).name.length, 80);
+});
+
+test('nothing shared is no share; a page that is not a product is a share with no item', () => {
+  assert.equal(g.sharedProduct(share({})), null);
+  assert.equal(g.sharedProduct(share({ share_url: 'https://www.walmart.com/search?q=beans', share_title: 'beans' })).itemId, null);
+  assert.equal(g.sharedProduct(share({ share_text: 'https://example.com/ip/12345678' })).itemId, null);
+});
+
+test('the likeliest ingredient comes first: every word in the name, the most words, plurals forgiven', () => {
+  const items = [
+    { ingredient_key: 'bean', label: 'bean' },
+    { ingredient_key: 'black bean', label: 'black bean' },
+    { ingredient_key: 'onion', label: 'onion' },
+  ];
+  const usuals = [{ ingredient_key: 'milk', walmart_item_id: '1', updated_at: '2026-11-01' }];
+  const choices = g.ingredientChoices('Great Value Black Beans, 15 oz Can', items, usuals);
+  assert.deepEqual(choices.map((c) => [c.key, c.score]), [['black bean', 2], ['bean', 1], ['onion', 0], ['milk', 0]]);
+  assert.deepEqual(choices.slice(0, 2).map((c) => c.key), ['black bean', 'bean']);
+  assert.equal(choices.find((c) => c.key === 'milk').onList, false, 'mapped before, not on this list');
+  assert.equal(choices.find((c) => c.key === 'milk').mapped, true);
+});
+
+test('on a tie, an unmapped line on this week\'s list wins over one that already has a product', () => {
+  const tied = g.ingredientChoices('Great Value Whole Milk', [{ ingredient_key: 'a', label: 'whole milk' }, { ingredient_key: 'b', label: 'milk whole' }],
+    [{ ingredient_key: 'a', walmart_item_id: '1', updated_at: '2026-11-01' }]);
+  assert.deepEqual(tied.map((c) => c.key), ['b', 'a']);
+});
+
+test('opening from the share menu goes to Plan with the product; an ordinary open does nothing', () => {
+  const ui = Alpine.store('ui');
+  ui.go('today');
+  assert.equal(ui.openShare(''), false);
+  assert.equal(ui.view, 'today');
+  assert.equal(ui.openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F10315396&share_title=Black%20Beans'), true);
+  assert.equal(ui.view, 'plan');
+  assert.deepEqual({ ...ui.shared }, { itemId: '10315396', name: 'Black Beans' });
+  ui.shared = null;
+});
+
+test('a shared product opens the sheet on the best guess, and one tap saves it as that ingredient\'s product', async () => {
+  const page = planPage();
+  const plan = await g.acceptPlan({ batches: g.batchesFor([{ recipe_id: 1 }], 4, RECIPES),
+    lines: [{ key: 'black bean', label: 'black bean', qty: 1, unit: 'can', staple: false, recipes: [] }],
+    email: ME, now: new Date(Date.now() + 60 * 60_000) });
+  await Alpine.store('data').refreshCore();
+  try {
+    Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2Fx%2F10315396&share_title=Great%20Value%20Black%20Beans%2C%2015%20oz');
+    page.takeShared();
+    assert.equal(Alpine.store('ui').shared, null, 'taken once');
+    assert.equal(page.sharing.key, 'black bean');
+    assert.equal(page.sharingKey, 'black bean');
+
+    await page.saveShared();
+    assert.equal(page.sharing, null);
+    assert.equal(page.sharingError, '');
+    const usual = g.usualFor('black bean', await local.all('walmart_items'));
+    assert.deepEqual([usual.walmart_item_id, usual.label, usual.default_qty, usual.owner_email],
+      ['10315396', 'Great Value Black Beans, 15 oz', 1, ME]);
+    assert.equal(page.cart.url, `${g.WALMART_CART_URL}?items=10315396`, 'and it is in the cart link');
+    assert.match(Alpine.store('ui').toast, /Saved for black bean/);
+
+    // Sharing another can for it replaces the product, keeping the row and its quantity.
+    await g.saveUsual({ id: usual.id, key: 'black bean', link: '10315396', label: usual.label, qty: 3 }, ME, usual);
+    await Alpine.store('data').refreshCore();
+    Alpine.store('ui').openShare('?share_text=Bush%27s%20Black%20Beans%20https%3A%2F%2Fwww.walmart.com%2Fip%2F55555555');
+    page.takeShared();
+    await page.saveShared();
+    const replaced = g.usualFor('black bean', await local.all('walmart_items'));
+    assert.deepEqual([replaced.id, replaced.walmart_item_id, replaced.default_qty], [usual.id, '55555555', 3]);
+  } finally {
+    await local.remove('meal_plans', plan.id);
+  }
+});
+
+test('a typed ingredient wins over the ticked one; nothing picked says so; a non-product page never opens the sheet', async () => {
+  const page = planPage();
+  Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F77777777&share_title=Chobani%20Plain');
+  page.takeShared();
+  assert.equal(page.sharing.key, '', 'nothing fits, so nothing is guessed');
+  await page.saveShared();
+  assert.match(page.sharingError, /Pick the ingredient/);
+  assert.equal(g.usualFor('', await local.all('walmart_items')), null);
+
+  page.sharing.key = 'black bean';   // ticked, then typed over
+  page.sharing.custom = '  Greek Yogurt ';
+  assert.equal(page.sharingKey, 'greek yogurt');
+  await page.saveShared();
+  assert.equal(g.usualFor('greek yogurt', await local.all('walmart_items')).walmart_item_id, '77777777');
+
+  Alpine.store('ui').openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fsearch%3Fq%3Dyogurt');
+  page.takeShared();
+  assert.equal(page.sharing, null);
+  assert.match(Alpine.store('ui').toast, /isn't a Walmart product/);
+});
+
+test('Plates is in Android\'s share menu, and a share is picked up on open and on the Plan tab', async () => {
+  const manifest = JSON.parse(await read('../docs/manifest.webmanifest'));
+  assert.deepEqual(manifest.share_target, {
+    action: '/', method: 'GET', params: { title: 'share_title', text: 'share_text', url: 'share_url' },
+  });
+  const app = await read('../docs/js/app.js');
+  assert.match(app, /if \(this\.isMember && Alpine\.store\('ui'\)\.openShare\(globalThis\.location\?\.search\)\) \{\s*history\.replaceState\(null, '', location\.pathname \+ location\.hash\);/);
+  assert.match(html, /<main class="app-main" x-data="planPage" x-effect="takeShared\(\)">/);
+  assert.match(html, /<template x-if="sharing">/);
+  assert.match(html, /@click="saveShared\(\)" :disabled="!sharingKey"/);
 });

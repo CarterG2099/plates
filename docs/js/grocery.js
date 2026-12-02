@@ -48,6 +48,64 @@ export function walmartItemId(text) {
   return m ? m[1] : null;
 }
 
+// ---- shared from Walmart --------------------------------------------------------
+
+/**
+ * A product shared to Plates from the Walmart app or site, on Android, where
+ * the manifest's share_target opens the app with share_title, share_text and
+ * share_url. Which field carries the link varies by app, so all three are read.
+ *
+ * null when nothing was shared; `itemId` null when something was, but it wasn't
+ * a Walmart product page.
+ */
+export function sharedProduct(params) {
+  const title = params.get('share_title') ?? '';
+  const text = params.get('share_text') ?? '';
+  const url = params.get('share_url') ?? '';
+  if (!title && !text && !url) return null;
+
+  const link = [url, text, title].map((s) => s.match(/https?:\/\/\S+/)?.[0] ?? '').find(walmartItemId) ?? '';
+  const name = (title || text).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return { itemId: walmartItemId(link), name };
+}
+
+const words = (text) => String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+  .split(/[^a-z0-9]+/).filter(Boolean)
+  // "beans" is "bean": ingredient keys are singular, product names often aren't.
+  .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+
+/**
+ * The ingredients a shared product could be for, best guess first: this week's
+ * list, then anything mapped before. An ingredient fits when every word of it
+ * is in the product's name, and more words is a closer fit ("black bean" over
+ * "bean"). An unmapped line on this week's list wins a tie, since that's the
+ * gap the share is most likely filling.
+ */
+export function ingredientChoices(name, items, usuals) {
+  const choices = new Map();
+  for (const item of items) {
+    if (!choices.has(item.ingredient_key)) {
+      choices.set(item.ingredient_key, { key: item.ingredient_key, label: item.label, onList: true });
+    }
+  }
+  for (const u of usuals) {
+    if (!u.deleted_at && !choices.has(u.ingredient_key)) {
+      choices.set(u.ingredient_key, { key: u.ingredient_key, label: u.ingredient_key, onList: false });
+    }
+  }
+
+  const have = new Set(words(name));
+  return [...choices.values()]
+    .map((c) => {
+      const need = words(c.label);
+      const score = need.length && need.every((w) => have.has(w)) ? need.length : 0;
+      return { ...c, mapped: Boolean(usualFor(c.key, usuals)), score };
+    })
+    .sort((a, b) => b.score - a.score
+      || Number(b.onList && !b.mapped) - Number(a.onList && !a.mapped)
+      || a.label.localeCompare(b.label));
+}
+
 // ---- amounts ------------------------------------------------------------------
 
 /** Grams and millilitres per unit. Units outside these only add to themselves. */
