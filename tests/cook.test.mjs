@@ -46,6 +46,12 @@ test('the recipe\'s lines are scaled to how many times it was made, a can by its
   assert.deepEqual(cook.linesOf({ id: 2, title: 'Unread' }, 1, null), [], 'a recipe not read yet has no lines');
 });
 
+test('a line is known by its place in the recipe, headings included, as the recipes app counts', () => {
+  const recipe = { ...chili(1), ingredient_items: [null, ITEMS[0], { name: '' }, ITEMS[1]] };
+  const lines = cook.linesOf(recipe, 1, { lines: [{ i: 3, status: 'skipped' }] });
+  assert.deepEqual(lines.map((l) => [l.i, l.name, l.status]), [[1, 'chicken breast', 'as written'], [3, 'poblano pepper', 'skipped']]);
+});
+
 test('a line\'s record is merged in: ticked, skipped, or what was used', () => {
   let run = { lines: [] };
   run = cook.withLine(run, 0, { done: true });

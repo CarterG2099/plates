@@ -48,11 +48,17 @@ export function amountText(qty, unit, name) {
  * The recipe's lines scaled to how many times it was made, each with what
  * happened to it in this cook: `status` is 'as written', 'changed' (with
  * `used` {qty, unit}) or 'skipped', and `done` is ticked off.
+ *
+ * `i` is the line's place in the recipe's own ingredient_items, headings
+ * included, so the recipes app and Plates mean the same line by it.
  */
 export function linesOf(recipe, times, run) {
+  const raw = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
+  const places = raw.map((x, j) => j).filter((j) => raw[j] && String(raw[j].name ?? '').trim());
   const items = itemsOf(recipe) ?? [];
   const saved = new Map((run?.lines ?? []).map((l) => [l.i, l]));
-  return items.map((item, i) => {
+  return items.map((item, n) => {
+    const i = places[n];
     const s = saved.get(i) ?? {};
     const qty = item.qty == null ? null : item.qty * Number(times);
     return {
