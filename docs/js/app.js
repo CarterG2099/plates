@@ -34,6 +34,9 @@ import * as watch from './watch.js';
 
 /** Exactly, so a round-trip through miles does not drift the stored metres. */
 const MILE_M = 1609.344;
+// An installed app stays open for days; past this the recipe list is asked
+// for again, so one added in the other app shows up without a restart.
+const RECIPES_FRESH_MS = 60_000;
 
 /**
  * Drag a sheet down to dismiss it.
@@ -2147,7 +2150,7 @@ Alpine.data('logPage', () => ({
   // Recipes from Mom's Kitchen, fetched once per page and searched locally.
   // Fifteen rows; not worth a cache store, and never on the logging path — the
   // log itself is still a local write.
-  recipeBook: { list: [], status: 'idle', error: '' },
+  recipeBook: { list: [], status: 'idle', error: '', fetchedAt: 0 },
   sheet: null,      // { food, quantity, unit }
   creating: false,
   draft: null,
@@ -2517,14 +2520,15 @@ Alpine.data('logPage', () => ({
   // ---- recipes -------------------------------------------------------------
   // The other app's table, read here so a recipe logs like any other food.
 
-  /** All recipes, fetched once. Returns [] rather than throwing so search never breaks on it. */
+  /** All recipes, fetched again once a minute old. Never throws, so search never breaks on it. */
   async loadRecipes() {
-    if (this.recipeBook.status === 'done') return this.recipeBook.list;
+    const fresh = Date.now() - this.recipeBook.fetchedAt < RECIPES_FRESH_MS;
+    if (this.recipeBook.status === 'done' && fresh) return this.recipeBook.list;
     if (!navigator.onLine) return this.recipeBook.list;
     this.recipeBook.status = 'loading';
     try {
       this.recipeBook.list = await recipes.fetchRecipes();
-      this.recipeBook = { ...this.recipeBook, status: 'done', error: '' };
+      this.recipeBook = { ...this.recipeBook, status: 'done', error: '', fetchedAt: Date.now() };
     } catch (e) {
       this.recipeBook = { ...this.recipeBook, status: 'error', error: e.message ?? String(e) };
     }
@@ -3032,17 +3036,23 @@ Alpine.data('logPage', () => ({
    * one source failing still returns the other's results.
    */
   async lookupByName(term) {
+    // Your own recipes, asked for alongside and kept when USDA is down: they
+    // are a different table, and losing them with it hid every recipe.
+    const ownRecipes = this.loadRecipes()
+      .then((book) => recipes.toResults(recipes.searchRecipes(book, term)));
+
     let data;
     try {
       const res = await supabase.functions.invoke('lookup-usda', { body: { query: term } });
       if (res.error) throw res.error;
       data = res.data;
     } catch (e) {
+      const results = food.mergeDrafts([await ownRecipes], term);
       return {
-        results: [],
+        results,
         unmatched: [],
         sources: { usda: 0, usdaError: e.message ?? String(e), off: 0, offFetched: 0, offError: 'not reached' },
-        error: e.message ?? String(e),
+        error: results.length ? '' : (e.message ?? String(e)),
       };
     }
 
@@ -3062,9 +3072,7 @@ Alpine.data('logPage', () => ({
     // Your own recipes first: on a name collision "banana bread" should be the
     // one your mom wrote, not USDA's reference loaf. A failed recipe fetch costs
     // nothing but the recipes — the other two sources are already in hand.
-    const ownRecipes = recipes.toResults(recipes.searchRecipes(await this.loadRecipes(), term));
-
-    const results = food.mergeDrafts([ownRecipes, usda, off], term);
+    const results = food.mergeDrafts([await ownRecipes, usda, off], term);
 
     return {
       results,

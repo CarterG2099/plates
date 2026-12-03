@@ -142,3 +142,85 @@ test('the Recipes list on the add screen shows mine first, and a search keeps th
 test('recipes are fetched with their read ingredient lines, so the Plan tab needs no Gemini for them', () => {
   assert.ok(recipes.COLUMNS.split(',').includes('ingredient_items'));
 });
+
+// ---- a recipe added while Plates is open ----------------------------------------
+
+const CHILI = {
+  id: 38, title: 'High-Protein White Chicken Chili', servings: '6', servings_count: 6,
+  calories: 463, protein_g: 68, carbs_g: 28, fat_g: 7, fiber_g: null, sodium_mg: null,
+  nutrition_source: 'manual', created_by: 'cgividen20@gmail.com',
+};
+
+/** Stub the recipes table and the USDA lookup; `book` is what the table holds now. */
+async function stubBackend(book, { usdaFails = false } = {}) {
+  const { supabase } = await import('../docs/js/supabase.js');
+  const real = { from: supabase.from, invoke: supabase.functions.invoke };
+  let reads = 0;
+  supabase.from = (table) => ({
+    select: () => ({
+      order: async () => { reads++; return { data: table === 'recipes' ? [...book] : [], error: null }; },
+    }),
+  });
+  supabase.functions.invoke = async () => (usdaFails
+    ? { data: null, error: { message: 'Edge Function returned a non-2xx status code' } }
+    : { data: { results: [], off: [] }, error: null });
+  return {
+    reads: () => reads,
+    restore: () => { supabase.from = real.from; supabase.functions.invoke = real.invoke; },
+  };
+}
+
+async function logPage() {
+  const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
+  Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  return Alpine.reactive(components.logPage());
+}
+
+test('a recipe added in the other app shows up in search without restarting Plates', async () => {
+  const book = [BREAD];
+  const backend = await stubBackend(book);
+  const realNow = Date.now;
+  try {
+    const log = await logPage();
+    assert.deepEqual((await log.lookupByName('chili')).results, [], 'not written yet');
+
+    book.push(CHILI);
+    Date.now = () => realNow() + 61_000;
+    const found = (await log.lookupByName('white chicken chili')).results;
+    assert.deepEqual(found.map((r) => r.draft.name), ['High-Protein White Chicken Chili']);
+    assert.equal(found[0].source, 'Recipe');
+  } finally {
+    Date.now = realNow;
+    backend.restore();
+  }
+});
+
+test('the recipe list is not asked for again on every keystroke', async () => {
+  const backend = await stubBackend([BREAD, CHILI]);
+  try {
+    const log = await logPage();
+    await log.lookupByName('chi');
+    await log.lookupByName('chil');
+    await log.lookupByName('chili');
+    assert.equal(backend.reads(), 1);
+  } finally {
+    backend.restore();
+  }
+});
+
+test('with USDA down, your recipes still come up and no error shows', async () => {
+  const backend = await stubBackend([BREAD, CHILI], { usdaFails: true });
+  try {
+    const log = await logPage();
+    const out = await log.lookupByName('chicken chili');
+    assert.deepEqual(out.results.map((r) => r.draft.name), ['High-Protein White Chicken Chili']);
+    assert.equal(out.error, '');
+    assert.match(out.sources.usdaError, /non-2xx/, 'the failure is still recorded');
+
+    const none = await log.lookupByName('lasagna');
+    assert.deepEqual(none.results, []);
+    assert.match(none.error, /non-2xx/, 'with nothing to show, the error does');
+  } finally {
+    backend.restore();
+  }
+});
