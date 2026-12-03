@@ -999,6 +999,30 @@ from (
 ) w
 where not exists (select 1 from plates.walmart_products p where p.walmart_item_id = w.walmart_item_id);
 
+-- ---- containers for weighing a cooked batch (added 2026-12-03) ---------------------
+-- The household's pots and dishes with what each weighs empty, so a pot weighed
+-- full gives the cooked food's weight (see docs/js/batch.js). Shared between the
+-- two of you, with the same read/write rules as the Walmart catalog above.
+create table if not exists plates.containers (
+  id          uuid primary key,
+  owner_email text not null default auth.email(),
+  name        text not null check (length(trim(name)) between 1 and 60),
+  grams       numeric not null check (grams > 0 and grams < 50000),
+  updated_at  timestamptz not null default now(),
+  deleted_at  timestamptz
+);
+alter table plates.containers enable row level security;
+drop policy if exists containers_read on plates.containers;
+drop policy if exists containers_write on plates.containers;
+drop policy if exists containers_update on plates.containers;
+create policy containers_read on plates.containers for select using (plates.can_read(owner_email));
+create policy containers_write on plates.containers for insert with check (plates.can_read(owner_email));
+create policy containers_update on plates.containers for update using (plates.can_read(owner_email)) with check (plates.can_read(owner_email));
+revoke all on plates.containers from anon, authenticated;
+grant select, insert, update on plates.containers to authenticated;
+grant select, insert, update, delete on plates.containers to service_role;
+create index if not exists containers_sync_idx on plates.containers (updated_at);
+
 -- ---- keep reminding until checked off (added 2026-11-12) --------------------------
 -- A food or med reminder switched to persistent comes back every 15 minutes,
 -- uncapped, until checked off for the day — Taken for a med, Done for food — in

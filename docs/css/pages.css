@@ -2398,6 +2398,21 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 }
 .plan-hint { color: var(--color-text-dim); font-size: var(--text-sm); }
 
+/* Weighing a cooked batch: the Plan tab's last button, and its sheet. */
+.plan-weigh { margin-top: var(--space-3); }
+.weigh-step { display: flex; flex-direction: column; gap: var(--space-3); }
+.weigh-recipe { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.weigh-recipe b { min-width: 0; }
+.weigh-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); align-items: end; }
+.weigh-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
+.weigh-times { font-variant-numeric: tabular-nums; }
+.weigh-pots { flex-wrap: wrap; }
+.weigh-edit { align-self: flex-start; }
+
 .plan-bar {
   display: flex;
   align-items: center;

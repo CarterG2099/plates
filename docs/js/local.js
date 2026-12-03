@@ -12,7 +12,7 @@
 const DB_NAME = 'plates';
 // Bump whenever TABLES changes: onupgradeneeded is the only place object stores
 // get created, and it only runs on a version increase.
-const DB_VERSION = 10;
+const DB_VERSION = 11;
 
 /**
  * Synced tables.
@@ -41,6 +41,7 @@ export const TABLES = [
   'walmart_items',
   'walmart_products',
   'ingredient_measures',
+  'containers',
   'messages',
   'message_reactions',
 ];

@@ -33,6 +33,7 @@ const PULL_ORDER = [
   'walmart_items',
   'walmart_products',
   'ingredient_measures',
+  'containers',
   'messages',
   'message_reactions',
 ];

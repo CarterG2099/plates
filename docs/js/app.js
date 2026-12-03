@@ -27,6 +27,7 @@ import { exerciseArt, muscleMap as figureFor } from './muscle-map.js';
 import * as motion from './motion.js';
 import { backStack, topBackdrop } from './back.js';
 import { keyboardWatch } from './keyboard.js';
+import * as batch from './batch.js';
 import * as stats from './stats.js';
 import * as push from './push.js';
 import * as reminders from './reminders.js';
@@ -676,7 +677,7 @@ const raw = {
   goals: [], foods: [], log: [], combos: [], templates: [], weightLog: [], dayMarks: [],
   exercises: [], routines: [], routineExercises: [], sessions: [], sessionSets: [],
   progressPhotos: [],
-  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [],
+  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [], containers: [],
   messages: [], messageReactions: [],
   index: workout.buildIndex([], [], ''),
   prior: new Map(),
@@ -739,7 +740,7 @@ Alpine.store('data', {
 
   async refreshCore() {
     const [goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
-      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures,
+      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
       messageRows, reactionRows] = await Promise.all([
       local.all('goals'),
       local.all('foods'),
@@ -754,12 +755,13 @@ Alpine.store('data', {
       local.all('walmart_items'),
       local.all('walmart_products'),
       local.all('ingredient_measures'),
+      local.all('containers'),
       local.all('messages'),
       local.all('message_reactions'),
     ]);
 
     Object.assign(raw, { goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
-      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures,
+      mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
       messages: messageRows, messageReactions: reactionRows });
     this.ready = true;
     this.version++;
@@ -5083,6 +5085,8 @@ Alpine.data('planPage', () => ({
   recipeList: [],       // every recipe, yours first
   choosing: null,       // the product sheet: {item, term, itemId, link, name, qty}
   choosingError: '',
+  weighing: null,       // the batch sheet: {recipeId, term, servings, times, containerId, full, portions, error, saving}
+  potForm: null,        // a container being added or changed: {id, name, grams, error}
 
   init() {
     this.loadRecipes();
@@ -5159,6 +5163,112 @@ Alpine.data('planPage', () => ({
   },
 
   cancelPlanning() { this.planning = false; this.picks = []; this.error = ''; },
+
+  // ---- weighing a cooked batch ----------------------------------------------------
+  //
+  // The recipe gives the pot's total; the pot weighed full, less its empty
+  // weight, gives what that total weighs cooked. See batch.js.
+
+  openWeigh() {
+    this.potForm = null;
+    this.weighing = {
+      recipeId: null, term: '', servings: null, times: 1,
+      containerId: null, full: '', portions: null, error: '', saving: false,
+    };
+  },
+
+  closeWeigh() { this.weighing = null; this.potForm = null; },
+
+  get weighRecipe() {
+    return this.weighing?.recipeId == null ? null : this.recipesById.get(this.weighing.recipeId) ?? null;
+  },
+
+  /** The recipes on the current list first, then the search's matches. */
+  get weighRows() {
+    if (!this.weighing) return [];
+    const term = this.weighing.term.trim();
+    if (term) return recipes.searchRecipes(this.recipeList, term).slice(0, 12);
+    const planned = (this.plan?.meals ?? []).map((m) => this.recipesById.get(m.recipe_id)).filter(Boolean);
+    return planned.length ? planned : this.recipeList.slice(0, 12);
+  },
+
+  pickWeighRecipe(recipe) {
+    const w = this.weighing;
+    w.recipeId = recipe.id;
+    w.term = '';
+    w.servings = grocery.recipeYield(recipe);
+    w.portions = w.servings ? Math.round(w.servings * w.times) : null;
+  },
+
+  /** Made one and a half times: the portions follow, until you set them yourself. */
+  stepTimes(by) {
+    const w = this.weighing;
+    w.times = Math.max(0.5, Math.min(10, (Number(w.times) || 1) + by));
+    if (w.servings) w.portions = Math.round(w.servings * w.times);
+  },
+
+  stepPortions(by) {
+    const w = this.weighing;
+    w.portions = Math.max(1, Math.min(99, (Number(w.portions) || 0) + by));
+  },
+
+  get containers() { return batch.containersOf(snapshot().containers); },
+
+  get weighContainer() {
+    return this.containers.find((c) => c.id === this.weighing?.containerId) ?? null;
+  },
+
+  get weighResult() {
+    const w = this.weighing;
+    if (!w) return null;
+    return batch.workOut({
+      recipe: this.weighRecipe, servings: w.servings, times: w.times,
+      full: w.full, container: this.weighContainer, portions: w.portions,
+    });
+  },
+
+  async saveWeighed() {
+    const w = this.weighing;
+    const result = this.weighResult;
+    if (result.missing.length) { w.error = `Still needs ${result.missing.join(', ')}.`; return; }
+    w.saving = true;
+    try {
+      const recipe = this.weighRecipe;
+      await batch.saveBatch({ recipe, result, email: this.email });
+      await Alpine.store('data').refreshCore();
+      this.closeWeigh();
+      Alpine.store('ui').flash(`${recipe.title}: ${result.portionGrams} g a portion. Log it from food search.`);
+    } catch (e) {
+      w.error = e.message ?? String(e);
+      w.saving = false;
+    }
+  },
+
+  newPot() { this.potForm = { id: null, name: '', grams: '', error: '' }; },
+
+  editPot(container) {
+    this.potForm = { id: container.id, name: container.name, grams: container.grams, error: '' };
+  },
+
+  async savePot() {
+    const f = this.potForm;
+    try {
+      const row = await batch.saveContainer(f, this.email);
+      await Alpine.store('data').refreshCore();
+      if (this.weighing) this.weighing.containerId = row.id;
+      this.potForm = null;
+    } catch (e) {
+      f.error = e.message ?? String(e);
+    }
+  },
+
+  async deletePot() {
+    const id = this.potForm.id;
+    await batch.removeContainer(id);
+    await Alpine.store('data').refreshCore();
+    if (this.weighing?.containerId === id) this.weighing.containerId = null;
+    this.potForm = null;
+  },
 
   // ---- the list -------------------------------------------------------------------
 

@@ -2586,6 +2586,136 @@
           </div>
         </template>
 
+        <!-- After cooking: weigh the pot and save the batch as a food to log. -->
+        <button class="btn btn-block plan-weigh" @click="openWeigh()">Weigh a cooked batch</button>
+
+        <template x-if="weighing">
+          <div class="sheet-backdrop" @click.self="closeWeigh()">
+            <div class="sheet weigh-sheet" x-init="$swipe($el, () => { closeWeigh() })">
+              <div class="grabber"></div>
+              <div class="sheet-head">
+                <h2>Weigh a cooked batch</h2>
+                <button class="tap" @click="closeWeigh()" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              </div>
+
+              <!-- What was cooked: the recipe gives the pot's calories and macros. -->
+              <template x-if="!weighRecipe">
+                <div class="weigh-step">
+                  <span class="card-label">What did you cook?</span>
+                  <div class="search">
+                    <input type="search" x-model="weighing.term" placeholder="Search your recipes" aria-label="Search your recipes">
+                  </div>
+                  <div class="plan-swap-list">
+                    <template x-for="r in weighRows" :key="r.id">
+                      <button class="setting setting-text" @click="pickWeighRecipe(r)">
+                        <b x-text="r.title"></b>
+                        <small x-text="r.servings_count ? `Makes ${r.servings_count}` : ''"></small>
+                      </button>
+                    </template>
+                    <p class="empty" x-show="!weighRows.length">No recipe matches that.</p>
+                  </div>
+                </div>
+              </template>
+
+              <template x-if="weighRecipe">
+                <div class="weigh-step">
+                  <div class="weigh-recipe">
+                    <b x-text="weighRecipe.title"></b>
+                    <button class="btn btn-ghost" @click="weighing.recipeId = null">Change</button>
+                  </div>
+                  <div class="weigh-row">
+                    <div class="field">
+                      <label for="weigh-servings">Recipe makes</label>
+                      <input id="weigh-servings" type="number" inputmode="decimal" step="any" min="0"
+                             x-model.number="weighing.servings" @change="weighing.portions = weighing.servings ? Math.round(weighing.servings * weighing.times) : weighing.portions">
+                    </div>
+                    <div class="field">
+                      <span class="weigh-label">You made it</span>
+                      <div class="qty">
+                        <button class="qty-step" @click="stepTimes(-0.5)" aria-label="Made it fewer times"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                        <span class="qty-amount weigh-times" x-text="`${weighing.times}×`"></span>
+                        <button class="qty-step" @click="stepTimes(0.5)" aria-label="Made it more times"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- The pot: its empty weight comes off what the scale says. -->
+              <div class="weigh-step" x-show="weighRecipe && !potForm">
+                <span class="card-label">Weighed in</span>
+                <div class="chips weigh-pots">
+                  <template x-for="c in containers" :key="c.id">
+                    <button class="chip" :class="weighing.containerId === c.id && 'is-active'"
+                            @click="weighing.containerId = weighing.containerId === c.id ? null : c.id"
+                            x-text="`${c.name} · ${Number(c.grams).toLocaleString()} g`"></button>
+                  </template>
+                  <button class="chip" @click="newPot()">Add a pot</button>
+                </div>
+                <small class="plan-hint" x-text="weighContainer
+                  ? `${Number(weighContainer.grams).toLocaleString()} g comes off the weight.`
+                  : 'No pot picked: type the food\'s weight alone, with the scale zeroed on the pot.'"></small>
+                <button class="btn btn-ghost weigh-edit" x-show="weighContainer" @click="editPot(weighContainer)"
+                        x-text="`Change ${weighContainer?.name}`"></button>
+                <div class="field">
+                  <label for="weigh-full" x-text="weighContainer ? 'Pot and food, weighed together (g)' : 'Cooked food (g)'"></label>
+                  <input id="weigh-full" type="number" inputmode="decimal" step="any" min="0" x-model="weighing.full" placeholder="0">
+                </div>
+                <div class="field">
+                  <span class="weigh-label">Portions</span>
+                  <div class="qty">
+                    <button class="qty-step" @click="stepPortions(-1)" aria-label="Fewer portions"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                    <label class="qty-amount">
+                      <input type="number" inputmode="numeric" min="1" max="99" x-model.number="weighing.portions" aria-label="Portions">
+                    </label>
+                    <button class="qty-step" @click="stepPortions(1)" aria-label="More portions"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Adding or changing a pot, in place of the weighing. -->
+              <template x-if="potForm">
+                <div class="weigh-step">
+                  <span class="card-label" x-text="potForm.id ? 'Change pot' : 'New pot'"></span>
+                  <div class="field">
+                    <label for="pot-name">Name</label>
+                    <input id="pot-name" type="text" maxlength="60" x-model="potForm.name" placeholder="Crockpot insert" autocomplete="off">
+                  </div>
+                  <div class="field">
+                    <label for="pot-grams">Empty weight (g)</label>
+                    <input id="pot-grams" type="number" inputmode="decimal" step="any" min="0" x-model="potForm.grams" placeholder="0">
+                  </div>
+                  <p class="notice notice-error" x-show="potForm.error" x-text="potForm.error"></p>
+                  <button class="btn btn-primary btn-block" @click="savePot()">Save pot</button>
+                  <button class="btn btn-block" x-show="potForm.id" @click="deletePot()">Remove pot</button>
+                  <button class="btn btn-ghost btn-block" @click="potForm = null">Cancel</button>
+                </div>
+              </template>
+
+              <!-- What it works out to, as soon as there is enough to say. -->
+              <template x-if="weighRecipe && !potForm">
+                <div class="weigh-step">
+                  <section class="card weigh-result" x-show="!weighResult.missing.length">
+                    <div class="readout-head">
+                      <div>
+                        <div class="readout-total" x-text="`${weighResult.portionGrams?.toLocaleString()} g`"></div>
+                        <div class="readout-of">a portion</div>
+                      </div>
+                      <div class="plan-breakdown" x-text="weighResult.missing.length ? '' : [
+                        `${weighResult.perPortion.calories?.toLocaleString()} kcal · ${weighResult.perPortion.protein_g ?? '–'} g protein each`,
+                        `${weighResult.cooked.toLocaleString()} g cooked, ${weighResult.servingsMade} recipe servings`,
+                        `${weighResult.totalCalories.toLocaleString()} kcal in the pot`].join('\n')"></div>
+                    </div>
+                  </section>
+                  <p class="notice notice-error" x-show="weighing.error" x-text="weighing.error"></p>
+                  <button class="btn btn-primary btn-block" @click="saveWeighed()" :disabled="weighing.saving || weighResult.missing.length > 0"
+                          x-text="weighResult.missing.length ? `Needs ${weighResult.missing[0]}` : 'Save the batch'"></button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+
         <!-- A shared product that came without its name: the list matches on it. -->
         <template x-if="$store.ui.naming">
           <div class="sheet-backdrop" @click.self="$store.ui.naming = null">
