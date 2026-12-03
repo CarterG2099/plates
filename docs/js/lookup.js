@@ -118,11 +118,12 @@ function toDraft(product, code) {
   const n = product.nutriments ?? {};
   const size = parseServing(product);
   const basis = servingBasis(n, size);
+  const name = (product.product_name || product.generic_name || '').trim() || `Barcode ${code}`;
 
   return dropContradictions({
     barcode: code,
-    name: (product.product_name || product.generic_name || '').trim() || `Barcode ${code}`,
-    brand: firstBrand(product.brands),
+    name,
+    brand: firstBrand(product.brands, name),
     serving_qty: basis.qty,
     serving_unit: basis.unit,
     // What that serving actually measures. Kept because `serving_unit` is the
@@ -412,9 +413,19 @@ function sodiumMg(basis) {
  * string turned an array into "MyProtein" via String() by luck for one element,
  * and into "A,B" garbage for two.
  */
-function firstBrand(brands) {
+function firstBrand(brands, name) {
   if (!brands) return null;
 
-  const first = Array.isArray(brands) ? brands[0] : String(brands).split(',')[0];
-  return String(first ?? '').trim() || null;
+  const first = String((Array.isArray(brands) ? brands[0] : String(brands).split(',')[0]) ?? '').trim();
+  const tag = first.match(/^[a-z]{2,3}:(.+)$/);
+  if (!tag) return first || null;
+
+  // Some products carry OFF's tag for the brand in place of the brand:
+  // "xx:little-goodie", where xx is "no language". Shown as it came, it read
+  // "Oreo · xx:oreo" in the log. Its words are the brand, and when the name
+  // already says them ("Low-fat milk 1 percent", "xx:low-fat") it adds nothing.
+  const words = tag[1].split('-').filter(Boolean);
+  const folded = ` ${name.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
+  if (folded.includes(` ${words.join(' ').toLowerCase()} `)) return null;
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || null;
 }

@@ -142,6 +142,19 @@ test('brand comes from a comma string or an array', () => {
   assert.equal(fromProducts[1].draft.brand, 'MyProtein');
 });
 
+test('a brand that came as a tag is read as words, and dropped when the name already says it', () => {
+  const brandOf = (name, brands) => lookup.draftsFromProducts([
+    { code: '1', product_name: name, brands, nutriments: { 'energy-kcal_100g': 10 } },
+  ])[0].draft.brand;
+  assert.equal(brandOf('Dubai Pistachio', 'xx:little-goodie'), 'Little Goodie');
+  assert.equal(brandOf('Sweet Condensed Milk', ['xx:publix']), 'Publix');
+  assert.equal(brandOf('Oreo', 'xx:oreo'), null, 'not Oreo · Oreo');
+  assert.equal(brandOf('Low-fat milk 1 percent', 'xx:low-fat'), null);
+  assert.equal(brandOf('Oreos', 'xx:oreo'), 'Oreo', 'a whole word, not part of one');
+  assert.equal(brandOf('Chobani Greek Yogurt', 'Chobani'), 'Chobani', 'a brand as written is left alone');
+  assert.equal(brandOf('Pasta', 'Barilla: Italy'), 'Barilla: Italy', 'a colon later on is not a tag');
+});
+
 test('a nameless product falls back to its barcode', async () => {
   const { draft } = await scan({
     product_name: '', generic_name: '',
