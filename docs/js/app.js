@@ -1306,6 +1306,20 @@ Alpine.store('ui', {
     }
   },
 
+  /**
+   * Today's ticks read again. Taken on a notification is recorded by the
+   * server while the app sits in the background, and an installed app stays
+   * open for days, so what it read at start goes stale. Offline it keeps what
+   * it had.
+   */
+  async refreshTaken() {
+    try {
+      this.reminderToday = await reminders.loadToday();
+    } catch {
+      // The next return to the app tries again.
+    }
+  },
+
   reminderTitle(r) { return reminders.title(r); },
   reminderDetail(r) { return reminders.detail(r); },
   reminderTime(r) { return reminders.timeLabel(r.at_time); },
@@ -1596,6 +1610,14 @@ Alpine.data('todayPage', () => ({
     // leaves the card empty and says nothing, the notifications page reports it.
     Alpine.store('ui').loadReminders();
     this.$watch('$store.ui.viewDate', (day) => Alpine.store('ui').loadSendsOn(day));
+    // Coming back to the app, and the worker saying Taken was recorded while
+    // the app is on screen behind the notification shade.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') Alpine.store('ui').refreshTaken();
+    });
+    navigator.serviceWorker?.addEventListener('message', (event) => {
+      if (event.data === 'reminder-taken') Alpine.store('ui').refreshTaken();
+    });
   },
 
   /**

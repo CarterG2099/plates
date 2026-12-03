@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './helpers/app.mjs';
 
-const { Alpine } = await loadApp();
+const { Alpine, components } = await loadApp();
 const r = await import('../docs/js/reminders.js');
 const food = await import('../docs/js/food.js');
 const { supabase } = await import('../docs/js/supabase.js');
@@ -455,3 +455,57 @@ test('the list is only ever your own, though the other person\'s are readable', 
   assert.deepEqual(r.ownedBy(server.rows, 'them@example.com').map((x) => x.id), ['theirs']);
   Alpine.store('auth').session = null;
 }));
+
+// ---- Taken from a notification, while the app sits open ------------------------------
+
+test('today\'s ticks are read again on return, and kept when that fails', withServer(async (server, ui) => {
+  ui.reminderToday = {};
+  server.rows = [{ reminder_id: 'v', sends: 1, taken_at: '2026-12-03T13:48:12Z' }];
+  await ui.refreshTaken();
+  assert.equal(ui.reminderToday.v.taken_at, '2026-12-03T13:48:12Z');
+  const day = server.calls.at(-1);
+  assert.deepEqual([day.table, day.filters], ['reminder_sends', [['local_date', food.toDateOnly(new Date())]]]);
+
+  const original = server.schema;
+  supabase.schema = () => { throw new Error('offline'); };
+  await ui.refreshTaken();
+  supabase.schema = original;
+  assert.equal(ui.reminderToday.v.taken_at, '2026-12-03T13:48:12Z', 'offline keeps what it had');
+}));
+
+test('the Today screen reads them again when the app comes back and when the worker says Taken', async () => {
+  const heard = {};
+  const docAdd = document.addEventListener;
+  const swAdd = navigator.serviceWorker.addEventListener;
+  document.addEventListener = (name, fn) => { heard[name] = fn; };
+  navigator.serviceWorker.addEventListener = (name, fn) => { heard[`sw:${name}`] = fn; };
+  const ui = Alpine.store('ui');
+  const loads = ui.loadReminders;
+  const refresh = ui.refreshTaken;
+  let refreshed = 0;
+  ui.loadReminders = async () => {};
+  ui.refreshTaken = async () => { refreshed++; };
+  try {
+    const today = components.todayPage();
+    today.$watch = () => {};
+    today.init();
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    heard.visibilitychange();
+    assert.equal(refreshed, 0, 'not on the way out');
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    heard.visibilitychange();
+    assert.equal(refreshed, 1);
+
+    heard['sw:message']({ data: 'open-reminders' });
+    assert.equal(refreshed, 1, 'only the Taken message');
+    heard['sw:message']({ data: 'reminder-taken' });
+    assert.equal(refreshed, 2);
+  } finally {
+    document.addEventListener = docAdd;
+    navigator.serviceWorker.addEventListener = swAdd;
+    ui.loadReminders = loads;
+    ui.refreshTaken = refresh;
+    delete document.visibilityState;
+  }
+});

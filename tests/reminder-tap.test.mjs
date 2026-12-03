@@ -20,7 +20,7 @@ const swSource = await source('../docs/sw.js');
 const TAKEN = { url: 'https://x.supabase.co/functions/v1/reminder-taken', token: 't'.repeat(40) };
 
 /** Fire one notification click at a fresh copy of sw.js; report what it did. */
-async function click({ data, action = '', open = [] }) {
+async function click({ data, action = '', open = [], status = 500 }) {
   const listeners = {};
   const did = { opened: [], focused: [], messages: [], fetched: [] };
   const windows = open.map((url) => ({
@@ -38,7 +38,7 @@ async function click({ data, action = '', open = [] }) {
   };
   vm.runInNewContext(swSource, {
     self, URL, console,
-    fetch: async (url) => { did.fetched.push(url); return { ok: false, status: 500 }; },
+    fetch: async (url) => { did.fetched.push(url); return { ok: status < 300, status }; },
     caches: {},
   });
   let work;
@@ -96,4 +96,15 @@ test('the app reads the link on start and listens for an open window being told'
   const app = await source('../docs/js/app.js');
   assert.match(app, /if \(this\.isMember && Alpine\.store\('ui'\)\.openLink\(globalThis\.location\?\.hash\)\) \{\s*history\.replaceState\(null, '', location\.pathname \+ location\.search\);/);
   assert.match(app, /navigator\.serviceWorker\.addEventListener\('message', \(event\) => \{\s*if \(event\.data === 'open-reminders'\) Alpine\.store\('ui'\)\.openLink\('#reminders'\);/);
+});
+
+test('Taken that records tells an open app, which reads today\'s ticks again, and opens nothing', async () => {
+  const did = await click({
+    data: { url: '/#today', taken: TAKEN }, action: 'taken', status: 200,
+    open: ['https://plates.cartergividen.com/'],
+  });
+  assert.deepEqual(did.fetched, [TAKEN.url]);
+  assert.deepEqual(did.messages, [['https://plates.cartergividen.com/', 'reminder-taken']]);
+  assert.deepEqual(did.opened, []);
+  assert.deepEqual(did.focused, [], 'answered without bringing the app forward');
 });
