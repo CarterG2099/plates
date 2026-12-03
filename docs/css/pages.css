@@ -41,6 +41,14 @@
 .tabbar button.is-active { color: var(--color-text); }
 .tabbar button.is-active .icon { color: var(--color-primary-hover); }
 
+/* Typing a weight or a search, the bar would ride up on top of the keyboard
+   (Android shrinks the page to the space above it) and take room from what is
+   being typed into. It comes back when the keyboard goes. Phones only: on a
+   desktop the bar is the top nav. */
+@media (max-width: 899px) {
+  .keyboard-up .tabbar { display: none; }
+}
+
 /* ---- add-food entry point ------------------------------------------------- */
 
 .fab-stack {

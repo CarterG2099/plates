@@ -78,3 +78,7 @@ test('a row\'s chevron is a hint, but the avatar keeps its circle', () => {
   assert.match(css, /span\.tap:not\(\.avatar\) \{ background: none; \}/);
   assert.match(css, /\.tap\.avatar \{[^}]*background: var\(--color-primary-soft\);/);
 });
+
+test('the tab bar hides while the keyboard is up, on a phone only', () => {
+  assert.match(css, /@media \(max-width: 899px\) \{\s*\.keyboard-up \.tabbar \{ display: none; \}\s*\}/);
+});
