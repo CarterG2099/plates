@@ -528,7 +528,7 @@ test('the list puts what to buy first, with each line\'s product and count, and 
   try {
     assert.deepEqual(page.lines.map((l) => l.item.label), ['black bean', 'curly kale', 'salt']);
     assert.deepEqual(page.lines.map((l) => page.productTag(l)), ['×2', 'No product', 'Have']);
-    assert.equal(page.productLine(page.lines[0]), 'Great Value Black Beans, 15 oz Can');
+    assert.equal(page.productLine(page.lines[0]), 'Great Value Black Beans, 15 oz Can', 'a row from before brands');
     assert.equal(page.productLine(page.lines[1]), '');
     assert.deepEqual([page.toBuyCount, page.haveCount], [2, 1]);
     assert.equal(page.cart.url, 'https://www.walmart.com/sc/cart/addToCart?items=10315396|2');
@@ -580,6 +580,23 @@ test('a failed ask leaves the count at one and is not retried in a loop', withPl
     assert.equal(page.learning, false);
   } finally { await local.remove('meal_plans', plan.id); }
 }));
+
+test('a branded product matches on its food, shows its brand on the line, and is found by brand', async () => {
+  const page = planPage();
+  const plan = await listOf([{ key: 'garbanzo bean', label: 'garbanzo bean', qty: 1, unit: 'can', staple: false, recipes: [] }],
+    [{ itemId: '78787871', name: 'Garbanzo Beans, 15.5 oz Can', brand: 'Marketside' },
+      { itemId: '78787872', name: 'Kidney Beans, 15 oz', brand: 'Bush\'s' }]);
+  try {
+    assert.equal(page.lines[0].product.walmart_item_id, '78787871', 'matched with no brand words in the name');
+    assert.equal(page.productLine(page.lines[0]), 'Garbanzo Beans, 15.5 oz Can · Marketside');
+    page.openProduct(page.lines[0]);
+    page.choosing.term = 'bush';
+    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['78787872'], 'the brand is searched too');
+    page.choosing.term = 'garbanzo';
+    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['78787871']);
+    page.choosing = null;
+  } finally { await local.remove('meal_plans', plan.id); }
+});
 
 test('the product sheet picks from the catalog, redoes the count, and remembers a different product', async () => {
   const page = planPage();
@@ -776,7 +793,42 @@ test('nothing shared is no share; a page that is not a product is a share with n
   assert.equal(g.sharedProduct(share({ share_text: 'https://example.com/ip/12345678' })).itemId, null);
 });
 
-test('a share adds the product to the catalog, with nothing to answer, and opens Plan', async () => {
+test('a title splits into a store brand at the front, the food, and the size after the last comma', () => {
+  assert.deepEqual(g.splitName('Great Value Black Beans, 15 oz Can'), { brand: 'Great Value', name: 'Black Beans', size: '15 oz Can' });
+  assert.deepEqual(g.splitName('great value  Ground Cumin, 2.5 oz'), { brand: 'Great Value', name: 'Ground Cumin', size: '2.5 oz' }, 'any case, spaces tidied');
+  assert.deepEqual(g.splitName("Sam's Choice Pesto, Basil, 6.7 fl oz"), { brand: "Sam's Choice", name: 'Pesto, Basil', size: '6.7 fl oz' });
+  assert.deepEqual(g.splitName('Fresh Poblano Peppers, Each'), { brand: '', name: 'Fresh Poblano Peppers', size: 'Each' });
+  assert.deepEqual(g.splitName('Soom Tahini, 16 oz'), { brand: '', name: 'Soom Tahini', size: '16 oz' },
+    'a brand that is not a store brand stays in the name, to be moved by hand');
+  assert.deepEqual(g.splitName('Marketside Spring Mix, Organic'), { brand: 'Marketside', name: 'Spring Mix, Organic', size: '' },
+    'a last part that is not a size stays in the name');
+  assert.deepEqual(g.splitName('Great Valueish Corn'), { brand: '', name: 'Great Valueish Corn', size: '' }, 'a whole word, not a prefix');
+  assert.deepEqual(g.splitName(''), { brand: '', name: '', size: '' });
+  assert.deepEqual(g.splitName(null), { brand: '', name: '', size: '' });
+});
+
+test('the saved name is the food and size together; on screen the brand follows it', () => {
+  assert.equal(g.joinName(' Black Beans ', ' 15 oz '), 'Black Beans, 15 oz');
+  assert.equal(g.joinName('Black Beans', ''), 'Black Beans');
+  assert.equal(g.joinName('', '15 oz'), '', 'a size alone is no name');
+  assert.equal(g.productLabel({ name: 'Black Beans, 15 oz', brand: 'Great Value' }), 'Black Beans, 15 oz · Great Value');
+  assert.equal(g.productLabel({ name: 'Soom Tahini, 16 oz', brand: '' }), 'Soom Tahini, 16 oz');
+  assert.equal(g.productLabel({ name: 'Old, 1 oz' }), 'Old, 1 oz', 'a row from before brands');
+  assert.equal(g.productLabel({ name: '', brand: 'Great Value', walmart_item_id: '1' }), 'Walmart item 1 · Great Value');
+});
+
+test('a product keeps its brand when one isn\'t given, and takes a new or cleared one', async () => {
+  const first = await g.addProduct({ itemId: '45454545', name: 'Corn, 12 oz', brand: ' Great Value ' }, ME, []);
+  assert.equal(first.brand, 'Great Value');
+  const renamed = await g.addProduct({ itemId: '45454545', name: 'Sweet Corn, 12 oz' }, ME, await local.all('walmart_products'));
+  assert.deepEqual([renamed.id, renamed.brand], [first.id, 'Great Value'], 'a re-share with no brand found keeps it');
+  const cleared = await g.addProduct({ itemId: '45454545', name: 'Sweet Corn, 12 oz', brand: '' }, ME, await local.all('walmart_products'));
+  assert.equal(cleared.brand, '', 'emptied in the sheet is emptied');
+  const fresh = await g.addProduct({ itemId: '45454546', name: 'Peas' }, ME, []);
+  assert.equal(fresh.brand, '', 'never undefined: the column is not null');
+});
+
+test('a share is kept at once with its brand guessed, then the sheet asks, and opens Plan', async () => {
   const ui = Alpine.store('ui');
   ui.go('today');
   assert.equal(ui.openShare(''), false);
@@ -784,29 +836,74 @@ test('a share adds the product to the catalog, with nothing to answer, and opens
 
   assert.equal(ui.openShare('?share_url=https%3A%2F%2Fwww.walmart.com%2Fip%2F91919191&share_title=Great%20Value%20Corn%2C%2012%20oz'), true);
   assert.equal(ui.view, 'plan');
+  ui.toast = '';
   await ui.addShared({ itemId: '91919192', name: 'Great Value Peas, 12 oz' });
   const products = await local.all('walmart_products');
   assert.ok(products.some((p) => p.walmart_item_id === '91919191'), 'openShare adds it');
-  assert.ok(products.some((p) => p.walmart_item_id === '91919192' && p.name === 'Great Value Peas, 12 oz'));
-  assert.equal(ui.toast, 'Added Great Value Peas, 12 oz');
+  const peas = products.find((p) => p.walmart_item_id === '91919192');
+  assert.deepEqual([peas.brand, peas.name], ['Great Value', 'Peas, 12 oz'], 'kept before the sheet is answered');
+  assert.deepEqual({ ...ui.naming }, { itemId: '91919192', sent: true, brand: 'Great Value', name: 'Peas', size: '12 oz', error: '' });
+  assert.equal(ui.toast, '', 'nothing said until it is confirmed');
+
+  ui.naming.brand = 'Great Value';
+  ui.naming.name = 'Sweet Peas';
+  await ui.saveNaming();
+  assert.equal(ui.naming, null);
+  assert.equal(ui.toast, 'Added Sweet Peas, 12 oz · Great Value');
+  const saved = (await local.all('walmart_products')).filter((p) => p.walmart_item_id === '91919192');
+  assert.deepEqual(saved.map((p) => [p.brand, p.name]), [['Great Value', 'Sweet Peas, 12 oz']], 'the same row, corrected');
 });
 
-test('a share with no name asks for one, and adding it saves the name', async () => {
+test('a share of a brand it doesn\'t know leaves the brand empty to fill in, and the brand typed is saved', async () => {
+  const ui = Alpine.store('ui');
+  await ui.addShared({ itemId: '93939393', name: 'Soom Tahini, 16 oz' });
+  assert.deepEqual({ ...ui.naming }, { itemId: '93939393', sent: true, brand: '', name: 'Soom Tahini', size: '16 oz', error: '' });
+  ui.naming.brand = 'Soom';
+  ui.naming.name = 'Tahini';
+  await ui.saveNaming();
+  const saved = (await local.all('walmart_products')).find((p) => p.walmart_item_id === '93939393');
+  assert.deepEqual([saved.brand, saved.name], ['Soom', 'Tahini, 16 oz']);
+});
+
+test('a share with no name asks for all three, and needs at least the food', async () => {
   const ui = Alpine.store('ui');
   ui.toast = '';
   await ui.addShared({ itemId: '92929292', name: '' });
-  assert.deepEqual({ ...ui.naming }, { itemId: '92929292', name: '', error: '' });
-  assert.equal(ui.toast, '', 'no "Added" for a product with no name');
+  assert.deepEqual({ ...ui.naming }, { itemId: '92929292', sent: false, brand: '', name: '', size: '', error: '' });
 
+  ui.naming.brand = 'Great Value';
+  ui.naming.size = '15 oz';
   await ui.saveNaming();
-  assert.match(ui.naming.error, /Type its name/);
+  assert.equal(ui.naming.error, 'Type what it is.');
 
-  ui.naming.name = 'Great Value Pinto Beans, 15 oz';
+  ui.naming.name = ' Pinto Beans ';
   await ui.saveNaming();
   assert.equal(ui.naming, null);
-  assert.equal(ui.toast, 'Added Great Value Pinto Beans, 15 oz');
+  assert.equal(ui.toast, 'Added Pinto Beans, 15 oz · Great Value');
   const saved = (await local.all('walmart_products')).filter((p) => p.walmart_item_id === '92929292');
-  assert.deepEqual(saved.map((p) => p.name), ['Great Value Pinto Beans, 15 oz'], 'one row, now named');
+  assert.deepEqual(saved.map((p) => [p.brand, p.name]), [['Great Value', 'Pinto Beans, 15 oz']], 'one row, now named');
+});
+
+test('a re-share keeps the brand already confirmed when the title has none it knows', async () => {
+  const ui = Alpine.store('ui');
+  await g.addProduct({ itemId: '94949494', name: 'Tahini, 16 oz', brand: 'Soom' }, ME, await local.all('walmart_products'));
+  await Alpine.store('data').refreshCore();
+  await ui.addShared({ itemId: '94949494', name: 'Soom Premium Tahini, 16 oz' });
+  assert.equal(ui.naming.brand, 'Soom');
+  ui.naming = null;
+});
+
+test('the sheet has brand, food and size boxes, null-safe while it closes, and the catalog shows the brand', async () => {
+  const html = await read('../docs/index.html');
+  const sheet = html.slice(html.indexOf('<template x-if="$store.ui.naming">'), html.indexOf('<!-- One line\'s product and count'));
+  const ids = [...sheet.matchAll(/<input id="(naming-\w+)"[^>]*x-model="\$store\.ui\.naming\.(\w+)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(ids, [['naming-brand', 'brand'], ['naming-name', 'name'], ['naming-size', 'size']]);
+  assert.equal(sheet.match(/@keydown\.enter="\$store\.ui\.saveNaming\(\)"/g)?.length, 3);
+  assert.match(sheet, /x-text="\$store\.ui\.naming\?\.sent/);
+  assert.doesNotMatch(sheet, /(x-text|x-show)="\$store\.ui\.naming\.\w/, 'read through ?. once it is null');
+  assert.match(html, /<b x-text="p\.name \|\| `Walmart item \$\{p\.walmart_item_id\}`"><\/b>\s*<small x-show="p\.brand" x-text="p\.brand"><\/small>/);
+  const schema = await read('../supabase/schema.sql');
+  assert.match(schema, /alter table plates\.walmart_products add column if not exists brand text not null default '';/);
 });
 
 test('a share that is not a product says so, and adds nothing', async () => {

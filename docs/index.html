@@ -2818,7 +2818,7 @@
           </div>
         </template>
 
-        <!-- A shared product that came without its name: the list matches on it. -->
+        <!-- A shared product, its brand apart from the food: the list matches on the name. -->
         <template x-if="$store.ui.naming">
           <div class="sheet-backdrop" @click.self="$store.ui.naming = null">
             <div class="sheet" x-init="$swipe($el, () => { $store.ui.naming = null })">
@@ -2827,13 +2827,25 @@
                 <h2>What is it?</h2>
                 <button class="tap" @click="$store.ui.naming = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
               </div>
-              <small class="plan-hint">Walmart didn't send this product's name. Type it as it's labelled, with the size, so lists can find it.</small>
+              <small class="plan-hint" x-text="$store.ui.naming?.sent
+                ? 'Check the brand is apart from the food, so lists find it by what it is.'
+                : 'Walmart didn\'t send this product\'s name. Type it as it\'s labelled so lists can find it.'"></small>
               <div class="field">
-                <label for="naming-name">Name and size</label>
-                <input id="naming-name" type="text" maxlength="200" x-model="$store.ui.naming.name"
-                       placeholder="Great Value Black Beans, 15 oz" autocomplete="off" @keydown.enter="$store.ui.saveNaming()">
+                <label for="naming-brand">Brand</label>
+                <input id="naming-brand" type="text" maxlength="100" x-model="$store.ui.naming.brand"
+                       placeholder="Great Value" autocomplete="off" @keydown.enter="$store.ui.saveNaming()">
               </div>
-              <p class="notice notice-error" x-show="$store.ui.naming.error" x-text="$store.ui.naming.error"></p>
+              <div class="field">
+                <label for="naming-name">Food</label>
+                <input id="naming-name" type="text" maxlength="200" x-model="$store.ui.naming.name"
+                       placeholder="Black Beans" autocomplete="off" @keydown.enter="$store.ui.saveNaming()">
+              </div>
+              <div class="field">
+                <label for="naming-size">Size</label>
+                <input id="naming-size" type="text" maxlength="60" x-model="$store.ui.naming.size"
+                       placeholder="15 oz" autocomplete="off" @keydown.enter="$store.ui.saveNaming()">
+              </div>
+              <p class="notice notice-error" x-show="$store.ui.naming?.error" x-text="$store.ui.naming?.error"></p>
               <button class="btn btn-primary btn-block" @click="$store.ui.saveNaming()">Save</button>
             </div>
           </div>
@@ -2857,6 +2869,7 @@
                   <button class="setting setting-text" :aria-pressed="String(!choosing.link.trim() && choosing.itemId === p.walmart_item_id)"
                           @click="pickProduct(p)">
                     <b x-text="p.name || `Walmart item ${p.walmart_item_id}`"></b>
+                    <small x-show="p.brand" x-text="p.brand"></small>
                   </button>
                 </template>
                 <p class="empty" x-show="!productRows.length">No products yet. Share one from the Walmart app, or paste a link below.</p>

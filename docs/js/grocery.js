@@ -79,6 +79,46 @@ function nameInLink(link) {
   return text.replace(/[-_]+/g, ' ').trim();
 }
 
+/**
+ * Walmart's own brands, which its product names start with. A share sends only
+ * a title, so these are the brands that can be told apart from the food; any
+ * other brand is left in the name for the person to move.
+ */
+export const STORE_BRANDS = [
+  'Great Value', 'Marketside', 'Freshness Guaranteed', "Sam's Choice", 'bettergoods',
+  'Equate', "Parent's Choice", 'Prima Della', 'Mainstays',
+];
+
+/** The size at the end of a Walmart name: ", 15 oz Can", ", 2.5 oz", ", Each". */
+const SIZE = /,\s*((?:\d[\d./]*\s*(?:fl\.? oz|oz|lbs?|g|kg|ml|l|ct|count|pack|pk|gal|qt|pt)\b[^,]*)|each)\s*$/i;
+
+/**
+ * A product's title split for the boxes that ask for it: {brand, name, size}.
+ * The brand only when it's a store brand at the front; the size only when it
+ * ends the title after a comma. What isn't recognised stays in the name.
+ */
+export function splitName(title) {
+  let rest = String(title ?? '').replace(/\s+/g, ' ').trim();
+  const brand = STORE_BRANDS.find((b) => rest.toLowerCase().startsWith(`${b.toLowerCase()} `)) ?? '';
+  if (brand) rest = rest.slice(brand.length).trim();
+  const size = rest.match(SIZE)?.[1].trim() ?? '';
+  if (size) rest = rest.replace(SIZE, '').trim();
+  return { brand, name: rest, size };
+}
+
+/** The name the list matches on and reads the size from: "Black Beans, 15 oz Can". */
+export function joinName(name, size) {
+  const n = String(name ?? '').trim();
+  const s = String(size ?? '').trim();
+  return n && s ? `${n}, ${s}` : n;
+}
+
+/** How a product reads on screen, the way the food log writes a branded food. */
+export function productLabel(product) {
+  const name = product?.name || `Walmart item ${product?.walmart_item_id}`;
+  return product?.brand ? `${name} · ${product.brand}` : name;
+}
+
 /** One word, singular: ingredient keys are singular, product names often aren't. */
 function singular(w) {
   // A word that only looks plural (molasses, swiss) is cut the same way in the key and the name, so still matches.
@@ -444,13 +484,15 @@ export async function setBuyQty(item, qty) {
  * Add a product to the catalog, or rename the one already there with the same
  * item number. Shared to Plates or pasted, it is the same product either way.
  */
-export async function addProduct({ itemId, name }, email, products) {
+export async function addProduct({ itemId, name, brand }, email, products) {
   const existing = products.find((p) => !p.deleted_at && p.walmart_item_id === itemId);
   const row = await local.save('walmart_products', {
     ...(existing ?? {}),
     walmart_item_id: itemId,
     // No name rather than a made-up one: the list matches on it, and the app asks for it.
     name: String(name ?? '').trim() || existing?.name || '',
+    // Undefined keeps the brand already there; '' is someone clearing it.
+    brand: brand === undefined ? (existing?.brand ?? '') : String(brand).trim(),
   }, existing?.owner_email ?? email);
   sync.nudge();
   return row;

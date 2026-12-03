@@ -1072,6 +1072,11 @@ begin
   end loop;
 end $$;
 
+-- A product's brand apart from its name (added 2026-12-03). A share sends only
+-- a title, so the app guesses Walmart's own brands off the front and asks; the
+-- name keeps the food and size, which is what the list matches and reads.
+alter table plates.walmart_products add column if not exists brand text not null default '';
+
 -- ---- keep reminding until checked off (added 2026-11-12) --------------------------
 -- A food or med reminder switched to persistent comes back every 15 minutes,
 -- uncapped, until checked off for the day — Taken for a med, Done for food — in

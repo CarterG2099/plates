@@ -908,28 +908,38 @@ Alpine.store('ui', {
 
   async addShared(shared) {
     try {
-      const row = await grocery.addProduct(shared, Alpine.store('auth').email, snapshot().walmartProducts);
+      // Kept at once with the brand guessed, so closing the sheet loses nothing.
+      const guess = grocery.splitName(shared.name);
+      const row = await grocery.addProduct({
+        itemId: shared.itemId,
+        name: grocery.joinName(guess.name, guess.size),
+        brand: guess.brand || undefined,
+      }, Alpine.store('auth').email, snapshot().walmartProducts);
       await Alpine.store('data').refreshCore();
-      // A share without the product's name (the Walmart app sends only a stock
-      // sentence and, sometimes, a link without it): ask, since the list
-      // matches ingredients on the name and reads the size from it.
-      if (row.name) this.flash(`Added ${row.name}`);
-      else this.naming = { itemId: row.walmart_item_id, name: '', error: '' };
+      // Then asked: the Walmart app often sends only a stock sentence for the
+      // name, and a title never says where the brand ends.
+      const saved = grocery.splitName(row.name);
+      this.naming = {
+        itemId: row.walmart_item_id, sent: Boolean(row.name),
+        brand: row.brand ?? '', name: saved.name, size: saved.size, error: '',
+      };
     } catch (e) {
       this.flash(`Couldn't add that product: ${e.message ?? e}`);
     }
   },
 
-  /** A shared product waiting for its name: {itemId, name, error}. */
+  /** A shared product to confirm: {itemId, sent, brand, name, size, error}. */
   naming: null,
 
   async saveNaming() {
     const n = this.naming;
-    if (!n.name.trim()) { n.error = 'Type its name, with the size.'; return; }
-    const row = await grocery.addProduct({ itemId: n.itemId, name: n.name }, Alpine.store('auth').email, snapshot().walmartProducts);
+    if (!n.name.trim()) { n.error = 'Type what it is.'; return; }
+    const row = await grocery.addProduct({
+      itemId: n.itemId, name: grocery.joinName(n.name, n.size), brand: n.brand,
+    }, Alpine.store('auth').email, snapshot().walmartProducts);
     await Alpine.store('data').refreshCore();
     this.naming = null;
-    this.flash(`Added ${row.name}`);
+    this.flash(`Added ${grocery.productLabel(row)}`);
   },
 
   // ---- Messages from the top bar ------------------------------------------------
@@ -5471,7 +5481,8 @@ Alpine.data('planPage', () => ({
   /** Under the amount: the product, and whether its count is still being worked out. */
   productLine(line) {
     if (line.item.have || !line.product) return '';
-    return this.learning && line.need.length ? `${line.product.name} · working out how many…` : line.product.name;
+    const label = grocery.productLabel(line.product);
+    return this.learning && line.need.length ? `${label} · working out how many…` : label;
   },
 
   async toggleHave(item) {
@@ -5533,7 +5544,7 @@ Alpine.data('planPage', () => ({
     const term = this.choosing.term.trim();
     const all = this.catalog.products.filter((p) => !p.deleted_at);
     const fitting = all.filter((p) => grocery.fit(key, p.name) > 0);
-    const shown = term ? all.filter((p) => grocery.fit(term, p.name) > 0) : (fitting.length ? fitting : all);
+    const shown = term ? all.filter((p) => grocery.fit(term, `${p.brand ?? ''} ${p.name}`) > 0) : (fitting.length ? fitting : all);
     return shown.sort((a, b) => grocery.fit(key, b.name) - grocery.fit(key, a.name) || a.name.localeCompare(b.name));
   },
 
