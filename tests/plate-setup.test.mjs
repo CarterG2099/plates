@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './helpers/app.mjs';
 import { reset } from './helpers/fake-idb.mjs';
@@ -120,6 +121,9 @@ test('saving keeps the note, updates the one row, and reset puts both back', asy
 
 async function train() {
   reset();
+  // reset() alone left local.js on its open handle, so one test's starting
+  // weights were the next one's.
+  await local.wipe();
   navigator.onLine = false;
   Alpine.store('auth').session = { user: { email: ME } };
   for (const e of [SMITH, BENCH, LEG_CURL, ISO_ROW]) await local.save('exercises', { ...e, owner_email: null }, ME);
@@ -266,4 +270,94 @@ test('the sheet has the switch, the starting weight and reset, for real lifts on
   // Saved as typed, and the box keeps what is being typed while it has focus.
   assert.match(block, /:value="\$el === document\.activeElement \? \$el\.value : detailPlates\.startLb"\s+@input="setDetailStart\(\$event\.target\.value, \{ typing: true \}\)"\s+@change="setDetailStart\(\$event\.target\.value\)"/);
   assert.match(html.slice(at, at + 2000), /x-show="detailPlates\.custom"\s+@click="resetDetailPlates\(\)">Reset to default/);
+});
+
+// ---- the plate calculator in each card's menu -------------------------------------
+
+const card = (ex, sets = []) => ({ key: ex.id, exerciseId: ex.id, name: ex.name, sets });
+const calc = (page) => ({
+  text: page.plateCalc.text,
+  plates: page.plateCalc.plates.map((g) => (g.count > 1 ? `${g.size}x${g.count}` : String(g.size))),
+});
+
+test('the menu opens its calculator on the card\'s working weight, not a warm-up', async () => {
+  const page = await train();
+  page.openExMenu(card(BENCH, [{ is_warmup: true, weight_lb: 95 }, { is_warmup: false, weight_lb: '225' }]));
+  assert.equal(page.plateCalcLb, '225');
+  assert.deepEqual(calc(page), { text: 'Per side, after the 45 lb bar: 90 lb', plates: ['45x2'] });
+
+  page.openExMenu(card(BENCH, []));
+  assert.equal(page.plateCalcLb, '', 'nothing logged, nothing guessed');
+  assert.deepEqual(calc(page), { text: 'Takes off the 45 lb bar.', plates: [] });
+});
+
+test('it takes off the exercise\'s own starting weight: Smith bar, sled, or yours', async () => {
+  const page = await train();
+  page.openExMenu(card(SMITH));
+  page.plateCalcLb = '350';
+  assert.deepEqual(calc(page), { text: 'Per side, after the 20 lb Smith bar: 165 lb', plates: ['45x3', '25', '5'] });
+
+  page.openExMenu(card(ISO_ROW));
+  page.plateCalcLb = '180';
+  assert.deepEqual(calc(page), { text: 'Per side: 90 lb', plates: ['45x2'] }, 'a machine starts at 0');
+
+  page.openExercise(SMITH.id, SMITH.name);
+  await page.setDetailStart('30');
+  page.openExMenu(card(SMITH));
+  page.plateCalcLb = '350';
+  assert.deepEqual(calc(page), { text: 'Per side, after the 30 lb Smith bar: 160 lb', plates: ['45x3', '25'] });
+
+  await page.setDetailPlates({ start_weight_lb: 60 });
+  page.openExMenu(card(ISO_ROW));
+  page.plateCalcLb = '180';
+  assert.deepEqual(calc(page), { text: 'Per side: 90 lb', plates: ['45x2'] }, 'one exercise\'s setting is not another\'s');
+});
+
+test('a total it can\'t load says why instead of showing nothing', async () => {
+  const page = await train();
+  page.openExMenu(card(BENCH));
+  page.plateCalcLb = '45';
+  assert.deepEqual(calc(page), { text: '45 lb is just the 45 lb bar.', plates: [] });
+  page.plateCalcLb = '47';
+  assert.deepEqual(calc(page), { text: '47 lb can\'t be made with 2.5 lb plates and up.', plates: [] });
+  page.plateCalcLb = '233';
+  assert.deepEqual(calc(page), { text: 'Per side, after the 45 lb bar: 94 lb · 1.5 lb short a side', plates: ['45x2', '2.5'] });
+});
+
+test('closed, the calculator is null rather than a throw', async () => {
+  const page = await train();
+  page.openExMenu(card(BENCH));
+  page.closeExMenu();
+  assert.equal(page.plateCalc, null);
+});
+
+test('the calculator sits at the top of the card menu, null-safe, in the set rows\' plate chips', () => {
+  const menu = html.slice(html.indexOf('<!-- Exercise card menu'), html.indexOf('<!-- Exercise picker'));
+  const calcAt = menu.indexOf('<div class="plate-calc">');
+  assert.ok(calcAt !== -1 && calcAt < menu.indexOf('Replace exercise'));
+  const block = menu.slice(calcAt, menu.indexOf('Replace exercise'));
+  assert.match(block, /<label for="plate-calc">Plate calculator<\/label>/);
+  assert.match(block, /<input id="plate-calc" type="number" inputmode="decimal"[^>]*x-model="plateCalcLb">/);
+  assert.match(block, /x-text="plateCalc\?\.text"/);
+  assert.match(block, /x-for="\(p, pi\) in plateCalc\?\.plates \?\? \[\]"/);
+  assert.match(block, /<div class="loadout"/);
+  assert.doesNotMatch(block, /plateCalc\.\w/);
+});
+
+test('tapping a set\'s plates opens the calculator on that set\'s weight', async () => {
+  const page = await train();
+  const group = card(SMITH, [{ id: 's1', is_warmup: false, weight_lb: 200 }, { id: 's2', is_warmup: false, weight_lb: 350 }]);
+  page.openPlateCalc(group, group.sets[1], 1);
+  assert.equal(page.exMenu.key, SMITH.id);
+  assert.equal(page.plateCalcLb, '350', 'the tapped set, not the first');
+  assert.deepEqual(calc(page), { text: 'Per side, after the 20 lb Smith bar: 165 lb', plates: ['45x3', '25', '5'] });
+});
+
+test('the set row\'s plates are a button to the calculator, off when there are none', () => {
+  const row = html.match(/<button type="button" class="loadout"[^>]*>/s)?.[0] ?? '';
+  assert.match(row, /@click="openPlateCalc\(group, set, i\)"/);
+  assert.match(row, /:disabled="!plateGroups\(group, set, i\)\.length"/);
+  assert.match(row, /:aria-label="loadLabel\(group, set, i\)"/);
+  const css = readFileSync(new URL('../docs/css/pages.css', import.meta.url), 'utf8');
+  assert.match(css, /button\.loadout \{[^}]*background: none;[^}]*border: 0;/);
 });

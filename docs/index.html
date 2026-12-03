@@ -1888,13 +1888,16 @@
                         <!-- pi, not i: the outer loop's set index is `i`, and the
                              loadout call needs it — shadowing it here handed the
                              plate index to placeholderFor. -->
-                        <div class="loadout" :aria-label="loadLabel(group, set, i)"
-                             :class="loadoutGhost(group, set, i) && 'is-ghost'">
+                        <!-- Tapped, opens the plate calculator on this set's weight. -->
+                        <button type="button" class="loadout" :aria-label="loadLabel(group, set, i)"
+                                :class="loadoutGhost(group, set, i) && 'is-ghost'"
+                                :disabled="!plateGroups(group, set, i).length"
+                                @click="openPlateCalc(group, set, i)">
                           <template x-for="(p, pi) in plateGroups(group, set, i)" :key="pi">
                             <b :style="`background: ${plateColour(p.size)}`"
                                x-text="p.count > 1 ? `${p.size}×${p.count}` : p.size"></b>
                           </template>
-                        </div>
+                        </button>
                         <button class="check" @click="toggleDone(set, placeholderFor(group, i))"
                                 :aria-label="currentSet(set).completed_at ? 'Mark set incomplete' : 'Mark set done'"
                         ><svg class="icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
@@ -1919,6 +1922,22 @@
             <div class="sheet" x-init="$swipe($el, () =&gt; { closeExMenu() })">
               <div class="grabber"></div>
               <div class="card-label" x-text="exMenu.name"></div>
+
+              <!-- Null-safe: closing runs these once more after exMenu clears. -->
+              <div class="plate-calc">
+                <div class="field">
+                  <label for="plate-calc">Plate calculator</label>
+                  <input id="plate-calc" type="number" inputmode="decimal" step="any"
+                         placeholder="Total lb" x-model="plateCalcLb">
+                </div>
+                <small x-text="plateCalc?.text"></small>
+                <div class="loadout" x-show="plateCalc?.plates.length">
+                  <template x-for="(p, pi) in plateCalc?.plates ?? []" :key="pi">
+                    <b :style="`background: ${plateColour(p.size)}`"
+                       x-text="p.count > 1 ? `${p.size}×${p.count}` : p.size"></b>
+                  </template>
+                </div>
+              </div>
 
               <button class="btn btn-block" @click="replaceFromMenu()">Replace exercise</button>
               <button class="btn btn-block" @click="addWarmupFromMenu()">Add warm-up set</button>

@@ -747,6 +747,10 @@ button.nf-tap:active { background: var(--color-hover); }
    screen. The input is told to fill its field rather than size to itself. */
 .field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 
+/* The card menu's plate calculator: the field, what it took off, the plates. */
+.plate-calc { display: flex; flex-direction: column; gap: var(--space-1); }
+.plate-calc small { color: var(--color-text-muted); }
+
 /* The exercise sheet's switch, starting weight and reset, as one group. */
 .plate-setup { display: flex; flex-direction: column; gap: var(--space-2); }
 
@@ -1343,6 +1347,10 @@ button.nf-tap:active { background: var(--color-hover); }
      raising these clipped the distance box to "3.2". */
   grid-template-columns: 22px minmax(0, 2.4fr) minmax(56px, 1fr) minmax(48px, 1fr) 0 38px;
 }
+
+/* The set row's chips are a button to the plate calculator; it keeps their look. */
+button.loadout { background: none; border: 0; padding-inline: 0; padding-bottom: 0; color: inherit; font: inherit; }
+button.loadout:disabled { cursor: default; }
 
 .loadout b {
   font-family: var(--font-sans);

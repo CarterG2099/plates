@@ -1355,6 +1355,17 @@ export function plateMath(totalLb, barLb = DEFAULT_BAR_LB) {
   return { perSide: (total - barLb) / 2, plates, leftover: Math.round(remaining * 100) / 100 };
 }
 
+/** Plates as size and count, 45,45,45,45 as one 45×4, heaviest first. */
+export function plateCounts(plates) {
+  const counts = [];
+  for (const size of plates) {
+    const last = counts[counts.length - 1];
+    if (last && last.size === size) last.count += 1;
+    else counts.push({ size, count: 1 });
+  }
+  return counts;
+}
+
 /** Only barbell movements — plate maths on a machine row is noise. */
 export function usesBarbell(exercise, name = '') {
   const haystack = `${exercise?.equipment ?? ''} ${exercise?.name ?? ''} ${name}`.toLowerCase();
