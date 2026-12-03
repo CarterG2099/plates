@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v268';
+const CACHE_VERSION = 'plates-v269';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -130,9 +130,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (NEVER_CACHE.some((host) => url.hostname.endsWith(host))) return;
 
-  // Page loads: fresh if possible, cached if not.
+  // Page loads: fresh if possible, cached if not, and cached after a few
+  // seconds on a weak signal rather than a blank screen for as long as it takes.
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request, true));
+    event.respondWith(openPage(event));
     return;
   }
 
@@ -146,10 +147,47 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Our own code: correct beats fast. Offline still falls back to the cache.
+  // A page that opened from the cache gets its code from the cache too, so it
+  // never pairs with a newer build's modules.
   if (sameOrigin) {
-    event.respondWith(networkFirst(request));
+    event.respondWith(fromCache.has(event.clientId) ? cacheFirst(request) : networkFirst(request));
   }
 });
+
+/** How long a page load waits on the network before opening from the cache. */
+const NETWORK_WAIT_MS = 3000;
+
+/** The pages (by client id) that opened from the cache. */
+const fromCache = new Set();
+
+async function openPage(event) {
+  const { request } = event;
+  const cache = await caches.open(CACHE_VERSION);
+  const network = fetch(request.url, { cache: 'no-store' }).then((response) => {
+    if (response.ok) cache.put(request, response.clone());
+    return response;
+  });
+  network.catch(() => {});
+  const slow = new Promise((resolve) => setTimeout(() => resolve('slow'), NETWORK_WAIT_MS));
+  try {
+    const first = await Promise.race([network, slow]);
+    if (first !== 'slow') return first;
+  } catch {
+    // Offline: the cache below.
+  }
+  const cached = (await cache.match(request)) ?? (await cache.match('/index.html'));
+  if (cached) {
+    if (event.resultingClientId) fromCache.add(event.resultingClientId);
+    return cached;
+  }
+  // Nothing saved yet (a first visit): all there is to do is wait.
+  return network.catch(() => Response.error());
+}
+
+async function cacheFirst(request) {
+  const cache = await caches.open(CACHE_VERSION);
+  return (await cache.match(request)) ?? networkFirst(request);
+}
 
 /**
  * @param {boolean} indexFallback  only for navigations. Falling back to the page
