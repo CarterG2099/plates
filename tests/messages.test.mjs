@@ -342,7 +342,9 @@ test('the photo picker sits outside the lock, the conversation inside it', async
 test('only the sender and the recipient can read a message', async () => {
   const sql = await read('../supabase/schema.sql');
   const start = sql.indexOf('-- ---- private messages');
-  const block = sql.slice(start);
+  // Up to the recipe nutrition section, which writes public.recipes on purpose.
+  const stop = sql.indexOf("-- ---- a recipe's nutrition from its ingredients");
+  const block = sql.slice(start, stop);
   assert.ok(start !== -1);
 
   assert.match(block, /create policy messages_read on plates\.messages\s+for select using \(plates\.is_member\(\) and \(plates\.is_owner\(owner_email\) or plates\.is_owner\(recipient_email\)\)\)/);

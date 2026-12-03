@@ -315,7 +315,9 @@ test('the encryption module is precached', async () => {
 
 test('the key tables: public keys for members, locked private keys for their owner alone', async () => {
   const sql = await read('../supabase/schema.sql');
-  const block = sql.slice(sql.indexOf('-- ---- end-to-end encryption for messages'));
+  // Up to the recipe nutrition section, which writes public.recipes on purpose.
+  const stop = sql.indexOf("-- ---- a recipe's nutrition from its ingredients");
+  const block = sql.slice(sql.indexOf('-- ---- end-to-end encryption for messages'), stop);
   assert.match(block, /alter table plates\.messages add column if not exists enc jsonb;/);
   assert.match(block, /create policy chat_keys_read on plates\.chat_keys\s+for select using \(plates\.is_member\(\)\);/);
   assert.match(block, /create policy chat_key_vault_read on plates\.chat_key_vault\s+for select using \(plates\.is_member\(\) and plates\.is_owner\(owner_email\)\);/);

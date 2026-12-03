@@ -32,7 +32,7 @@ const chili = (id) => ({ id, title: `White Chicken Chili ${id}`, servings_count:
 const per = (calories, protein_g = 0, fiber_g = null) => ({ calories, protein_g, carbs_g: 0, fat_g: 0, fiber_g });
 const NUTRITION = [
   { ingredient_key: 'poblano pepper', usda_name: 'Peppers, hot chili, green, raw', per100: per(40, 2, 1.5), updated_at: '2026-12-01' },
-  { ingredient_key: 'diced green chile', usda_name: 'Peppers, chili, green, canned', per100: per(21, 0.7), updated_at: '2026-12-01' },
+  { ingredient_key: 'canned diced green chile', usda_name: 'Peppers, chili, green, canned', per100: per(21, 0.7), updated_at: '2026-12-01' },
   { ingredient_key: 'cheddar cheese', usda_name: 'Cheese, cheddar', per100: per(403, 25), updated_at: '2026-12-01' },
 ];
 
@@ -85,6 +85,16 @@ test('skipping, using less and adding are each worked out in grams and priced pe
   assert.equal(r.adjust.sugars_g, 0, 'a figure none of them has is no change, not NaN');
   assert.equal(r.changes[0].match, 'Peppers, hot chili, green, raw');
   assert.deepEqual([r.needWeights, r.needNutrition], [[], []]);
+});
+
+test('a line measured in cans is priced as the canned food, as the recipe\'s own total is', () => {
+  const lines = cook.linesOf(chili(1), 1, { lines: [{ i: 2, status: 'skipped' }] });
+  assert.equal(lines[2].nutritionKey, 'canned diced green chile');
+  assert.equal(lines[0].nutritionKey, 'chicken breast');
+  const r = cook.changesOf(lines, [], []);
+  assert.deepEqual(r.needNutrition, ['canned diced green chile']);
+  assert.equal(cook.nutritionKey('Canned  Corn', 'can'), 'canned corn', 'already canned stays as it is');
+  assert.equal(cook.nutritionKey('salsa verde', 'jar'), 'salsa verde');
 });
 
 test('lines cooked as written cost nothing and need nothing', () => {

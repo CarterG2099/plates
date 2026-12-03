@@ -34,6 +34,16 @@ export function unitsFor(unit) {
   return unit && !UNITS.includes(unit) ? [unit, ...UNITS] : UNITS;
 }
 
+/**
+ * The ingredient whose nutrition a line takes. A can is the canned food: "2 cans
+ * great northern beans" are canned beans, about a third of dried beans'
+ * calories by weight, and USDA's plain "great northern bean" is the dried one.
+ */
+export function nutritionKey(name, unit) {
+  const key = String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+  return unit === 'can' && !/\bcanned\b/.test(key) ? `canned ${key}` : key;
+}
+
 /** A cook record is picked up again for two days after it was last touched. */
 const RESUME_MS = 2 * 86_400_000;
 
@@ -64,6 +74,7 @@ export function linesOf(recipe, times, run) {
     return {
       i,
       key: item.key,
+      nutritionKey: nutritionKey(item.name, raw[i]?.unit),
       name: item.name,
       qty,
       unit: item.unit,
@@ -131,7 +142,7 @@ export function changesOf(lines, extras, nutrition, learned = []) {
     const planned = grams(line.qty, line.unit, line.key, line.name);
     const used = line.status === 'skipped' ? 0 : grams(line.used?.qty, line.used?.unit, line.key, line.name);
     const delta = planned == null || used == null ? null : used - planned;
-    add({ kind: line.status, i: line.i, name: line.name }, line.key, delta);
+    add({ kind: line.status, i: line.i, name: line.name }, line.nutritionKey ?? line.key, delta);
   }
   for (const extra of extras ?? []) {
     const key = String(extra.name ?? '').toLowerCase().trim();

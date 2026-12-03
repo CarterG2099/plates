@@ -1407,3 +1407,46 @@ update storage.buckets
 -- become ids on import. Covered by the tables' existing policies and grants.
 alter table plates.session_sets      add column if not exists superset_id text;
 alter table plates.routine_exercises add column if not exists superset_id text;
+
+-- ---- a recipe's nutrition from its ingredients (added 2026-12-03) ----------------
+-- Plates adds each recipe up from its ingredient lines (USDA per 100 g, see
+-- docs/js/recipe-nutrition.js) and writes the per-serving figures onto the
+-- recipe itself, so the recipes app shows the numbers Plates logs. Members only,
+-- whoever wrote the recipe: the recipes app's own update policy is owner-only,
+-- and this writes nothing but the six figures and where they came from. Numbers
+-- typed in by hand stay unless someone chose to replace them.
+-- Needs 'ingredients' in public.recipes' nutrition_source check, which the
+-- recipes app's schema.sql carries.
+create or replace function plates.set_recipe_nutrition(p_recipe bigint, p_figures jsonb, p_replace_manual boolean default false)
+  returns void
+  language plpgsql security definer set search_path = ''
+as $$
+declare
+  f text;
+begin
+  if not plates.is_member() then
+    raise exception 'Only Plates members can set a recipe''s nutrition' using errcode = '42501';
+  end if;
+  foreach f in array array['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'] loop
+    if jsonb_typeof(p_figures -> f) not in ('number', 'null') or (p_figures ->> f)::numeric < 0 then
+      raise exception 'Bad figure for %', f using errcode = '22023';
+    end if;
+  end loop;
+  if p_figures ->> 'calories' is null then
+    raise exception 'A recipe''s nutrition needs its calories' using errcode = '22023';
+  end if;
+  update public.recipes set
+    calories   = (p_figures ->> 'calories')::numeric,
+    protein_g  = (p_figures ->> 'protein_g')::numeric,
+    carbs_g    = (p_figures ->> 'carbs_g')::numeric,
+    fat_g      = (p_figures ->> 'fat_g')::numeric,
+    fiber_g    = (p_figures ->> 'fiber_g')::numeric,
+    sodium_mg  = (p_figures ->> 'sodium_mg')::numeric,
+    nutrition_source = 'ingredients',
+    nutrition_updated_at = now()
+  where id = p_recipe
+    and (p_replace_manual or nutrition_source is distinct from 'manual');
+end;
+$$;
+revoke all on function plates.set_recipe_nutrition(bigint, jsonb, boolean) from public, anon;
+grant execute on function plates.set_recipe_nutrition(bigint, jsonb, boolean) to authenticated;

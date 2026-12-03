@@ -29,6 +29,7 @@ import { backStack, topBackdrop } from './back.js';
 import { keyboardWatch } from './keyboard.js';
 import * as batch from './batch.js';
 import * as cook from './cook.js';
+import * as recipeNutrition from './recipe-nutrition.js';
 import * as measures from './measures.js';
 import * as stats from './stats.js';
 import * as push from './push.js';
@@ -537,6 +538,7 @@ Alpine.store('auth', {
       Alpine.store('data').refreshTraining();
       this.verify();                       // deliberately not awaited
       Alpine.store('data').refreshApiFoods();   // upkeep, also not awaited
+      Alpine.store('data').refreshRecipeNutrition();   // upkeep too
       Alpine.store('data').refreshThumbs();     // pictures for the exercise lists
 
       // A granted permission is not a subscription. Re-establishing it here
@@ -612,6 +614,7 @@ Alpine.store('auth', {
       sync.start();
       Alpine.store('data').refreshTraining();
       Alpine.store('data').refreshApiFoods();
+      Alpine.store('data').refreshRecipeNutrition();
       Alpine.store('data').refreshThumbs();
     } else {
       writeMembership(null);
@@ -784,6 +787,34 @@ Alpine.store('data', {
    * Not awaited by its caller and swallows its own failures: this is upkeep, and
    * upkeep must never be the reason the app did not start.
    */
+  /**
+   * Keep every recipe's nutrition added up from its ingredients, and written
+   * onto the recipe when it changes (recipe-nutrition.js). The first pass looks
+   * up each ingredient once, in the background; after that it's all local and
+   * only a changed recipe is written. Upkeep: never awaited, never fails loud.
+   */
+  async refreshRecipeNutrition() {
+    const email = Alpine.store('auth').email;
+    if (!email) return;
+    try {
+      const list = await Alpine.store('recipes').load();
+      const missed = await recipeNutrition.missedKeys();
+      const { written } = await recipeNutrition.keepUp(list, {
+        nutrition: raw.ingredientNutrition,
+        learned: raw.ingredientMeasures,
+        learn: async ({ needWeights, needNutrition }) => {
+          const weights = needWeights.filter((n) => measures.LEARNABLE.includes(n.unit));
+          if (weights.length) await grocery.learnMeasures(weights, email, raw.ingredientMeasures);
+          const notFound = await cook.learnNutrition(needNutrition.filter((k) => !missed.has(k)), email, raw.ingredientNutrition);
+          await recipeNutrition.rememberMissed(notFound);
+          await this.refreshCore();
+          return { nutrition: raw.ingredientNutrition, learned: raw.ingredientMeasures };
+        },
+      });
+      if (written) this.version++;
+    } catch { /* upkeep; the next start carries on from what was looked up */ }
+  },
+
   async refreshApiFoods() {
     const email = Alpine.store('auth').email;
     if (!email) return;
@@ -2596,6 +2627,93 @@ Alpine.data('logPage', () => ({
 
   /** Straight to the amount sheet; the food is written on Log, like a lookup hit. */
   logRecipe(r) { this.openDraftSheet(recipes.recipeToDraft(r)); },
+
+  /** "· from its ingredients", "· estimated by AI", "· typed in". */
+  recipeSourceText(r) {
+    return { ingredients: '· from its ingredients', gemini: '· estimated by AI', manual: '· typed in' }[r.nutrition_source] ?? '';
+  },
+
+  // ---- a recipe's nutrition, line by line ---------------------------------------
+
+  breakdown: null,   // {recipeId, matching, busy, error} while the sheet is open
+
+  openBreakdown(r) { this.breakdown = { recipeId: r.id, matching: null, busy: false, error: '' }; },
+  closeBreakdown() { this.breakdown = null; },
+
+  get breakdownRecipe() {
+    return this.recipeBook.list.find((r) => r.id === this.breakdown?.recipeId) ?? null;
+  },
+
+  get breakdownResult() {
+    const r = this.breakdownRecipe;
+    if (!r) return null;
+    const data = snapshot();   // redrawn when a lookup lands
+    return recipeNutrition.workOut(r, data.ingredientNutrition, data.ingredientMeasures);
+  },
+
+  get breakdownSummary() {
+    const r = this.breakdownRecipe;
+    const w = this.breakdownResult;
+    if (!r || !w) return '';
+    if (w.complete) {
+      const kcal = Math.round(w.perServing.calories);
+      return r.nutrition_source === 'manual' && Math.round(Number(r.calories)) !== kcal
+        ? `Added up from its ingredients: ${kcal} kcal a serving. The recipe has ${Math.round(Number(r.calories))}, typed in.`
+        : `${kcal} kcal a serving, added up from its ingredients with USDA's figures. Tap a line to change what it was matched to.`;
+    }
+    return 'Not all of it is worked out yet, so the recipe keeps its old numbers.';
+  },
+
+  breakdownLineText(line) {
+    if (!line.counted) return 'No amount, so not counted';
+    if (line.waiting === 'weight') return 'Waiting to learn what it weighs';
+    if (line.waiting === 'nutrition') return `${line.grams} g · not found yet — tap to search`;
+    return `${line.grams} g · ${line.calories} kcal · ${line.match}`;
+  },
+
+  async openRecipeMatch(line) {
+    this.breakdown.matching = { key: line.nutritionKey, name: line.name, term: line.nutritionKey, results: [], busy: true, error: '' };
+    await this.searchRecipeMatch();
+  },
+
+  async searchRecipeMatch() {
+    const m = this.breakdown.matching;
+    m.busy = true;
+    m.error = '';
+    try {
+      m.results = await cook.lookUp(m.term);
+      if (!m.results.length) m.error = 'Nothing found. Try a plainer name.';
+    } catch (e) {
+      m.error = e.message ?? String(e);
+    } finally {
+      m.busy = false;
+    }
+  },
+
+  /** Every recipe with this ingredient is worked out again with the new match. */
+  async pickRecipeMatch(result) {
+    const m = this.breakdown.matching;
+    await cook.rememberNutrition(m.key, result, this.email, snapshot().ingredientNutrition);
+    await Alpine.store('data').refreshCore();
+    this.breakdown.matching = null;
+    await Alpine.store('data').refreshRecipeNutrition();
+  },
+
+  /** Replace numbers someone typed in with the worked-out ones, when asked. */
+  async useWorkedOut() {
+    const b = this.breakdown;
+    const w = this.breakdownResult;
+    if (!w?.complete) return;
+    b.busy = true;
+    b.error = '';
+    try {
+      await recipeNutrition.writeBack(this.breakdownRecipe, w.perServing, { replaceManual: true });
+    } catch (e) {
+      b.error = `Couldn't save that: ${e.message ?? e}`;
+    } finally {
+      b.busy = false;
+    }
+  },
 
   // ---- photos --------------------------------------------------------------
   // A label is transcription; a meal is estimation. They are different kinds of
