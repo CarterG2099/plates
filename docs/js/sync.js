@@ -34,6 +34,8 @@ const PULL_ORDER = [
   'walmart_products',
   'ingredient_measures',
   'containers',
+  'cook_runs',
+  'ingredient_nutrition',
   'messages',
   'message_reactions',
 ];
@@ -90,6 +92,7 @@ const NOT_NULL_DEFAULTS = {
   day_templates: { items: [] },
   meal_plans: { meals: [] },
   shopping_items: { recipes: [], have: false },
+  cook_runs: { lines: [], extras: [] },
 };
 
 function fillDefaults(table, row) {

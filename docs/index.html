@@ -2641,8 +2641,109 @@
                 </div>
               </template>
 
+              <!-- What went in: tick each line as it goes in; tap one to say it
+                   was skipped or how much you used. Only changes are looked up. -->
+              <template x-if="weighRecipe && !potForm && !weighing.matching">
+                <div class="weigh-step">
+                  <span class="card-label">What went in</span>
+                  <small class="plan-hint" x-show="!cookLines.length">This recipe's ingredients haven't been read yet, so it's weighed as written.</small>
+                  <div class="cook-lines">
+                    <template x-for="line in cookLines" :key="line.i">
+                      <div class="cook-row">
+                        <div class="cook-line" :class="{ 'is-done': line.done, 'is-skipped': line.status === 'skipped' }">
+                          <input type="checkbox" :checked="line.done" @change="toggleCookLine(line)" :aria-label="`${line.text} went in`">
+                          <button class="cook-line-text" @click="editCookLine(line)" :aria-label="`Change ${line.name}`">
+                            <span x-text="line.text"></span>
+                            <small x-show="cookTag(line)" x-text="cookTag(line)"></small>
+                          </button>
+                        </div>
+                        <!-- That line: as written, skipped, or what you used, right under it. -->
+                        <template x-if="weighing?.edit?.i === line.i">
+                          <div class="cook-edit">
+                            <div class="cook-amount">
+                              <input type="number" inputmode="decimal" step="any" min="0" x-model="weighing.edit.qty" aria-label="How much you used">
+                              <!-- :selected, not just x-model: the options are made after
+                                   x-model sets the value, which then shows the first one. -->
+                              <select x-model="weighing.edit.unit" aria-label="Unit">
+                                <template x-for="u in weighing.edit.units" :key="u"><option :value="u" :selected="u === weighing.edit.unit" x-text="u"></option></template>
+                              </select>
+                            </div>
+                            <button class="btn btn-primary btn-block" @click="saveCookLine('changed')">Used this much</button>
+                            <div class="cook-edit-row">
+                              <button class="btn" @click="saveCookLine('as written')">As written</button>
+                              <button class="btn" @click="saveCookLine('skipped')">Skipped it</button>
+                            </div>
+                            <button class="btn btn-ghost btn-block" @click="weighing.edit = null">Cancel</button>
+                          </div>
+                        </template>
+                      </div>
+                    </template>
+                    <template x-for="x in cookRun.extras ?? []" :key="x.id">
+                      <div class="cook-line is-done is-extra">
+                        <span class="cook-line-text"><span x-text="`+ ${x.qty} ${x.unit} ${x.name}`"></span></span>
+                        <button class="tap" @click="removeExtra(x.id)" :aria-label="`Remove ${x.name}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                      </div>
+                    </template>
+                  </div>
+
+
+                  <template x-if="weighing.extra">
+                    <div class="cook-edit">
+                      <div class="field">
+                        <label for="extra-name">Something the recipe doesn't have</label>
+                        <input id="extra-name" type="text" maxlength="80" x-model="weighing.extra.name" placeholder="shredded cheddar" autocomplete="off">
+                      </div>
+                      <div class="cook-amount">
+                        <input type="number" inputmode="decimal" step="any" min="0" x-model="weighing.extra.qty" aria-label="How much">
+                        <select x-model="weighing.extra.unit" aria-label="Unit">
+                          <template x-for="u in weighing.extra.units" :key="u"><option :value="u" :selected="u === weighing.extra.unit" x-text="u"></option></template>
+                        </select>
+                      </div>
+                      <button class="btn btn-primary btn-block" @click="saveExtra()">Add it</button>
+                      <button class="btn btn-ghost btn-block" @click="weighing.extra = null">Cancel</button>
+                    </div>
+                  </template>
+                  <button class="btn btn-block" x-show="!weighing.edit && !weighing.extra" @click="newExtra()">Add an ingredient</button>
+
+                  <!-- What the changes did, each with the USDA food it was matched to. -->
+                  <div class="cook-changes" x-show="cookChanges.changes.length">
+                    <template x-for="c in cookChanges.changes" :key="c.kind + (c.i ?? c.id)">
+                      <button class="cook-change" @click="c.waiting === 'weight' ? null : openMatch(c)"
+                              :aria-label="`${c.name}: ${changeLine(c)}. Change the match`">
+                        <b x-text="`${c.kind === 'skipped' ? 'Skipped' : c.kind === 'added' ? 'Added' : 'Changed'} ${c.name}`"></b>
+                        <small x-text="changeLine(c)"></small>
+                      </button>
+                    </template>
+                    <small class="plan-hint" x-show="weighing.looking">Looking up…</small>
+                    <p class="notice notice-error" x-show="weighing.lookupError" x-text="weighing.lookupError"></p>
+                  </div>
+                </div>
+              </template>
+
+              <!-- Swapping the USDA food a change was matched to. -->
+              <template x-if="weighing.matching">
+                <div class="weigh-step">
+                  <span class="card-label" x-text="`What was ${weighing.matching.name}?`"></span>
+                  <div class="search">
+                    <input type="search" x-model="weighing.matching.term" @keydown.enter="searchMatch()" aria-label="Search USDA foods">
+                  </div>
+                  <button class="btn btn-block" @click="searchMatch()" :disabled="weighing.matching.busy">Search</button>
+                  <small class="plan-hint" x-show="weighing.matching.busy">Searching…</small>
+                  <p class="notice notice-error" x-show="weighing.matching.error" x-text="weighing.matching.error"></p>
+                  <div class="plan-swap-list">
+                    <template x-for="r in weighing.matching.results" :key="r.fdc_id ?? r.name">
+                      <button class="setting setting-text" @click="pickMatch(r)">
+                        <b x-text="r.name"></b>
+                        <small x-text="`${r.per100.calories} kcal, ${r.per100.protein_g ?? '–'} g protein per 100 g`"></small>
+                      </button>
+                    </template>
+                  </div>
+                  <button class="btn btn-ghost btn-block" @click="weighing.matching = null">Cancel</button>
+                </div>
+              </template>
+
               <!-- The pot: its empty weight comes off what the scale says. -->
-              <div class="weigh-step" x-show="weighRecipe && !potForm">
+              <div class="weigh-step" x-show="weighRecipe && !potForm && !weighing.matching">
                 <span class="card-label">Weighed in</span>
                 <div class="chips weigh-pots">
                   <template x-for="c in containers" :key="c.id">
@@ -2693,7 +2794,7 @@
               </template>
 
               <!-- What it works out to, as soon as there is enough to say. -->
-              <template x-if="weighRecipe && !potForm">
+              <template x-if="weighRecipe && !potForm && !weighing.matching">
                 <div class="weigh-step">
                   <section class="card weigh-result" x-show="!weighResult.missing.length">
                     <div class="readout-head">
@@ -2704,6 +2805,7 @@
                       <div class="plan-breakdown" x-text="weighResult.missing.length ? '' : [
                         `${weighResult.perPortion.calories?.toLocaleString()} kcal · ${weighResult.perPortion.protein_g ?? '–'} g protein each`,
                         `${weighResult.cooked.toLocaleString()} g cooked, ${weighResult.servingsMade} recipe servings`,
+                        cookChanges.changes.length ? 'with your changes' : 'as written',
                         `${weighResult.totalCalories.toLocaleString()} kcal in the pot`].join('\n')"></div>
                     </div>
                   </section>

@@ -1023,6 +1023,55 @@ grant select, insert, update on plates.containers to authenticated;
 grant select, insert, update, delete on plates.containers to service_role;
 create index if not exists containers_sync_idx on plates.containers (updated_at);
 
+-- ---- cooking a batch as it actually went (added 2026-12-03) -----------------------
+-- cook_runs is one cook of a recipe: how many times it was made, each line
+-- ticked off as it went in, skipped, or how much was used instead, and anything
+-- added that the recipe doesn't have. Kept as you go, so a cook can be left and
+-- picked up, and another app (the recipes app's cooking page) can fill in the
+-- same record. food_id is the batch it became, which finishes it.
+-- ingredient_nutrition is an ingredient's USDA figures per 100 g, looked up the
+-- first time a change needs them and kept, so each is looked up once.
+-- See docs/js/cook.js. Same household read/write rules as the tables above.
+create table if not exists plates.cook_runs (
+  id          uuid primary key,
+  owner_email text not null default auth.email(),
+  recipe_id   bigint not null,
+  times       numeric not null default 1 check (times > 0 and times <= 20),
+  lines       jsonb not null default '[]'::jsonb,
+  extras      jsonb not null default '[]'::jsonb,
+  food_id     uuid,
+  started_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  deleted_at  timestamptz
+);
+create table if not exists plates.ingredient_nutrition (
+  id             uuid primary key,
+  owner_email    text not null default auth.email(),
+  ingredient_key text not null,
+  fdc_id         text,
+  usda_name      text not null,
+  per100         jsonb not null,
+  updated_at     timestamptz not null default now(),
+  deleted_at     timestamptz
+);
+do $$
+declare t text;
+begin
+  foreach t in array array['cook_runs', 'ingredient_nutrition'] loop
+    execute format('alter table plates.%I enable row level security', t);
+    execute format('drop policy if exists %1$s_read   on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_write  on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_update on plates.%1$I', t);
+    execute format('create policy %1$s_read on plates.%1$I for select using (plates.can_read(owner_email))', t);
+    execute format('create policy %1$s_write on plates.%1$I for insert with check (plates.can_read(owner_email))', t);
+    execute format('create policy %1$s_update on plates.%1$I for update using (plates.can_read(owner_email)) with check (plates.can_read(owner_email))', t);
+    execute format('revoke all on plates.%I from anon, authenticated', t);
+    execute format('grant select, insert, update on plates.%I to authenticated', t);
+    execute format('grant select, insert, update, delete on plates.%I to service_role', t);
+    execute format('create index if not exists %1$s_sync_idx on plates.%1$I (updated_at)', t);
+  end loop;
+end $$;
+
 -- ---- keep reminding until checked off (added 2026-11-12) --------------------------
 -- A food or med reminder switched to persistent comes back every 15 minutes,
 -- uncapped, until checked off for the day — Taken for a med, Done for food — in

@@ -433,3 +433,59 @@ test('nutrientNumber still works where nutrientId is absent', () => {
   assert.equal(draft.saturated_fat_g, 3);
   assert.equal(draft.calcium_mg, 150);
 });
+
+// ---- ingredients (a cooked batch's changes) ---------------------------------------
+
+const top = (query, descriptions) =>
+  r.rankIngredients(descriptions.map((d) => sr(d)), query, 8).map((x) => x.food.description)[0];
+
+test('an ingredient\'s words, stripped of how it was cut, in USDA\'s spelling', () => {
+  assert.deepEqual(r.ingredientTerms('diced green chile'), { required: ['green', 'chili'], soft: [], search: 'green chili' });
+  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers'), { required: ['pepper', 'hot', 'chili', 'green'], soft: [], search: 'pepper hot chili green' });
+  assert.deepEqual(r.ingredientTerms('frozen corn'), { required: ['corn'], soft: ['frozen'], search: 'frozen corn' });
+  assert.deepEqual(r.ingredientTerms('boneless skinless chicken breasts'), { required: ['chicken', 'breast'], soft: [], search: 'chicken breast' });
+});
+
+test('the plain food beats a dish made from it', () => {
+  assert.equal(top('chicken breast', [
+    'Chicken breast tenders, breaded, uncooked',
+    'Chicken breast, roll, oven-roasted',
+    'Chicken breast, deli, rotisserie seasoned, sliced, prepackaged',
+    'Chicken, broilers or fryers, breast, meat only, raw',
+  ]), 'Chicken, broilers or fryers, breast, meat only, raw');
+  assert.equal(top('cottage cheese', [
+    'Cheese, cottage, with vegetables',
+    'Cheese, cottage, creamed, with fruit',
+    'Cheese, cottage, lowfat, 1% milkfat',
+  ]), 'Cheese, cottage, lowfat, 1% milkfat');
+  assert.equal(top('frozen corn', [
+    'Corn dogs, frozen, prepared',
+    'Corn grain, white',
+    'Corn, sweet, yellow, frozen, kernels cut off cob, boiled, drained, without salt',
+  ]), 'Corn, sweet, yellow, frozen, kernels cut off cob, boiled, drained, without salt', 'a long plain entry in the state asked for');
+  assert.equal(top('chicken breast', [
+    'Chicken, broilers or fryers, breast, meat and skin, raw',
+    'Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw',
+  ]), 'Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw', 'skinless unless skin is asked for');
+  assert.equal(top('chicken breast with skin', [
+    'Chicken, broilers or fryers, breast, meat and skin, raw',
+    'Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw',
+  ]), 'Chicken, broilers or fryers, breast, meat and skin, raw');
+  assert.equal(top('great northern bean', [
+    'Chili with beans, canned',
+    'Beans, great northern, mature seeds, canned',
+  ]), 'Beans, great northern, mature seeds, canned');
+});
+
+test('raw is preferred unless a state was asked for', () => {
+  const peppers = ['Peppers, hot chili, green, canned, pods, excluding seeds', 'Peppers, hot chili, green, raw'];
+  assert.equal(top('poblano pepper', [...peppers, 'Pepper, banana, raw']), 'Peppers, hot chili, green, raw');
+  assert.equal(top('canned green chile', ['Peppers, chili, green, canned', 'Peppers, hot chili, green, raw']), 'Peppers, chili, green, canned');
+});
+
+test('every word is needed; with none matching, the first word is let go', () => {
+  assert.equal(r.scoreIngredient({ required: ['banana', 'pepper'], soft: [] }, sr('Peppers, hot chili, green, raw')), 0);
+  assert.equal(top('smoked paprika', ['Spices, paprika']), 'Spices, paprika');
+  assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'unobtainium', 8), []);
+  assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'diced', 8), [], 'nothing left to look for');
+});

@@ -703,7 +703,7 @@ test('the plan tables are stored locally, synced, and the modules are precached'
     assert.ok(local.TABLES.includes(t), t);
     assert.match(sync, new RegExp(`'${t}',`));
   }
-  assert.match(await read('../docs/js/local.js'), /const DB_VERSION = 11;/);
+  assert.match(await read('../docs/js/local.js'), /const DB_VERSION = 12;/);
   const sw = await read('../docs/sw.js');
   assert.match(sw, /'\/js\/grocery\.js',/);
   assert.match(sw, /'\/js\/measures\.js',/);

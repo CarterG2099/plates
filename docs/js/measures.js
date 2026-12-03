@@ -351,6 +351,15 @@ export function gramsPer(key, unit, learned = []) {
   return unit === 'can' ? CAN_GRAMS : null;
 }
 
+/**
+ * `qty unit` of an ingredient in grams: {grams}, or {need: unit} naming the
+ * weight nobody knows yet, or {grams: null} with no amount at all.
+ */
+export function gramsOf(qty, unit, key, learned = []) {
+  const amount = amountOf(qty, unit);
+  return amount ? inGrams(amount, key, learned) : { grams: null };
+}
+
 /** An amount in grams, using the ingredient's weights where it isn't already one. */
 function inGrams(amount, key, learned) {
   if (amount.kind === 'g') return { grams: amount.value };

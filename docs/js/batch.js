@@ -49,9 +49,10 @@ export async function removeContainer(id) {
  * it was made (1.5 for one and a half), so the pot holds servings × times of
  * the recipe's per-serving figures. `full` is the pot weighed full, and the
  * container's empty weight comes off it; with no container, `full` is the food
- * alone (weighed with the scale zeroed on the pot).
+ * alone (weighed with the scale zeroed on the pot). `adjust` is each figure's
+ * difference from the recipe as written, from what changed while cooking.
  */
-export function workOut({ recipe, servings, times, full, container, portions }) {
+export function workOut({ recipe, servings, times, full, container, portions, adjust = {} }) {
   const made = Number(servings) * Number(times);
   const cooked = Number(full) - (container ? Number(container.grams) : 0);
   const count = Math.round(Number(portions));
@@ -64,17 +65,19 @@ export function workOut({ recipe, servings, times, full, container, portions }) 
   ].filter(Boolean);
   if (missing.length) return { missing };
 
-  // Each figure for the whole pot, then a portion's share of it. A figure the
-  // recipe never had stays unknown rather than becoming zero.
+  // Each figure for the whole pot, with what was changed while cooking (see
+  // cook.js), then a portion's share of it. A figure the recipe never had
+  // stays unknown rather than becoming zero, whatever the changes add.
+  const total = (m) => Math.max(0, Number(recipe[m]) * made + (Number(adjust[m]) || 0));
   const perPortion = {};
   for (const m of MACROS) {
     const v = recipe[m];
-    perPortion[m] = v == null || v === '' ? null : round((Number(v) * made) / count, 1);
+    perPortion[m] = v == null || v === '' ? null : round(total(m) / count, 1);
   }
   return {
     missing: [],
     servingsMade: round(made, 2),
-    totalCalories: round(Number(recipe.calories) * made),
+    totalCalories: round(total('calories')),
     cooked: round(cooked),
     portions: count,
     portionGrams: round(cooked / count),
@@ -91,7 +94,7 @@ export function batchLabel(date) {
  * Save the batch as a food. One serving is one portion, and the portion's
  * grams are its size, so the logger offers servings, grams and ounces alike.
  */
-export async function saveBatch({ recipe, result, email, date = new Date() }) {
+export async function saveBatch({ recipe, result, email, date = new Date(), changed = false }) {
   const food = await local.save('foods', {
     name: String(recipe.title ?? '').trim() || 'Batch',
     brand: batchLabel(date),
@@ -101,7 +104,7 @@ export async function saveBatch({ recipe, result, email, date = new Date() }) {
     serving_unit: 'serving',
     serving_size: result.portionGrams,
     serving_size_unit: 'g',
-    serving_text: `1 of ${result.portions} portions, ${result.portionGrams} g`,
+    serving_text: `1 of ${result.portions} portions, ${result.portionGrams} g${changed ? ', as cooked' : ''}`,
     ...result.perPortion,
   }, email);
   sync.nudge();

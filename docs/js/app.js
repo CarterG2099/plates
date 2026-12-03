@@ -28,6 +28,8 @@ import * as motion from './motion.js';
 import { backStack, topBackdrop } from './back.js';
 import { keyboardWatch } from './keyboard.js';
 import * as batch from './batch.js';
+import * as cook from './cook.js';
+import * as measures from './measures.js';
 import * as stats from './stats.js';
 import * as push from './push.js';
 import * as reminders from './reminders.js';
@@ -677,7 +679,7 @@ const raw = {
   goals: [], foods: [], log: [], combos: [], templates: [], weightLog: [], dayMarks: [],
   exercises: [], routines: [], routineExercises: [], sessions: [], sessionSets: [],
   progressPhotos: [],
-  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [], containers: [],
+  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [], containers: [], cookRuns: [], ingredientNutrition: [],
   messages: [], messageReactions: [],
   index: workout.buildIndex([], [], ''),
   prior: new Map(),
@@ -741,7 +743,7 @@ Alpine.store('data', {
   async refreshCore() {
     const [goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
       mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
-      messageRows, reactionRows] = await Promise.all([
+      cookRuns, ingredientNutrition, messageRows, reactionRows] = await Promise.all([
       local.all('goals'),
       local.all('foods'),
       local.all('food_log'),
@@ -756,13 +758,15 @@ Alpine.store('data', {
       local.all('walmart_products'),
       local.all('ingredient_measures'),
       local.all('containers'),
+      local.all('cook_runs'),
+      local.all('ingredient_nutrition'),
       local.all('messages'),
       local.all('message_reactions'),
     ]);
 
     Object.assign(raw, { goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
       mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
-      messages: messageRows, messageReactions: reactionRows });
+      cookRuns, ingredientNutrition, messages: messageRows, messageReactions: reactionRows });
     this.ready = true;
     this.version++;
   },
@@ -5174,6 +5178,7 @@ Alpine.data('planPage', () => ({
     this.weighing = {
       recipeId: null, term: '', servings: null, times: 1,
       containerId: null, full: '', portions: null, error: '', saving: false,
+      runId: null, edit: null, extra: null, matching: null, looking: false, lookupError: '',
     };
   },
 
@@ -5192,10 +5197,17 @@ Alpine.data('planPage', () => ({
     return planned.length ? planned : this.recipeList.slice(0, 12);
   },
 
+  /**
+   * A cook of this recipe already under way, here or from the recipes app,
+   * is picked up where it was left.
+   */
   pickWeighRecipe(recipe) {
     const w = this.weighing;
     w.recipeId = recipe.id;
     w.term = '';
+    const run = cook.openRunFor(recipe.id, snapshot().cookRuns);
+    w.runId = run?.id ?? null;
+    if (run) w.times = Number(run.times) || 1;
     w.servings = grocery.recipeYield(recipe);
     w.portions = w.servings ? Math.round(w.servings * w.times) : null;
   },
@@ -5205,6 +5217,148 @@ Alpine.data('planPage', () => ({
     const w = this.weighing;
     w.times = Math.max(0.5, Math.min(10, (Number(w.times) || 1) + by));
     if (w.servings) w.portions = Math.round(w.servings * w.times);
+    if (w.runId) this.writeRun({ ...this.cookRun, times: w.times });
+  },
+
+  // ---- what went in: the recipe's lines, ticked off and corrected while cooking ----
+
+  /** This cook's record, or a blank one until something is ticked or changed. */
+  get cookRun() {
+    const w = this.weighing;
+    const saved = w?.runId ? snapshot().cookRuns.find((r) => r.id === w.runId) : null;
+    return saved ?? { recipe_id: w?.recipeId, times: w?.times ?? 1, lines: [], extras: [] };
+  },
+
+  get cookLines() {
+    return this.weighRecipe ? cook.linesOf(this.weighRecipe, this.weighing.times, this.cookRun) : [];
+  },
+
+  get cookChanges() {
+    const data = snapshot();
+    return cook.changesOf(this.cookLines, this.cookRun.extras, data.ingredientNutrition, data.ingredientMeasures);
+  },
+
+  /** "7 oz instead", "Skipped", or nothing for a line cooked as written. */
+  cookTag(line) {
+    if (line.status === 'skipped') return 'Skipped';
+    if (line.status === 'changed') return `${cook.amountText(line.used.qty, line.used.unit, '')} used`;
+    return '';
+  },
+
+  /** What a change does to the pot, once it's known. */
+  changeLine(change) {
+    if (change.waiting === 'weight') return 'Needs its weight';
+    if (change.waiting === 'nutrition') return 'Looking up its nutrition…';
+    const kcal = change.calories > 0 ? `+${change.calories}` : String(change.calories);
+    return `${kcal} kcal · ${change.match}`;
+  },
+
+  async writeRun(next) {
+    const row = await cook.saveRun({ ...next, recipe_id: this.weighing.recipeId, times: this.weighing.times }, this.email);
+    this.weighing.runId = row.id;
+    await Alpine.store('data').refreshCore();
+    return row;
+  },
+
+  toggleCookLine(line) {
+    return this.writeRun(cook.withLine(this.cookRun, line.i, { done: !line.done }));
+  },
+
+  editCookLine(line) {
+    this.weighing.extra = null;
+    this.weighing.edit = {
+      i: line.i,
+      name: line.name,
+      qty: line.used?.qty ?? (line.qty == null ? '' : Math.round(line.qty * 100) / 100),
+      unit: line.used?.unit ?? line.unit ?? 'g',
+      units: cook.unitsFor(line.unit),
+    };
+  },
+
+  /** As written, skipped, or what you used instead; any of them ticks the line off. */
+  async saveCookLine(status) {
+    const e = this.weighing.edit;
+    const fields = status === 'changed'
+      ? { status, qty: Number(e.qty), unit: e.unit, done: true }
+      : { status, qty: null, unit: null, done: true };
+    if (status === 'changed' && (String(e.qty).trim() === '' || !(fields.qty >= 0))) return;
+    this.weighing.edit = null;
+    await this.writeRun(cook.withLine(this.cookRun, e.i, fields));
+    await this.fillCook();
+  },
+
+  newExtra() {
+    this.weighing.edit = null;
+    this.weighing.extra = { name: '', qty: '', unit: 'g', units: cook.UNITS };
+  },
+
+  async saveExtra() {
+    const x = this.weighing.extra;
+    if (!x.name.trim() || !(Number(x.qty) > 0)) return;
+    this.weighing.extra = null;
+    const extras = [...(this.cookRun.extras ?? []), { id: crypto.randomUUID(), name: x.name.trim(), qty: Number(x.qty), unit: x.unit }];
+    await this.writeRun({ ...this.cookRun, extras });
+    await this.fillCook();
+  },
+
+  async removeExtra(id) {
+    await this.writeRun({ ...this.cookRun, extras: this.cookRun.extras.filter((x) => x.id !== id) });
+  },
+
+  /**
+   * Look up what the changes need: a weight for a unit nobody has weighed
+   * (Gemini, as the shopping list does) and an ingredient's nutrition (USDA).
+   * Both are remembered, so each is asked once.
+   */
+  async fillCook() {
+    const w = this.weighing;
+    if (!w || w.looking) return;
+    w.looking = true;
+    w.lookupError = '';
+    try {
+      const data = snapshot();
+      const { needWeights } = this.cookChanges;
+      if (needWeights.length) {
+        await grocery.learnMeasures(needWeights.filter((n) => measures.LEARNABLE.includes(n.unit)), this.email, data.ingredientMeasures);
+        await Alpine.store('data').refreshCore();
+      }
+      const missed = await cook.learnNutrition(this.cookChanges.needNutrition, this.email, snapshot().ingredientNutrition);
+      await Alpine.store('data').refreshCore();
+      if (missed.length) w.lookupError = `No nutrition found for ${missed.join(', ')}. Tap it to search another name.`;
+    } catch (e) {
+      w.lookupError = `Couldn't look that up: ${e.message ?? e}. Tap a change to try again.`;
+    } finally {
+      w.looking = false;
+    }
+  },
+
+  /** USDA's other matches for an ingredient, to swap the one it took. */
+  async openMatch(change) {
+    const w = this.weighing;
+    const key = change.name.toLowerCase().trim();
+    w.matching = { key, name: change.name, term: change.name, results: [], busy: true, error: '' };
+    await this.searchMatch();
+  },
+
+  async searchMatch() {
+    const m = this.weighing.matching;
+    m.busy = true;
+    m.error = '';
+    try {
+      m.results = await cook.lookUp(m.term);
+      if (!m.results.length) m.error = 'Nothing found. Try a plainer name.';
+    } catch (e) {
+      m.error = e.message ?? String(e);
+    } finally {
+      m.busy = false;
+    }
+  },
+
+  async pickMatch(result) {
+    const m = this.weighing.matching;
+    await cook.rememberNutrition(m.key, result, this.email, snapshot().ingredientNutrition);
+    await Alpine.store('data').refreshCore();
+    this.weighing.matching = null;
   },
 
   stepPortions(by) {
@@ -5224,6 +5378,7 @@ Alpine.data('planPage', () => ({
     return batch.workOut({
       recipe: this.weighRecipe, servings: w.servings, times: w.times,
       full: w.full, container: this.weighContainer, portions: w.portions,
+      adjust: this.weighRecipe ? this.cookChanges.adjust : {},
     });
   },
 
@@ -5234,7 +5389,15 @@ Alpine.data('planPage', () => ({
     w.saving = true;
     try {
       const recipe = this.weighRecipe;
-      await batch.saveBatch({ recipe, result, email: this.email });
+      const changes = this.cookChanges;
+      if (changes.changes.some((c) => c.waiting)) {
+        w.error = 'Some changes are still being worked out. Wait for them, or set them back to as written.';
+        w.saving = false;
+        return;
+      }
+      const saved = await batch.saveBatch({ recipe, result, email: this.email, changed: changes.changes.length > 0 });
+      // The cook is finished: it has its batch, and isn't picked up again.
+      if (w.runId) await cook.saveRun({ ...this.cookRun, food_id: saved.id }, this.email);
       await Alpine.store('data').refreshCore();
       this.closeWeigh();
       Alpine.store('ui').flash(`${recipe.title}: ${result.portionGrams} g a portion. Log it from food search.`);

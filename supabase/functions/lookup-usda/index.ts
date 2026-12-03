@@ -15,7 +15,10 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   type UsdaFood,
   normaliseUpc,
+  ingredientTerms,
+  per100g,
   rankFoods,
+  rankIngredients,
   toDraft,
   unmatchedTerms,
 } from "./ranking.ts";
@@ -65,6 +68,10 @@ const DATA_TYPES = "Branded,SR Legacy,Foundation";
 // peanut butter was not even in the fetched set.
 const PAGE_SIZE = 200;
 const RETURN_LIMIT = 10;
+// What a cooked batch's ingredients are matched against: reference foods, not
+// a particular brand off a shelf.
+const INGREDIENT_TYPES = "Foundation,SR Legacy";
+const INGREDIENT_LIMIT = 8;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -85,11 +92,12 @@ async function fetchFoods(
   query: string,
   apiKey: string,
   requireAllWords: boolean,
+  dataTypes = DATA_TYPES,
 ): Promise<FetchResult> {
   const url = new URL(SEARCH_URL);
   url.searchParams.set("api_key", apiKey);
   url.searchParams.set("query", query);
-  url.searchParams.set("dataType", DATA_TYPES);
+  url.searchParams.set("dataType", dataTypes);
   url.searchParams.set("pageSize", String(PAGE_SIZE));
   if (requireAllWords) url.searchParams.set("requireAllWords", "true");
 
@@ -205,14 +213,38 @@ Deno.serve(async (req) => {
 
   let query = "";
   let barcode = "";
+  let mode = "";
   try {
     const body = await req.json();
     query = String(body?.query ?? "").trim();
     barcode = String(body?.barcode ?? "").trim();
+    mode = String(body?.mode ?? "");
   } catch {
     return json({ error: "Expected a JSON body with a query or barcode." }, 400);
   }
   if (!query && !barcode) return json({ error: "Nothing to search for." }, 400);
+
+  // An ingredient that went into a batch: generic reference foods only (no
+  // brands, no Open Food Facts), per 100 g, for the client to scale by the
+  // grams it worked out. The batch sheet shows the match it took and offers
+  // the rest.
+  if (mode === "ingredient") {
+    // Asked in USDA's words ("diced green chile" as green chili), both ways
+    // round as the product search is, and ranked as an ingredient.
+    const { search } = ingredientTerms(query);
+    const passes = await Promise.all([
+      fetchFoods(search || query, apiKey, false, INGREDIENT_TYPES),
+      ...(search.includes(" ") ? [fetchFoods(search, apiKey, true, INGREDIENT_TYPES)] : []),
+    ]);
+    if (passes.every((r) => "error" in r)) return json({ error: (passes[0] as { error: string }).error }, 502);
+    const byId = new Map<number | string, UsdaFood>();
+    for (const result of passes.slice().reverse()) {
+      if ("error" in result) continue;
+      for (const food of result.foods) byId.set(food.fdcId ?? food.description ?? "", food);
+    }
+    const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
+    return json({ query, results: ranked.map(({ food }) => per100g(food)).filter((r) => r.per100.calories != null) });
+  }
 
   const term = barcode || query;
   const multiWord = !barcode && term.split(/\s+/).filter(Boolean).length > 1;
