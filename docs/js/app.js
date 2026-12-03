@@ -3428,6 +3428,7 @@ Alpine.data('trainPage', () => ({
   picker: false,
   pickerTerm: '',
   replacing: null,  // the group whose exercise is being swapped out; null = adding
+  supersetting: null, // the card "Superset with…" opened the picker for
 
   // A workout in progress otherwise fills the tab, so there is no way to look at
   // a routine or last week's numbers without finishing or discarding it. Folded
@@ -3937,6 +3938,7 @@ Alpine.data('trainPage', () => ({
     this.creating = null;
 
     if (this.replacing) return this.applyReplace(exercise);
+    if (this.supersetting) return this.applySuperset(exercise);
     this.pickerTerm = name;
     if (!this.isPicked(exercise)) this.togglePick(exercise);
     Alpine.store('ui').flash(`Made ${name}`);
@@ -3979,6 +3981,7 @@ Alpine.data('trainPage', () => ({
     this.picker = false;
     this.creating = null;
     this.replacing = null;
+    this.supersetting = null;
     this.picked = [];
     this.pickerTerm = '';
     this.pickerGroup = null;
@@ -4216,24 +4219,53 @@ Alpine.data('trainPage', () => ({
     Alpine.store('ui').flash(`Removed ${group.name} · ${count} sets`);
   },
 
-  /** The card after this one in the menu, if any: what "Superset with" would join. */
-  get exMenuNext() {
-    const i = this.exMenuIndex;
-    return i === -1 ? null : this.groups[i + 1] ?? null;
-  },
+  count(n, singular, plural) { return stats.count(n, singular, plural); },
 
   get exMenuInSuperset() {
     return Boolean(this.exMenu && this.groups.find((g) => g.key === this.exMenu.key)?.superset);
   },
 
-  /** This card and the next, back to back with rest after both. */
-  async supersetNextFromMenu() {
+  /**
+   * "Superset with…" opens the picker for one exercise to join this card's
+   * superset: the workout's own cards first, then the whole library.
+   */
+  openSupersetPicker() {
     const group = this.exMenu;
     this.closeExMenu();
-    const link = workout.supersetWithNext(this.groups, group.key);
-    if (!link) return;
-    for (const member of link.members) await workout.setSupersetOf(member, link.id);
+    this.openPicker();
+    this.supersetting = group;
+  },
+
+  /** The workout's other cards, not already in this one's superset, matching the search. */
+  get supersetCandidates() {
+    if (!this.supersetting) return [];
+    const groups = this.groups;
+    const term = this.pickerTerm.trim().toLowerCase();
+    return groups.filter((g) => workout.supersetJoin(groups, this.supersetting.key, g.key)
+      && (!term || g.name.toLowerCase().includes(term)));
+  },
+
+  /**
+   * Join a card, or a library exercise, to the superset. A library exercise
+   * already in the workout joins as its card; a new one is added first. Either
+   * way it moves to just after the round.
+   */
+  async applySuperset(choice) {
+    const group = this.supersetting;
+    let key = choice.key ?? choice.id ?? choice.name;
+    if (!this.groups.some((g) => g.key === key)) {
+      await this.addExercises([choice]);
+      key = choice.id ?? choice.name;
+    }
+    this.closePicker();
     await Alpine.store('data').refreshTraining();
+
+    const join = workout.supersetJoin(this.groups, group.key, key);
+    if (!join) return;
+    for (const member of join.members) await workout.setSupersetOf(member, join.id);
+    await workout.reindexSets(join.order.flatMap((g) => g.sets));
+    await Alpine.store('data').refreshTraining();
+    Alpine.store('ui').flash(`${group.name} + ${join.members.at(-1).name}`);
   },
 
   async leaveSupersetFromMenu() {

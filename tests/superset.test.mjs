@@ -150,26 +150,82 @@ test('the next set is brought into view', async () => {
   assert.equal(seen.length, 1);
 });
 
-test('the card menu joins a card to the next and takes it back out', async () => {
-  const { train } = await workoutOf([['Front Raise', 2], ['Lateral Raise', 2], ['Curl', 1]]);
+test('joining moves the other item to just after the round', () => {
+  const keys = (j) => j.order.map((i) => i.key);
+  const pair = workout.supersetJoin([item('a'), item('b'), item('c')], 'a', 'c');
+  assert.match(pair.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(pair.members.map((m) => m.key), ['a', 'c']);
+  assert.deepEqual(keys(pair), ['a', 'c', 'b']);
+
+  const third = workout.supersetJoin([item('d'), item('a', 's'), item('b', 's'), item('c')], 'a', 'd');
+  assert.equal(third.id, 's', 'a superset keeps its id');
+  assert.deepEqual(keys(third), ['a', 'b', 'd', 'c'], 'after the last of the round, not after the card');
+  assert.deepEqual(third.members.map((m) => m.key), ['a', 'b', 'd']);
+
+  const stale = workout.supersetJoin([item('a', 'old'), item('b'), item('c', 'old')], 'a', 'b');
+  assert.notEqual(stale.id, 'old', 'a lone card\'s leftover id is not reused');
+
+  assert.equal(workout.supersetJoin([item('a', 's'), item('b', 's')], 'a', 'b'), null, 'already in it');
+  assert.equal(workout.supersetJoin([item('a'), item('b')], 'a', 'zz'), null);
+});
+
+test('Superset with… offers the workout\'s other cards, and a tap joins one and moves it up', async () => {
+  const { train } = await workoutOf([['Front Raise', 2], ['Curl', 1], ['Lateral Raise', 2]]);
   train.openExMenu(train.groups[0]);
-  assert.equal(train.exMenuNext.name, 'Lateral Raise');
-  assert.equal(train.exMenuInSuperset, false);
-  await train.supersetNextFromMenu();
-  assert.deepEqual(train.groups.map((g) => g.superset), ['first', 'last', null]);
+  train.openSupersetPicker();
+  assert.equal(train.picker, true);
+  assert.equal(train.supersetting.name, 'Front Raise');
+  assert.deepEqual(train.supersetCandidates.map((g) => g.name), ['Curl', 'Lateral Raise'], 'not itself');
+  train.pickerTerm = 'lat';
+  assert.deepEqual(train.supersetCandidates.map((g) => g.name), ['Lateral Raise'], 'the search narrows them');
+
+  await train.applySuperset(train.supersetCandidates[0]);
+  assert.equal(train.picker, false);
+  assert.equal(train.supersetting, null);
+  assert.deepEqual(train.groups.map((g) => [g.name, g.superset]),
+    [['Front Raise', 'first'], ['Lateral Raise', 'last'], ['Curl', null]]);
   const id = train.groups[0].supersetId;
   assert.ok(train.sets.filter((s) => s.exercise_name !== 'Curl').every((s) => s.superset_id === id), 'every set of both');
 
-  const queued = (await local.outbox()).length;
   train.openExMenu(train.groups[1]);
-  await train.supersetNextFromMenu();
-  assert.deepEqual(train.groups.map((g) => g.superset), ['first', 'middle', 'last'], 'a third joins');
-  assert.equal((await local.outbox()).length - queued, 1, 'only the new card\'s one set is written');
+  train.openSupersetPicker();
+  assert.deepEqual(train.supersetCandidates.map((g) => g.name), ['Curl'], 'the round is not offered to itself');
 
   train.openExMenu(train.groups[1]);
   assert.equal(train.exMenuInSuperset, true);
   await train.leaveSupersetFromMenu();
-  assert.deepEqual(train.groups.map((g) => g.superset), [null, null, null], 'out of the middle leaves the ends alone');
+  assert.deepEqual(train.groups.map((g) => g.superset), [null, null, null]);
+  await settle();
+});
+
+test('an exercise from the search is added to the workout straight into the superset', async () => {
+  const { train } = await workoutOf([['Front Raise', 2], ['Curl', 1]]);
+  train.openExMenu(train.groups[0]);
+  train.openSupersetPicker();
+  await train.applySuperset({ id: null, name: 'T Raise' });
+  assert.deepEqual(train.groups.map((g) => [g.name, g.superset]),
+    [['Front Raise', 'first'], ['T Raise', 'last'], ['Curl', null]]);
+  assert.equal(train.groups[1].sets.length, workout.DEFAULT_SETS);
+  assert.deepEqual(train.sets.map((s) => s.set_index), [...train.sets.keys()], 'numbered in the new order');
+
+  // A search result already in the workout joins as its card, not a second one.
+  train.openExMenu(train.groups[0]);
+  train.openSupersetPicker();
+  await train.applySuperset({ id: null, name: 'Curl' });
+  assert.deepEqual(train.groups.map((g) => [g.name, g.sets.length, g.superset]),
+    [['Front Raise', 2, 'first'], ['T Raise', workout.DEFAULT_SETS, 'middle'], ['Curl', 1, 'last']]);
+  await settle();
+});
+
+test('an exercise made from the picker while supersetting joins the superset', async () => {
+  const { train } = await workoutOf([['Front Raise', 1]]);
+  train.openExMenu(train.groups[0]);
+  train.openSupersetPicker();
+  train.pickerTerm = 'Y Raise';
+  train.startCreateExercise();
+  train.creating.muscle = 'shoulders';
+  await train.saveCreatedExercise();
+  assert.deepEqual(train.groups.map((g) => [g.name, g.superset]), [['Front Raise', 'first'], ['Y Raise', 'last']]);
   await settle();
 });
 
@@ -318,7 +374,10 @@ test('a superset shows as one block, its menu items, the routine link and the cr
   assert.match(html, /'is-superset': group\.superset,\s*\[`superset-\$\{group\.superset\}`\]: group\.superset/);
   assert.match(html, /<div class="superset-label" x-show="group\.superset === 'first'"/);
   assert.match(html, /:data-set="set\.id"/);
-  assert.match(html, /@click="supersetNextFromMenu\(\)"/);
+  assert.match(html, /@click="openSupersetPicker\(\)">Superset with…<\/button>/);
+  assert.match(html, /x-for="g in supersetCandidates"[\s\S]*?@click="applySuperset\(g\)"/);
+  assert.match(html, /@click="replacing \? applyReplace\(e\) : supersetting \? applySuperset\(e\) : togglePick\(e\)"/);
+  assert.match(html, /x-show="!replacing && !supersetting"\s*:disabled="!picked\.length"/);
   assert.match(html, /@click="leaveSupersetFromMenu\(\)">Remove from superset<\/button>/);
   assert.match(html, /@click="toggleRoutineSuperset\(row\)"/);
   assert.match(html, /@click="startCreateExercise\(\)"/);

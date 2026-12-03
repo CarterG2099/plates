@@ -1923,8 +1923,7 @@
               <button class="btn btn-block" @click="replaceFromMenu()">Replace exercise</button>
               <button class="btn btn-block" @click="addWarmupFromMenu()">Add warm-up set</button>
               <button class="btn btn-block" @click="duplicateFromMenu()">Duplicate exercise</button>
-              <button class="btn btn-block" x-show="exMenuNext && !(exMenuInSuperset && groups[exMenuIndex].superset !== 'last')"
-                      @click="supersetNextFromMenu()" x-text="`Superset with ${exMenuNext?.name ?? 'next'}`"></button>
+              <button class="btn btn-block" @click="openSupersetPicker()">Superset with…</button>
               <button class="btn btn-block" x-show="exMenuInSuperset" @click="leaveSupersetFromMenu()">Remove from superset</button>
 
               <div class="btn-row">
@@ -1953,6 +1952,8 @@
               <div class="grabber"></div>
               <div class="card-label" x-show="replacing"
                    x-text="replacing && `Replace ${replacing.name} with…`"></div>
+              <div class="card-label" x-show="supersetting" x-cloak
+                   x-text="supersetting && `Superset ${supersetting.name} with…`"></div>
               <div class="search">
                 <svg class="icon icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
                 <input type="search" placeholder="Search exercises…" x-model="pickerTerm" autocomplete="off">
@@ -1986,6 +1987,26 @@
                 </div>
               </div>
 
+              <!-- Supersetting: the workout's own exercises first, one tap each;
+                   the library below joins the same way. -->
+              <template x-if="supersetCandidates.length">
+                <div>
+                  <div class="card-label">In this workout</div>
+                  <div class="rows">
+                    <template x-for="g in supersetCandidates" :key="g.key">
+                      <button class="row" @click="applySuperset(g)">
+                        <span class="thumb" x-html="muscleMap(g.exerciseId, g.name)"></span>
+                        <div class="row-text">
+                          <b x-text="g.name"></b>
+                          <small x-text="count(g.sets.length, 'set')"></small>
+                        </div>
+                        <span class="tap"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
+                      </button>
+                    </template>
+                  </div>
+                  <div class="card-label">All exercises</div>
+                </div>
+              </template>
               <p class="empty" x-show="!library.length" style="padding: var(--space-4) 0">
                 Nothing matches those filters.
               </p>
@@ -1994,16 +2015,16 @@
                      the button below adds them all to whatever opened this. -->
                 <template x-for="e in library.slice(0, 40)" :key="e.id">
                   <button class="row" :class="isPicked(e) && 'is-picked'"
-                          :aria-pressed="replacing ? null : String(isPicked(e))"
-                          @click="replacing ? applyReplace(e) : togglePick(e)">
+                          :aria-pressed="replacing || supersetting ? null : String(isPicked(e))"
+                          @click="replacing ? applyReplace(e) : supersetting ? applySuperset(e) : togglePick(e)">
                     <!-- loading="lazy": nothing downloads until it scrolls in -->
                     <span class="thumb" x-html="muscleMap(e.id, e.name)"></span>
                     <div class="row-text">
                       <b x-text="e.name"></b>
                       <small x-text="[e.primary_muscle, e.equipment].filter(Boolean).join(' · ')"></small>
                     </div>
-                    <span class="tap" x-show="replacing"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
-                    <span class="pick-box" x-show="!replacing" aria-hidden="true"
+                    <span class="tap" x-show="replacing || supersetting"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
+                    <span class="pick-box" x-show="!replacing && !supersetting" aria-hidden="true"
                           x-text="isPicked(e) ? '✓' : ''"></span>
                   </button>
                 </template>
@@ -2011,7 +2032,7 @@
               <p class="empty" x-show="!library.length">Nothing matches that.</p>
               <button class="btn btn-block" x-show="pickerTerm.trim()" @click="startCreateExercise()"
                       x-text="`Create “${pickerTerm.trim()}”`"></button>
-              <button class="btn btn-primary btn-block" x-show="!replacing"
+              <button class="btn btn-primary btn-block" x-show="!replacing && !supersetting"
                       :disabled="!picked.length" @click="addPicked()" x-text="pickedLabel"></button>
               <button class="btn btn-ghost btn-block" @click="closePicker()">Cancel</button>
             </div>

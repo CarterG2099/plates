@@ -114,11 +114,11 @@ const html = await readFile(fileURLToPath(new URL('../docs/index.html', import.m
 const picker = html.slice(html.indexOf('<template x-if="picker">'), html.indexOf('<!-- Overflow menu'));
 
 test('a row ticks when adding and still replaces in one tap', () => {
-  assert.match(picker, /@click="replacing \? applyReplace\(e\) : togglePick\(e\)"/);
-  assert.match(picker, /:aria-pressed="replacing \? null : String\(isPicked\(e\)\)"/);
+  assert.match(picker, /@click="replacing \? applyReplace\(e\) : supersetting \? applySuperset\(e\) : togglePick\(e\)"/);
+  assert.match(picker, /:aria-pressed="replacing \|\| supersetting \? null : String\(isPicked\(e\)\)"/);
   assert.match(picker, /:class="isPicked\(e\) && 'is-picked'"/);
 });
 
 test('one button adds them, hidden while replacing, and Cancel stays a direct child for the keyboard rule', () => {
-  assert.match(picker, /<button class="btn btn-primary btn-block" x-show="!replacing"\s+:disabled="!picked\.length" @click="addPicked\(\)" x-text="pickedLabel"><\/button>\s*<button class="btn btn-ghost btn-block" @click="closePicker\(\)">Cancel<\/button>\s*<\/div>\s*<\/div>/);
+  assert.match(picker, /<button class="btn btn-primary btn-block" x-show="!replacing && !supersetting"\s+:disabled="!picked\.length" @click="addPicked\(\)" x-text="pickedLabel"><\/button>\s*<button class="btn btn-ghost btn-block" @click="closePicker\(\)">Cancel<\/button>\s*<\/div>\s*<\/div>/);
 });

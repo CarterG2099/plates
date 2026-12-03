@@ -182,6 +182,26 @@ export function supersetWithNext(items, key) {
 }
 
 /**
+ * Join another item to this one's superset, moving it to just after the run
+ * so the round is done in one go. Returns { id, members, order } — order is the
+ * whole list as it should now stand — or null when the target is already in
+ * it. A pair starts a new id: a lone item's leftover id may still be shared
+ * with a card somewhere else in the list.
+ */
+export function supersetJoin(items, key, targetKey) {
+  const i = items.findIndex((item) => item.key === key);
+  const target = items.find((item) => item.key === targetKey);
+  if (i === -1 || !target) return null;
+  const run = runAt(items, i);
+  if (run.includes(target)) return null;
+  const id = run.length > 1 ? items[i].supersetId : crypto.randomUUID();
+  const rest = items.filter((item) => item !== target);
+  const end = rest.indexOf(run[run.length - 1]);
+  const order = [...rest.slice(0, end + 1), target, ...rest.slice(end + 1)];
+  return { id, members: [...run, target], order };
+}
+
+/**
  * Take an item out of its superset. Returns the items to clear: it, and anyone
  * left on their own by it going — a pair split is no superset at all.
  */
