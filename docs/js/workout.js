@@ -1534,6 +1534,16 @@ export const PLATE_COLOURS = {
   2.5: '#AEB8C6',
 };
 
+/** Drawn plates: height as a share of the tallest, and thickness in px. */
+export const PLATE_SHAPE = {
+  45: [100, 16],
+  35: [88, 14],
+  25: [74, 12],
+  10: [54, 10],
+  5: [42, 8],
+  2.5: [34, 7],
+};
+
 // ---- personal records ------------------------------------------------------
 
 /**

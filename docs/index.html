@@ -1923,22 +1923,7 @@
               <div class="grabber"></div>
               <div class="card-label" x-text="exMenu.name"></div>
 
-              <!-- Null-safe: closing runs these once more after exMenu clears. -->
-              <div class="plate-calc">
-                <div class="field">
-                  <label for="plate-calc">Plate calculator</label>
-                  <input id="plate-calc" type="number" inputmode="decimal" step="any"
-                         placeholder="Total lb" x-model="plateCalcLb">
-                </div>
-                <small x-text="plateCalc?.text"></small>
-                <div class="loadout" x-show="plateCalc?.plates.length">
-                  <template x-for="(p, pi) in plateCalc?.plates ?? []" :key="pi">
-                    <b :style="`background: ${plateColour(p.size)}`"
-                       x-text="p.count > 1 ? `${p.size}×${p.count}` : p.size"></b>
-                  </template>
-                </div>
-              </div>
-
+              <button class="btn btn-block" @click="plateCalcFromMenu()">Plate calculator</button>
               <button class="btn btn-block" @click="replaceFromMenu()">Replace exercise</button>
               <button class="btn btn-block" @click="addWarmupFromMenu()">Add warm-up set</button>
               <button class="btn btn-block" @click="duplicateFromMenu()">Duplicate exercise</button>
@@ -1955,6 +1940,57 @@
 
               <button class="btn btn-danger btn-block" @click="removeFromMenu()">Remove exercise</button>
               <button class="btn btn-ghost btn-block" @click="closeExMenu()">Cancel</button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Plate calculator ------------------------------------------------- -->
+        <!-- The bar drawn with what goes on it, both sides, in the plates' own
+             colours. Null-safe: closing runs these once more after it clears. -->
+        <template x-if="plateCalcFor">
+          <div class="sheet-backdrop" @click.self="closePlateCalc()">
+            <div class="sheet plate-calc" x-init="$swipe($el, () =&gt; { closePlateCalc() })">
+              <div class="grabber"></div>
+              <div class="card-label" x-text="plateCalcFor?.name"></div>
+
+              <div class="pc-total">
+                <button class="tap" @click="stepPlateCalc(-1)" aria-label="5 lb less"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <label class="pc-input">
+                  <input id="plate-calc" type="number" inputmode="decimal" step="any" placeholder="0"
+                         x-model="plateCalcLb" aria-label="Total weight in lb">
+                  <span>lb</span>
+                </label>
+                <button class="tap" @click="stepPlateCalc(1)" aria-label="5 lb more"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+
+              <!-- One stack drawn twice: the left side runs row-reverse, so on
+                   both the heaviest plate sits against the bar. -->
+              <div class="pc-bar" role="img" :aria-label="plateCalc?.text">
+                <div class="pc-side is-left">
+                  <template x-for="(size, pi) in plateCalc?.stack ?? []" :key="`l${pi}-${size}`">
+                    <span class="pc-plate" :style="plateStyle(size)"></span>
+                  </template>
+                </div>
+                <div class="pc-shaft"><span x-text="plateCalc?.shaft"></span></div>
+                <div class="pc-side">
+                  <template x-for="(size, pi) in plateCalc?.stack ?? []" :key="`r${pi}-${size}`">
+                    <span class="pc-plate" :style="plateStyle(size)"></span>
+                  </template>
+                </div>
+              </div>
+
+              <div class="pc-per-side" x-show="plateCalc?.perSide != null">
+                <b x-text="plateCalc?.perSide"></b> lb a side
+              </div>
+              <p class="pc-note" x-text="plateCalc?.note"></p>
+              <div class="loadout pc-legend" x-show="plateCalc?.plates.length">
+                <template x-for="(p, pi) in plateCalc?.plates ?? []" :key="pi">
+                  <b :style="`background: ${plateColour(p.size)}`"
+                     x-text="p.count > 1 ? `${p.size}×${p.count}` : p.size"></b>
+                </template>
+              </div>
+
+              <button class="btn btn-primary btn-block" @click="closePlateCalc()">Done</button>
             </div>
           </div>
         </template>

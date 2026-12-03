@@ -747,9 +747,134 @@ button.nf-tap:active { background: var(--color-hover); }
    screen. The input is told to fill its field rather than size to itself. */
 .field { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 
-/* The card menu's plate calculator: the field, what it took off, the plates. */
-.plate-calc { display: flex; flex-direction: column; gap: var(--space-1); }
-.plate-calc small { color: var(--color-text-muted); }
+/* ---- plate calculator ------------------------------------------------------ */
+/* Its own sheet: a big total between steppers, the bar drawn loaded, and the
+   per-side figure under it. */
+.plate-calc .card-label { text-align: center; }
+
+.pc-total {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+}
+.pc-input {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-lg);
+}
+.pc-input input {
+  width: 4.5em;
+  padding: var(--space-1) 0;
+  border: 0;
+  border-bottom: 2px solid var(--color-border);
+  border-radius: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: var(--text-3xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.pc-input input:focus { outline: none; border-bottom-color: var(--color-primary); }
+
+/* The bar: the shaft in the middle carrying what it weighs, a sleeve out each
+   side, and the plates on the sleeves, heaviest against the collar. */
+.pc-bar {
+  display: flex;
+  align-items: center;
+  height: 132px;
+  margin: var(--space-2) 0;
+}
+.pc-side {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  min-width: 0;
+  padding-left: 6px;
+}
+.pc-side.is-left { flex-direction: row-reverse; padding: 0 6px 0 0; }
+/* The sleeve, under the plates. */
+.pc-side::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 5px) 0 auto;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--color-text-dim);
+}
+/* The collar, against the shaft. */
+.pc-side::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 14px);
+  left: 0;
+  width: 6px;
+  height: 28px;
+  border-radius: 2px;
+  background: var(--color-text-muted);
+}
+.pc-side.is-left::after { left: auto; right: 0; }
+
+.pc-plate {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 4px;
+  border-radius: 4px;
+  box-shadow: var(--shadow-sm), var(--shadow-inset);
+  animation: pc-pop var(--transition-base) both;
+}
+@keyframes pc-pop {
+  from { transform: scaleY(.4); opacity: 0; }
+}
+
+.pc-shaft {
+  flex: 0 0 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+.pc-shaft::before {
+  content: '';
+  align-self: stretch;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-text-muted);
+}
+.pc-shaft span {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+}
+
+.pc-per-side {
+  text-align: center;
+  color: var(--color-text-muted);
+}
+.pc-per-side b {
+  color: var(--color-text);
+  font-size: var(--text-2xl);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.pc-note {
+  min-height: 1.3em;
+  margin: 0;
+  text-align: center;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.pc-legend { justify-content: center; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-plate { animation: none; }
+}
 
 /* The exercise sheet's switch, starting weight and reset, as one group. */
 .plate-setup { display: flex; flex-direction: column; gap: var(--space-2); }

@@ -280,42 +280,93 @@ const calc = (page) => ({
   plates: page.plateCalc.plates.map((g) => (g.count > 1 ? `${g.size}x${g.count}` : String(g.size))),
 });
 
-test('the menu opens its calculator on the card\'s working weight, not a warm-up', async () => {
+test('from the menu it opens on the card\'s working weight, not a warm-up, and closes the menu', async () => {
   const page = await train();
   page.openExMenu(card(BENCH, [{ is_warmup: true, weight_lb: 95 }, { is_warmup: false, weight_lb: '225' }]));
+  page.plateCalcFromMenu();
+  assert.equal(page.exMenu, null, 'its own sheet, not on top of the menu');
+  assert.equal(page.plateCalcFor.key, BENCH.id);
   assert.equal(page.plateCalcLb, '225');
   assert.deepEqual(calc(page), { text: 'Per side, after the 45 lb bar: 90 lb', plates: ['45x2'] });
 
-  page.openExMenu(card(BENCH, []));
+  page.openPlateCalc(card(BENCH, []));
   assert.equal(page.plateCalcLb, '', 'nothing logged, nothing guessed');
   assert.deepEqual(calc(page), { text: 'Takes off the 45 lb bar.', plates: [] });
 });
 
 test('it takes off the exercise\'s own starting weight: Smith bar, sled, or yours', async () => {
   const page = await train();
-  page.openExMenu(card(SMITH));
+  page.openPlateCalc(card(SMITH));
   page.plateCalcLb = '350';
   assert.deepEqual(calc(page), { text: 'Per side, after the 20 lb Smith bar: 165 lb', plates: ['45x3', '25', '5'] });
 
-  page.openExMenu(card(ISO_ROW));
+  page.openPlateCalc(card(ISO_ROW));
   page.plateCalcLb = '180';
   assert.deepEqual(calc(page), { text: 'Per side: 90 lb', plates: ['45x2'] }, 'a machine starts at 0');
 
   page.openExercise(SMITH.id, SMITH.name);
   await page.setDetailStart('30');
-  page.openExMenu(card(SMITH));
+  page.openPlateCalc(card(SMITH));
   page.plateCalcLb = '350';
   assert.deepEqual(calc(page), { text: 'Per side, after the 30 lb Smith bar: 160 lb', plates: ['45x3', '25'] });
 
   await page.setDetailPlates({ start_weight_lb: 60 });
-  page.openExMenu(card(ISO_ROW));
+  page.openPlateCalc(card(ISO_ROW));
   page.plateCalcLb = '180';
   assert.deepEqual(calc(page), { text: 'Per side: 90 lb', plates: ['45x2'] }, 'one exercise\'s setting is not another\'s');
 });
 
+test('what it draws: one side\'s plates heaviest first, the bar\'s label, the figure and the note', async () => {
+  const page = await train();
+  page.openPlateCalc(card(SMITH));
+  page.plateCalcLb = '350';
+  const c = page.plateCalc;
+  assert.deepEqual(c.stack, [45, 45, 45, 25, 5]);
+  assert.equal(c.perSide, 165);
+  assert.equal(c.shaft, '20 lb Smith bar');
+  assert.equal(c.note, 'After the 20 lb Smith bar');
+
+  page.openPlateCalc(card(ISO_ROW));
+  page.plateCalcLb = '181';
+  assert.equal(page.plateCalc.shaft, 'No bar');
+  assert.equal(page.plateCalc.note, '0.5 lb short a side');
+
+  page.plateCalcLb = '';
+  assert.equal(page.plateCalc.perSide, null);
+  assert.deepEqual(page.plateCalc.stack, []);
+  assert.equal(page.plateCalc.note, 'Type a total.');
+});
+
+test('a drawn plate is its own colour, taller and thicker the heavier it is', async () => {
+  const page = await train();
+  assert.equal(page.plateStyle(45), 'background: #3D6FE0; height: 100%; width: 16px');
+  assert.equal(page.plateStyle(2.5), 'background: #AEB8C6; height: 34%; width: 7px');
+  const shapes = [45, 35, 25, 10, 5, 2.5].map((s) => workout.PLATE_SHAPE[s]);
+  for (let k = 1; k < shapes.length; k++) {
+    assert.ok(shapes[k][0] < shapes[k - 1][0] && shapes[k][1] < shapes[k - 1][1], 'each lighter plate is smaller');
+  }
+});
+
+test('the steppers move five pounds and stop at zero', async () => {
+  const page = await train();
+  page.openPlateCalc(card(BENCH));
+  page.plateCalcLb = '225';
+  page.stepPlateCalc(1);
+  assert.equal(page.plateCalcLb, '230');
+  page.stepPlateCalc(-1);
+  page.stepPlateCalc(-1);
+  assert.equal(page.plateCalcLb, '220');
+  page.plateCalcLb = '';
+  page.stepPlateCalc(1);
+  assert.equal(page.plateCalcLb, '5', 'from empty, up from nothing');
+  page.plateCalcLb = '2';
+  page.stepPlateCalc(-1);
+  assert.equal(page.plateCalcLb, '0');
+});
+
 test('a total it can\'t load says why instead of showing nothing', async () => {
   const page = await train();
-  page.openExMenu(card(BENCH));
+  page.openPlateCalc(card(BENCH));
   page.plateCalcLb = '45';
   assert.deepEqual(calc(page), { text: '45 lb is just the 45 lb bar.', plates: [] });
   page.plateCalcLb = '47';
@@ -326,29 +377,42 @@ test('a total it can\'t load says why instead of showing nothing', async () => {
 
 test('closed, the calculator is null rather than a throw', async () => {
   const page = await train();
-  page.openExMenu(card(BENCH));
-  page.closeExMenu();
+  page.openPlateCalc(card(BENCH));
+  page.closePlateCalc();
   assert.equal(page.plateCalc, null);
 });
 
-test('the calculator sits at the top of the card menu, null-safe, in the set rows\' plate chips', () => {
-  const menu = html.slice(html.indexOf('<!-- Exercise card menu'), html.indexOf('<!-- Exercise picker'));
-  const calcAt = menu.indexOf('<div class="plate-calc">');
-  assert.ok(calcAt !== -1 && calcAt < menu.indexOf('Replace exercise'));
-  const block = menu.slice(calcAt, menu.indexOf('Replace exercise'));
-  assert.match(block, /<label for="plate-calc">Plate calculator<\/label>/);
-  assert.match(block, /<input id="plate-calc" type="number" inputmode="decimal"[^>]*x-model="plateCalcLb">/);
-  assert.match(block, /x-text="plateCalc\?\.text"/);
-  assert.match(block, /x-for="\(p, pi\) in plateCalc\?\.plates \?\? \[\]"/);
-  assert.match(block, /<div class="loadout"/);
-  assert.doesNotMatch(block, /plateCalc\.\w/);
+test('the menu has a button to it, and it is its own sheet with the bar drawn, null-safe', () => {
+  const menu = html.slice(html.indexOf('<!-- Exercise card menu'), html.indexOf('<!-- Plate calculator'));
+  assert.match(menu, /<button class="btn btn-block" @click="plateCalcFromMenu\(\)">Plate calculator<\/button>/);
+  assert.doesNotMatch(menu, /plateCalcLb/, 'no calculator left inside the menu');
+
+  const sheet = html.slice(html.indexOf('<!-- Plate calculator'), html.indexOf('<!-- Exercise picker'));
+  assert.match(sheet, /<template x-if="plateCalcFor">\s*<div class="sheet-backdrop" @click\.self="closePlateCalc\(\)">/);
+  assert.match(sheet, /x-init="\$swipe\(\$el, \(\) =&gt; \{ closePlateCalc\(\) \}\)"/);
+  assert.match(sheet, /<input id="plate-calc" type="number" inputmode="decimal"[^>]*x-model="plateCalcLb"/);
+  assert.match(sheet, /@click="stepPlateCalc\(-1\)" aria-label="5 lb less"/);
+  assert.match(sheet, /@click="stepPlateCalc\(1\)" aria-label="5 lb more"/);
+  // Both sides draw the same stack; the left one is mirrored in CSS.
+  assert.equal(sheet.match(/x-for="\(size, pi\) in plateCalc\?\.stack \?\? \[\]"/g)?.length, 2);
+  assert.match(sheet, /<span class="pc-plate" :style="plateStyle\(size\)">/);
+  assert.match(sheet, /<div class="pc-bar" role="img" :aria-label="plateCalc\?\.text">/);
+  assert.match(sheet, /x-text="plateCalc\?\.shaft"/);
+  assert.match(sheet, /x-text="plateCalc\?\.perSide"/);
+  assert.match(sheet, /x-text="plateCalc\?\.note"/);
+  assert.doesNotMatch(sheet, /plateCalc(For)?\.\w/);
+
+  const css = readFileSync(new URL('../docs/css/pages.css', import.meta.url), 'utf8');
+  assert.match(css, /\.pc-side\.is-left \{ flex-direction: row-reverse;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.pc-plate \{ animation: none; \}/);
 });
 
-test('tapping a set\'s plates opens the calculator on that set\'s weight', async () => {
+test('tapping a set\'s plates opens the calculator on that set\'s weight, without the menu', async () => {
   const page = await train();
   const group = card(SMITH, [{ id: 's1', is_warmup: false, weight_lb: 200 }, { id: 's2', is_warmup: false, weight_lb: 350 }]);
   page.openPlateCalc(group, group.sets[1], 1);
-  assert.equal(page.exMenu.key, SMITH.id);
+  assert.equal(page.plateCalcFor.key, SMITH.id);
+  assert.equal(page.exMenu, null);
   assert.equal(page.plateCalcLb, '350', 'the tapped set, not the first');
   assert.deepEqual(calc(page), { text: 'Per side, after the 20 lb Smith bar: 165 lb', plates: ['45x3', '25', '5'] });
 });

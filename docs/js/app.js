@@ -4189,50 +4189,82 @@ Alpine.data('trainPage', () => ({
   // ---- the exercise card's menu --------------------------------------------
 
   exMenu: null,   // the group whose menu is open
-  plateCalcLb: '',   // the total typed into the menu's plate calculator
 
-  /** Opens with the calculator on the card's working weight, the likely question. */
-  openExMenu(group) {
-    this.exMenu = group;
-    const working = group.sets.find((s) => !s.is_warmup && s.weight_lb);
-    this.plateCalcLb = working ? String(Number(working.weight_lb)) : '';
-  },
+  openExMenu(group) { this.exMenu = group; },
   closeExMenu() { this.exMenu = null; },
 
-  /** A set's plate chips, tapped: the same menu, its calculator on that set's weight. */
-  openPlateCalc(group, set, i) {
-    this.openExMenu(group);
-    const eff = workout.effectiveWeight(this.currentSet(set), this.placeholderFor(group, i));
-    if (eff) this.plateCalcLb = String(eff.lb);
+  // ---- the plate calculator ------------------------------------------------
+  // Its own sheet, from the card's menu or a set's plate chips.
+
+  plateCalcFor: null,   // the group it is working out plates for
+  plateCalcLb: '',      // the total being worked out
+
+  /**
+   * Opens on the tapped set's weight, or from the menu on the card's working
+   * weight: either way the likely question.
+   */
+  openPlateCalc(group, set = null, i = 0) {
+    this.plateCalcFor = group;
+    const eff = set && workout.effectiveWeight(this.currentSet(set), this.placeholderFor(group, i));
+    const working = group.sets.find((s) => !s.is_warmup && s.weight_lb);
+    const lb = eff ? eff.lb : working ? Number(working.weight_lb) : null;
+    this.plateCalcLb = lb == null ? '' : String(lb);
+  },
+
+  plateCalcFromMenu() {
+    const group = this.exMenu;
+    this.closeExMenu();
+    this.openPlateCalc(group);
+  },
+
+  closePlateCalc() { this.plateCalcFor = null; },
+
+  /** Five pounds a tap, the smallest change a pair of 2.5s makes. */
+  stepPlateCalc(direction) {
+    const now = Number(this.plateCalcLb) || 0;
+    this.plateCalcLb = String(Math.max(0, now + Math.sign(direction) * 5));
   },
 
   /**
-   * The menu's plate calculator: any total, less this exercise's own starting
-   * weight — the bar, Smith bar or sled, as set in the exercise sheet — split
-   * per side. The same sums as the chips on each set row.
+   * Any total, less this exercise's own starting weight — the bar, Smith bar or
+   * sled, as set in the exercise sheet — split per side. The same sums as the
+   * chips on each set row. `stack` is one side's plates, heaviest first, for
+   * drawing; `plates` is the same as size and count.
    */
   get plateCalc() {
-    const group = this.exMenu;
+    const group = this.plateCalcFor;
     if (!group) return null;
     const setup = workout.plateSetup(this.data.exerciseNotes, this.email,
       this.exerciseById(group.exerciseId), group.name);
     const start = setup.startLb;
     const what = { 'Smith bar': 'Smith bar', bar: 'bar', machine: 'sled' }[setup.fallback.what] ?? 'starting weight';
     const base = start ? `${start} lb ${what}` : null;
+    const shaft = base ?? 'No bar';
+    const none = (text) => ({ text, note: text, perSide: null, stack: [], plates: [], shaft });
 
     const total = Number(this.plateCalcLb);
     if (String(this.plateCalcLb).trim() === '' || !Number.isFinite(total) || total <= 0) {
-      return { plates: [], text: base ? `Takes off the ${base}.` : 'Type a total.' };
+      return none(base ? `Takes off the ${base}.` : 'Type a total.');
     }
-    if (total <= start) return { plates: [], text: `${total} lb is just the ${base}.` };
+    if (total <= start) return none(`${total} lb is just the ${base}.`);
 
     const load = workout.plateMath(total, start);
-    if (!load) return { plates: [], text: `${total} lb can't be made with 2.5 lb plates and up.` };
-    const short = load.leftover ? ` · ${load.leftover} lb short a side` : '';
+    if (!load) return none(`${total} lb can't be made with 2.5 lb plates and up.`);
+    const short = load.leftover ? `${load.leftover} lb short a side` : '';
     return {
+      text: `Per side${base ? `, after the ${base}` : ''}: ${load.perSide} lb${short ? ` · ${short}` : ''}`,
+      note: [base && `After the ${base}`, short].filter(Boolean).join(' · '),
+      perSide: load.perSide,
+      stack: load.plates,
       plates: workout.plateCounts(load.plates),
-      text: `Per side${base ? `, after the ${base}` : ''}: ${load.perSide} lb${short}`,
+      shaft,
     };
+  },
+
+  /** A drawn plate: its own colour, taller and thicker the heavier it is. */
+  plateStyle(size) {
+    const [height, width] = workout.PLATE_SHAPE[size] ?? [30, 6];
+    return `background: ${this.plateColour(size)}; height: ${height}%; width: ${width}px`;
   },
 
   /** Reopens the picker in swap mode — see workout.replaceExercise. */
