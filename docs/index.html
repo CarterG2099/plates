@@ -794,6 +794,21 @@
           </div>
         </template>
 
+        <!-- Recipes from the recipes app that match, so one logs from the search. -->
+        <template x-if="recipeMatches.length">
+          <div class="rows">
+            <template x-for="r in recipeMatches" :key="r.id">
+              <button class="row" @click="logRecipe(r)">
+                <div class="row-text">
+                  <b x-text="r.title"></b>
+                  <small><span x-text="Math.round(r.calories ?? 0)"></span> kcal per serving<span x-show="r.servings_count" x-text="` · makes ${r.servings_count}`"></span></small>
+                </div>
+                <span class="pill">recipe</span>
+              </button>
+            </template>
+          </div>
+        </template>
+
         <div class="rows">
           <template x-for="item in results" :key="item.id">
             <div class="row-swipe" x-init="$swipeRow($el)">
@@ -841,7 +856,7 @@
               <span x-show="term">No recipe matches that.</span>
               <span x-show="!term">No recipes yet.</span>
             </p>
-            <p class="empty" x-show="recipeBook.status === 'idle' && !navigator.onLine">Recipes need a connection.</p>
+            <p class="empty" x-show="recipeBook.status === 'idle' && !navigator.onLine">Recipes need a connection the first time; after that they're kept on this phone.</p>
 
             <div class="rows">
               <template x-for="r in recipeRows" :key="r.id">

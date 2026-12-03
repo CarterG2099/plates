@@ -18,6 +18,7 @@
  */
 
 import { supabase } from './supabase.js';
+import * as local from './local.js';
 
 const MACROS = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
 
@@ -119,4 +120,65 @@ export async function fetchRecipes() {
     .order('title', { ascending: true });
   if (error) throw error;
   return data ?? [];
+}
+
+// ---- kept on the phone ------------------------------------------------------------
+// The recipes are another app's table, so they aren't in the sync. They're kept
+// here whole (a few dozen rows), so the food search and the Plan tab find them
+// with no signal, and the network's copy replaces them when there is one.
+
+const SAVED = 'recipes';
+
+/** The recipes kept on this phone, or null before the first fetch. */
+export async function savedRecipes() {
+  const list = await local.getMeta(SAVED, null);
+  return Array.isArray(list) ? list : null;
+}
+
+/** Fetch every recipe and keep them on the phone. */
+export async function refreshRecipes() {
+  const list = await fetchRecipes();
+  await local.setMeta(SAVED, list);
+  return list;
+}
+
+/**
+ * The household's recipe book: the kept copy at once, refreshed from the
+ * network at most once a minute when there is one. A failed refresh with
+ * recipes kept is not an error; with none, it says why.
+ */
+export function recipeBook({ freshMs = 60_000 } = {}) {
+  return {
+    list: [],
+    status: 'idle',   // idle | loading | done | error
+    error: '',
+    fetchedAt: 0,
+    _loading: null,
+    /** Just the kept copy, without waiting on the network. */
+    async loadSaved() {
+      if (this.status === 'idle') {
+        const saved = await savedRecipes();
+        if (saved && this.status === 'idle') { this.list = saved; this.status = 'done'; }
+      }
+      return this.list;
+    },
+    async load() {
+      if (this._loading) return this._loading;
+      this._loading = (async () => {
+        await this.loadSaved();
+        if (Date.now() - this.fetchedAt < freshMs || !navigator.onLine) return this.list;
+        if (!this.list.length) this.status = 'loading';
+        try {
+          this.list = await refreshRecipes();
+          this.status = 'done';
+          this.error = '';
+          this.fetchedAt = Date.now();
+        } catch (e) {
+          if (!this.list.length) { this.status = 'error'; this.error = e.message ?? String(e); }
+        }
+        return this.list;
+      })();
+      try { return await this._loading; } finally { this._loading = null; }
+    },
+  };
 }

@@ -629,6 +629,9 @@ Alpine.store('auth', {
 
 // ---- sync status -----------------------------------------------------------
 
+// Recipes from the recipes app, kept on the phone; shared by the food search and the Plan tab.
+Alpine.store('recipes', recipes.recipeBook({ freshMs: RECIPES_FRESH_MS }));
+
 Alpine.store('sync', {
   online: navigator.onLine,
   status: 'idle',
@@ -2189,7 +2192,6 @@ Alpine.data('logPage', () => ({
   // Recipes from Mom's Kitchen, fetched once per page and searched locally.
   // Fifteen rows; not worth a cache store, and never on the logging path — the
   // log itself is still a local write.
-  recipeBook: { list: [], status: 'idle', error: '', fetchedAt: 0 },
   sheet: null,      // { food, quantity, unit }
   creating: false,
   draft: null,
@@ -2210,6 +2212,9 @@ Alpine.data('logPage', () => ({
   _gens: {},
 
   init() {
+    // Recipes come up in the food search, so they're there before anything is typed.
+    this.loadRecipes();
+
     // Today's camera button raises this flag; the panel it opens is where the
     // scanner actually lives.
     this.$watch(() => Alpine.store('ui').scanRequested, (wanted) => {
@@ -2313,6 +2318,19 @@ Alpine.data('logPage', () => ({
    * A meal is the more specific intent: typing "shake" when you have a meal
    * called Protein Shake means the meal, not every food with "shake" in it.
    */
+  /**
+   * Recipes matching the search, shown under meals: no need to open the
+   * Recipes view to log one. A recipe already saved as one of your foods is
+   * left to that food's row, and one with no nutrition can't be logged yet.
+   */
+  get recipeMatches() {
+    if (!this.term || this.filter === 'recipes') return [];
+    const asFoods = new Set(this.results.map((f) => f.recipe_id).filter((id) => id != null));
+    return recipes.mineFirst(recipes.searchRecipes(this.recipeBook.list, this.term), this.email)
+      .filter((r) => recipes.hasNutrition(r) && !asFoods.has(r.id))
+      .slice(0, 5);
+  },
+
   get comboResults() {
     return this.term ? food.searchCombos(this.combos, this.term) : [];
   },
@@ -2560,19 +2578,8 @@ Alpine.data('logPage', () => ({
   // The other app's table, read here so a recipe logs like any other food.
 
   /** All recipes, fetched again once a minute old. Never throws, so search never breaks on it. */
-  async loadRecipes() {
-    const fresh = Date.now() - this.recipeBook.fetchedAt < RECIPES_FRESH_MS;
-    if (this.recipeBook.status === 'done' && fresh) return this.recipeBook.list;
-    if (!navigator.onLine) return this.recipeBook.list;
-    this.recipeBook.status = 'loading';
-    try {
-      this.recipeBook.list = await recipes.fetchRecipes();
-      this.recipeBook = { ...this.recipeBook, status: 'done', error: '', fetchedAt: Date.now() };
-    } catch (e) {
-      this.recipeBook = { ...this.recipeBook, status: 'error', error: e.message ?? String(e) };
-    }
-    return this.recipeBook.list;
-  },
+  get recipeBook() { return Alpine.store('recipes'); },
+  loadRecipes() { return Alpine.store('recipes').load(); },
 
   /** The recipes view: every recipe, the ones with nutrition tappable. */
   browseRecipes() {
@@ -5107,10 +5114,11 @@ Alpine.data('planPage', () => ({
     this.learn();
   },
 
+  /** The recipes kept on the phone at once, then the network's when they come. */
   async loadRecipes() {
-    try {
-      this.recipeList = recipes.mineFirst(await recipes.fetchRecipes(), this.email);
-    } catch { /* offline: the saved list still shows, and making one says why */ }
+    const book = Alpine.store('recipes');
+    this.recipeList = recipes.mineFirst(await book.loadSaved(), this.email);
+    this.recipeList = recipes.mineFirst(await book.load(), this.email);
   },
 
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },

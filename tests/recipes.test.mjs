@@ -173,6 +173,8 @@ async function stubBackend(book, { usdaFails = false } = {}) {
 async function logPage() {
   const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
   Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  // The recipe book is shared by the whole app; each test starts it afresh.
+  Object.assign(Alpine.store('recipes'), { list: [], status: 'idle', error: '', fetchedAt: 0 });
   return Alpine.reactive(components.logPage());
 }
 
@@ -220,6 +222,140 @@ test('with USDA down, your recipes still come up and no error shows', async () =
     const none = await log.lookupByName('lasagna');
     assert.deepEqual(none.results, []);
     assert.match(none.error, /non-2xx/, 'with nothing to show, the error does');
+  } finally {
+    backend.restore();
+  }
+});
+
+// ---- kept on the phone, and in the food search --------------------------------
+
+const local = await import('../docs/js/local.js');
+
+test('the recipe book: the kept copy at once, then the network\'s, kept for next time', async () => {
+  await local.setMeta('recipes', [BREAD]);
+  const backend = await stubBackend([BREAD, CHILI]);
+  try {
+    const book = recipes.recipeBook({ freshMs: 60_000 });
+    assert.deepEqual((await book.loadSaved()).map((r) => r.id), [42], 'no network for this');
+    assert.equal(backend.reads(), 0);
+    assert.equal(book.status, 'done');
+    assert.deepEqual((await book.load()).map((r) => r.id), [42, 38]);
+    assert.deepEqual((await recipes.savedRecipes()).map((r) => r.id), [42, 38]);
+    await book.load();
+    assert.equal(backend.reads(), 1, 'fresh for a minute');
+  } finally {
+    backend.restore();
+  }
+});
+
+test('the recipe book: two loads at once fetch once', async () => {
+  const backend = await stubBackend([BREAD]);
+  try {
+    const book = recipes.recipeBook();
+    await Promise.all([book.load(), book.load()]);
+    assert.equal(backend.reads(), 1);
+  } finally {
+    backend.restore();
+  }
+});
+
+test('the recipe book offline: the kept copy, no error; with none kept, it waits for a connection', async () => {
+  await local.setMeta('recipes', [CHILI]);
+  const realOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  const backend = await stubBackend([BREAD]);
+  try {
+    const book = recipes.recipeBook();
+    assert.deepEqual((await book.load()).map((r) => r.id), [38]);
+    assert.equal(book.status, 'done');
+    assert.equal(backend.reads(), 0);
+    await local.setMeta('recipes', null);
+    const empty = recipes.recipeBook();
+    assert.deepEqual(await empty.load(), []);
+    assert.equal(empty.status, 'idle', 'which the Recipes view shows as needing a connection');
+  } finally {
+    if (realOnLine) Object.defineProperty(navigator, 'onLine', realOnLine);
+    else delete navigator.onLine;
+    backend.restore();
+  }
+});
+
+test('the recipe book: a failed fetch with recipes kept is quiet; with none, it says why', async () => {
+  const { supabase } = await import('../docs/js/supabase.js');
+  const real = supabase.from;
+  supabase.from = () => ({ select: () => ({ order: async () => ({ data: null, error: new Error('down') }) }) });
+  try {
+    await local.setMeta('recipes', [CHILI]);
+    const kept = recipes.recipeBook();
+    await kept.load();
+    assert.deepEqual([kept.status, kept.error, kept.list.length], ['done', '', 1]);
+    await local.setMeta('recipes', null);
+    const none = recipes.recipeBook();
+    await none.load();
+    assert.deepEqual([none.status, none.error], ['error', 'down']);
+  } finally {
+    supabase.from = real;
+  }
+});
+
+test('searching the food log shows matching recipes, without opening the Recipes view', async () => {
+  const log = await logPage();
+  const SOUP = { id: 50, title: 'Lentil Soup', calories: null, created_by: 'cgividen20@gmail.com' };
+  Object.assign(log.recipeBook, { list: [BREAD, CHILI, SOUP], status: 'done' });
+  assert.deepEqual(log.recipeMatches, [], 'nothing typed, nothing shown');
+  log.term = 'chili';
+  assert.deepEqual(log.recipeMatches.map((r) => r.id), [38]);
+  log.term = 'soup';
+  assert.deepEqual(log.recipeMatches, [], 'one with no nutrition can\'t be logged yet');
+  log.term = 'chili';
+  log.filter = 'recipes';
+  assert.deepEqual(log.recipeMatches, [], 'the Recipes view lists them itself');
+  log.filter = '';
+  log.logRecipe(log.recipeMatches[0]);
+  assert.deepEqual([log.sheet.food.recipe_id, log.sheet.food.name, log.sheet.food.calories], [38, CHILI.title, 463], 'tapping it opens the amount sheet for it');
+});
+
+test('a recipe already saved as one of your foods shows once, as the food', async () => {
+  const log = await logPage();
+  Object.assign(log.recipeBook, { list: [CHILI], status: 'done' });
+  Object.defineProperty(log, 'results', { value: [{ id: 'f1', name: CHILI.title, recipe_id: 38 }] });
+  log.term = 'chili';
+  assert.deepEqual(log.recipeMatches, []);
+});
+
+test('the log page loads the recipes when it opens, and the search markup lists them', async () => {
+  const log = await logPage();
+  let loads = 0;
+  const book = log.recipeBook;
+  const real = book.load;
+  book.load = async () => { loads++; return []; };
+  try {
+    log.$watch = () => {};
+    log.init();
+    assert.equal(loads, 1);
+  } finally {
+    book.load = real;
+  }
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<template x-if="recipeMatches\.length">[\s\S]*?x-for="r in recipeMatches"[\s\S]*?@click="logRecipe\(r\)"/);
+});
+
+test('a kept list that isn\'t a list counts as none', async () => {
+  await local.setMeta('recipes', { not: 'a list' });
+  assert.equal(await recipes.savedRecipes(), null);
+});
+
+test('the Plan tab shows the kept recipes, then the network\'s, mine first', async () => {
+  const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
+  Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  Object.assign(Alpine.store('recipes'), { list: [], status: 'idle', error: '', fetchedAt: 0 });
+  await local.setMeta('recipes', [BREAD]);
+  const backend = await stubBackend([BREAD, CHILI]);
+  try {
+    const plan = Alpine.reactive(components.planPage());
+    await plan.loadRecipes();
+    assert.deepEqual(plan.recipeList.map((r) => r.id), [38, 42]);
   } finally {
     backend.restore();
   }
