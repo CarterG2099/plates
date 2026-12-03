@@ -26,6 +26,7 @@ import { importHevy } from './import-hevy.js';
 import { exerciseArt, muscleMap as figureFor } from './muscle-map.js';
 import * as motion from './motion.js';
 import { backStack, topBackdrop } from './back.js';
+import { keyboardWatch } from './keyboard.js';
 import * as stats from './stats.js';
 import * as push from './push.js';
 import * as reminders from './reminders.js';
@@ -7129,9 +7130,6 @@ document.addEventListener('alpine:initialized', () => {
   setTimeout(() => boot.remove(), 200);
 });
 
-// Browser chrome sliding in and out moves the visual viewport by a few dozen
-// pixels; a phone keyboard is several hundred.
-const KEYBOARD_MIN = 120;
 /** How near the end of the conversation still counts as at the end, px. */
 const CHAT_END_SLACK = 40;
 
@@ -7161,17 +7159,22 @@ function trackKeyboardInset() {
 
   const root = document.documentElement;
   const touch = window.matchMedia?.('(pointer: coarse)');
+  const keyboardUp = keyboardWatch();
   const apply = () => {
     const covered = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
     root.style.setProperty('--keyboard-inset', `${covered}px`);
     // iOS pans the visual viewport up to reveal the field; the backdrop pads its
     // top by the same amount so a full-height sheet starts where the screen does.
     root.style.setProperty('--viewport-top', `${Math.max(0, Math.round(vv.offsetTop))}px`);
-    // Search sheets give the list every pixel while the keyboard is up; see
-    // .keyboard-up in pages.css. Android with interactive-widget=resizes-content
-    // shrinks the whole page instead, so nothing reads as covered there — a
-    // focused text field on a touch screen is the signal that holds everywhere.
-    root.classList.toggle('keyboard-up', covered > KEYBOARD_MIN || (Boolean(touch?.matches) && typing()));
+    // Search sheets give the list every pixel while the keyboard is up, and the
+    // tab bar steps aside; see .keyboard-up in pages.css and keyboard.js.
+    root.classList.toggle('keyboard-up', keyboardUp({
+      covered,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      touch: Boolean(touch?.matches),
+      typing: typing(),
+    }));
   };
 
   vv.addEventListener('resize', apply);

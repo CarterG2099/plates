@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v262';
+const CACHE_VERSION = 'plates-v263';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -61,6 +61,7 @@ const SHELL = [
   '/js/muscle-map.js',
   '/js/motion.js',
   '/js/back.js',
+  '/js/keyboard.js',
   '/js/standards.js',
   '/js/import-hevy.js',
   '/js/stats.js',

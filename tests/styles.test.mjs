@@ -203,10 +203,7 @@ test('the backdrop is fitted to the visible area at both ends', () => {
 
 test('app.js publishes keyboard-up and the viewport top that the CSS reads', async () => {
   const app = await readFile(fileURLToPath(new URL('../docs/js/app.js', import.meta.url)), 'utf8');
-  assert.match(app, /root\.classList\.toggle\('keyboard-up', covered > KEYBOARD_MIN \|\| /);
-  // Android resizes the page rather than covering it, so a covered height alone
-  // never fires there; a focused field on a touch screen has to count too.
-  assert.match(app, /\(Boolean\(touch\?\.matches\) && typing\(\)\)/);
+  assert.match(app, /root\.classList\.toggle\('keyboard-up', keyboardUp\(\{\s*covered,\s*width: window\.innerWidth,\s*height: window\.innerHeight,\s*touch: Boolean\(touch\?\.matches\),\s*typing: typing\(\),\s*\}\)\)/);
   assert.match(app, /setProperty\('--viewport-top'/);
 });
 
