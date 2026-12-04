@@ -196,8 +196,8 @@ async function enrichServings(hits: Record<string, unknown>[]): Promise<void> {
   }));
 }
 
-/** An ingredient asked of USDA, and of FatSecret when asked for and USDA has nothing. */
-async function lookUpIngredient(query: string, apiKey: string, askFatSecret: boolean): Promise<Answer> {
+/** An ingredient asked of USDA, and of FatSecret when USDA has nothing. */
+async function lookUpIngredient(query: string, apiKey: string): Promise<Answer> {
   // Asked in USDA's words ("diced green chile" as green chili), both ways
   // round as the product search is, and ranked as an ingredient.
   const { search } = ingredientTerms(query);
@@ -214,10 +214,7 @@ async function lookUpIngredient(query: string, apiKey: string, askFatSecret: boo
   const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
   const results = ranked.map(({ food }) => ({ ...per100g(food), source: "usda" }))
     .filter((r) => r.per100.calories != null);
-  if (results.length || !askFatSecret) {
-    if (usdaFailed) return { status: 502, body: { error: (passes[0] as { error: string }).error } };
-    return { status: 200, body: { query, results } };
-  }
+  if (results.length) return { status: 200, body: { query, results } };
   const fs = await searchFatSecretIngredient(query, INGREDIENT_LIMIT, {
     id: Deno.env.get("FATSECRET_CLIENT_ID"),
     secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
@@ -262,15 +259,11 @@ Deno.serve(async (req) => {
   let query = "";
   let barcode = "";
   let mode = "";
-  // Not `fatsecret`: the name search below already has one, and two in the
-  // same function stop the file loading at all.
-  let askFatSecret = false;
   try {
     const body = await req.json();
     query = String(body?.query ?? "").trim();
     barcode = String(body?.barcode ?? "").trim();
     mode = String(body?.mode ?? "");
-    askFatSecret = body?.fatsecret === true;
   } catch {
     return json({ error: "Expected a JSON body with a query or barcode." }, 400);
   }
@@ -295,13 +288,14 @@ Deno.serve(async (req) => {
   // grams it worked out. The batch sheet shows the match it took and offers
   // the rest.
   //
-  // `fatsecret: true` asks FatSecret, per 100 g, when USDA has nothing (or is
-  // down). Each result says which it came from in `source`.
+  // FatSecret is asked, per 100 g, when USDA has nothing (or is down), for both
+  // apps. Each result says which it came from in `source`, for the app to show
+  // FatSecret's attribution with it.
   //
   // Answered from the shared lookups (cache.ts) when this search was asked
   // before, by either app.
   if (mode === "ingredient") {
-    const answer = await cachedIngredient(query, askFatSecret, lookupStore(), () => lookUpIngredient(query, apiKey, askFatSecret));
+    const answer = await cachedIngredient(query, lookupStore(), () => lookUpIngredient(query, apiKey));
     return json(answer.body, answer.status);
   }
 
