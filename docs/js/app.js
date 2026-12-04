@@ -2226,14 +2226,6 @@ function blankDraft(name = '') {
   };
 }
 
-/**
- * FatSecret's credit under an ingredient's matches, or under lines matched to
- * one of its foods: lookup-usda falls back to FatSecret when USDA has nothing.
- */
-function hasFatSecretMatch(list) {
-  return (list ?? []).some((r) => r?.source === 'fatsecret');
-}
-
 Alpine.data('logPage', () => ({
   term: '',
   filter: '',       // '' | 'recent' | 'mine' | 'recipes'
@@ -2724,7 +2716,7 @@ Alpine.data('logPage', () => ({
       const kcal = Math.round(w.perServing.calories);
       return r.nutrition_source === 'manual' && Math.round(Number(r.calories)) !== kcal
         ? `Added up from its ingredients: ${kcal} kcal a serving. The recipe has ${Math.round(Number(r.calories))}, typed in.`
-        : `${kcal} kcal a serving, added up from its ingredients with ${hasFatSecretMatch(w.lines) ? "USDA's and FatSecret's" : "USDA's"} figures. Tap a line to change what it was matched to.`;
+        : `${kcal} kcal a serving, added up from its ingredients. Tap a line to change what it was matched to.`;
     }
     return 'Not all of it is worked out yet, so the recipe keeps its old numbers.';
   },
@@ -3198,8 +3190,6 @@ Alpine.data('logPage', () => ({
   filterBrand(brand) { this.activeBrand = brand; },
 
   clearBrand() { this.activeBrand = null; },
-
-  hasFatSecretMatch,
 
   /** FatSecret's terms: its credit shows under any list that has one of its foods. */
   hasFatSecret(results) {
@@ -5594,8 +5584,6 @@ Alpine.data('planPage', () => ({
       w.looking = false;
     }
   },
-
-  hasFatSecretMatch,
 
   /** USDA's other matches for an ingredient, to swap the one it took. */
   async openMatch(change) {

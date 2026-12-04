@@ -447,15 +447,14 @@ test('a match remembers whether it was USDA\'s or FatSecret\'s, and a change say
     'an older row with no source is USDA\'s');
 });
 
-test('Cook shows FatSecret\'s credit under its matches and under changes matched to it', async () => {
+// Carter took FatSecret's credit off Cook (2026-12-04) while he decides where it
+// goes; each match still records its source for when it comes back.
+test('Cook shows no FatSecret credit under its matches or its changes', async () => {
   const html = await read('../docs/index.html');
-  const credit = (list) => new RegExp(`<a class="fatsecret-credit" x-show="hasFatSecretMatch\\(${list.replace(/\./g, '\\.')}\\)" href="https://www\\.fatsecret\\.com"[^>]*>Powered by fatsecret</a>`);
   const picker = html.slice(html.indexOf('<template x-if="weighing.matching">'), html.indexOf('<!-- The pot:'));
-  assert.match(picker, credit('weighing.matching.results'));
   const changes = html.slice(html.indexOf('<div class="cook-changes"'), html.indexOf('<template x-if="weighing.matching">'));
-  assert.match(changes, credit('cookChanges.changes'));
-  const plan = Alpine.reactive(components.planPage());
-  assert.equal(plan.hasFatSecretMatch([{ source: 'usda' }, { source: 'fatsecret' }]), true);
-  assert.equal(plan.hasFatSecretMatch([{ source: 'usda' }, {}]), false);
-  assert.equal(plan.hasFatSecretMatch(null), false);
+  assert.ok(picker.length && changes.length, 'both parts found');
+  assert.doesNotMatch(picker, /fatsecret-credit|Powered by fatsecret/i);
+  assert.doesNotMatch(changes, /fatsecret-credit|Powered by fatsecret/i);
+  assert.equal(Alpine.reactive(components.planPage()).hasFatSecretMatch, undefined);
 });

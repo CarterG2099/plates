@@ -922,7 +922,6 @@
                       </button>
                     </template>
                   </div>
-                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(breakdownResult.lines)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <template x-if="!breakdownResult.complete && breakdownResult.lines.some((l) => l.waiting)">
                     <button class="btn btn-block" @click="workOutRecipe(breakdownRecipe)" :disabled="workingOut"
                             x-text="workingOut ? 'Looking them up…' : 'Look up what\'s missing'"></button>
@@ -952,7 +951,6 @@
                       </button>
                     </template>
                   </div>
-                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(breakdown.matching.results)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <button class="btn btn-ghost btn-block" @click="breakdown.matching = null">Cancel</button>
                 </div>
               </template>
@@ -2812,7 +2810,6 @@
                         <small x-text="changeLine(c)"></small>
                       </button>
                     </template>
-                    <a class="fatsecret-credit" x-show="hasFatSecretMatch(cookChanges.changes)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                     <small class="plan-hint" x-show="weighing.looking">Looking up…</small>
                     <p class="notice notice-error" x-show="weighing.lookupError" x-text="weighing.lookupError"></p>
                   </div>
@@ -2837,7 +2834,6 @@
                       </button>
                     </template>
                   </div>
-                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(weighing.matching.results)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <button class="btn btn-ghost btn-block" @click="weighing.matching = null">Cancel</button>
                 </div>
               </template>
