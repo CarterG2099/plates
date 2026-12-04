@@ -748,6 +748,9 @@ button.nf-tap:active { background: var(--color-hover); }
   text-overflow: ellipsis;
 }
 
+/* The food sheet's brand, under the name rather than bracketed after it. */
+.sheet-brand { display: block; font-size: var(--text-xs); color: var(--color-text-muted); }
+
 /* The chip and its close mark on one line, not the mark wrapped under it. */
 .brand-only { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 

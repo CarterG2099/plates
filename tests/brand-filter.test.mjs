@@ -43,41 +43,25 @@ function page(term, results = CHIPOTLE) {
   return p;
 }
 
-test('tapping a brand searches it and shows only that brand\'s foods', () => {
+test('tapping a brand narrows what was searched to that brand, the search left as typed', () => {
   const p = page('burrito bowl');
   p.filterBrand('Chipotle');
-  assert.equal(p.term, 'Chipotle', 'the search becomes the brand, so every source is asked for it');
+  assert.equal(p.term, 'burrito bowl', 'the search is not replaced');
   assert.equal(p.activeBrand, 'Chipotle');
-  p.online = { status: 'done', results: CHIPOTLE, error: '', term: 'Chipotle', unmatched: [] };
   assert.deepEqual(p.onlineResults.map((r) => r.draft.name), ['Chicken Burrito Bowl', 'Chips & Guacamole'],
     'not another maker\'s chipotle peppers, nor an unbranded one');
 });
 
-test('the chip goes back to what was searched, and typing anything else lets the brand go', () => {
+test('the brand holds while the search changes, until its chip lets it go', () => {
   const p = page('burrito bowl');
   p.filterBrand('Chipotle');
+  p.term = 'chips';
+  p.online = { status: 'done', results: CHIPOTLE, error: '', term: 'chips', unmatched: [] };
+  assert.equal(p.activeBrand, 'Chipotle');
+  assert.equal(p.onlineResults.length, 2, 'still only Chipotle');
   p.clearBrand();
-  assert.deepEqual([p.term, p.brandFilter, p.activeBrand], ['burrito bowl', null, null]);
-
-  p.filterBrand('Chipotle');
-  p.term = 'Chipotle bowl';
-  assert.equal(p.activeBrand, null);
-  p.online = { status: 'done', results: CHIPOTLE, error: '', term: 'Chipotle bowl', unmatched: [] };
+  assert.deepEqual([p.term, p.activeBrand], ['chips', null], 'the search stays, the brand goes');
   assert.equal(p.onlineResults.length, 4, 'every brand again');
-
-  p.term = 'Chipotle';
-  assert.equal(p.activeBrand, 'Chipotle', 'back to the brand on its own, the filter holds again');
-  p.term = ' Chipotle ';
-  assert.equal(p.activeBrand, 'Chipotle', 'spaces round it don\'t count');
-});
-
-test('a fresh tap after typing goes back to the newer search', () => {
-  const p = page('burrito bowl');
-  p.filterBrand('Chipotle');
-  p.term = 'guacamole';
-  p.filterBrand('Wholly');
-  p.clearBrand();
-  assert.equal(p.term, 'guacamole');
 });
 
 test('with no brand chosen, every result shows', () => {
@@ -88,19 +72,19 @@ test('with no brand chosen, every result shows', () => {
 
 test('each result has its own brand button beside the food, and the chip to go back', async () => {
   const html = await read('../docs/index.html');
-  const list = html.slice(html.indexOf('<!-- Browsing one brand'), html.indexOf('<a class="fatsecret-credit" x-show="hasFatSecret(onlineResults)"'));
-  assert.match(list, /<div class="chips" x-show="activeBrand">\s*<button class="chip is-active brand-only" @click="clearBrand\(\)"/);
-  assert.match(list, /x-text="`Only \$\{activeBrand\}`"/);
-  assert.match(list, /<template x-for="\(r, i\) in onlineResults" :key="i">[\s\S]*?<div class="row">\s*<button class="row-text" @click="chooseOnline\(r\)">/);
+  const saved = html.slice(html.indexOf('<!-- One brand of what was searched'), html.indexOf('<template x-for="item in results"'));
+  assert.match(saved, /<div class="chips" x-show="activeBrand">\s*<button class="chip is-active brand-only" @click="clearBrand\(\)"/,
+    'above the saved foods, so it shows with no online results');
+  assert.match(saved, /x-text="`Only \$\{activeBrand\}`"/);
+  const list = html.slice(html.indexOf('<template x-for="(r, i) in onlineResults"'), html.indexOf('<a class="fatsecret-credit" x-show="hasFatSecret(onlineResults)"'));
+  assert.match(list, /<div class="row">\s*<button class="row-text" @click="chooseOnline\(r\)">/);
   assert.match(list, /<b x-text="label\(r\.draft\)\.name"><\/b>/);
   assert.match(list, /<button class="chip brand-chip" x-show="label\(r\.draft\)\.brand && !activeBrand" x-text="label\(r\.draft\)\.brand"\s*@click="filterBrand\(label\(r\.draft\)\.brand\)"/);
-  assert.match(list, /<button class="chip is-active brand-only" @click="clearBrand\(\)"/);
   assert.match(list, /<button class="tap" @click="chooseOnline\(r\)" :aria-label="`Choose \$\{r\.draft\.name\}`">/);
   assert.doesNotMatch(list, /<button class="row"/, 'no button inside a button');
   const css = await read('../docs/css/pages.css');
   assert.match(css, /\.brand-chip \{[^}]*text-overflow: ellipsis;/);
   assert.match(css, /\.brand-only \{[^}]*display: inline-flex;[^}]*white-space: nowrap;/, 'the close mark beside the words');
-
 });
 
 test('a name led by its brand shows without it, the lead as the brand', () => {
@@ -146,4 +130,64 @@ test('an online result led by its brand shows and filters by that brand', () => 
   p.filterBrand('Great Value');
   p.online.term = 'Great Value';
   assert.deepEqual(p.onlineResults.map((r) => p.label(r.draft).name), ['zesty italian dressing']);
+});
+
+async function mealPage() {
+  await local.wipe();
+  const ME = 'me@example.com';
+  const base = { serving_qty: 1, serving_unit: 'serving', calories: 100, protein_g: 1, carbs_g: 1, fat_g: 1 };
+  await local.save('foods', { ...base, id: 'm1', name: 'Great value, 1% low fat milk', brand: 'Wal-Mart Stores  Inc.' }, ME);
+  await local.save('foods', { ...base, id: 'm2', name: 'Whole Milk', brand: 'Darigold' }, ME);
+  Alpine.store('auth').session = { user: { email: ME } };
+  await Alpine.store('data').refreshCore();
+  const p = Alpine.reactive(components.logPage());
+  p.startMeal();
+  p.mealTerm = 'milk';
+  p.mealOnline = { status: 'done', term: 'milk', error: '', results: [result('2% Milk', 'Great Value', 'Branded'), result('Milk', 'Horizon', 'Branded')] };
+  return p;
+}
+
+test('the meal builder narrows its search to a tapped brand, saved and online', async () => {
+  const p = await mealPage();
+  assert.deepEqual(p.mealChoices.map((f) => f.id).sort(), ['m1', 'm2']);
+  assert.equal(p.mealOnlineResults.length, 2);
+  p.mealBrand = 'Great Value';
+  assert.equal(p.mealTerm, 'milk', 'the search left as typed');
+  assert.deepEqual(p.mealChoices.map((f) => f.id), ['m1']);
+  assert.deepEqual(p.mealOnlineResults.map((r) => r.draft.name), ['2% Milk']);
+  assert.equal(p.activeBrand, null, 'the main search keeps its own');
+});
+
+test('the meal builder lets the brand go when an ingredient is added or the meal closes', async () => {
+  let p = await mealPage();
+  p.mealBrand = 'Great Value';
+  p.addIngredient(p.mealChoices[0]);
+  assert.equal(p.mealBrand, null);
+  for (const leave of [(q) => q.closeMeal(), (q) => q.startMeal(), (q) => q.editMeal({ id: 'c', name: 'Cereal', items: [] })]) {
+    p = await mealPage();
+    p.mealBrand = 'Great Value';
+    leave(p);
+    assert.equal(p.mealBrand, null);
+  }
+});
+
+test('the meal builder and food sheet show the name without its brand, and no brackets', async () => {
+  const html = await read('../docs/index.html');
+  const meal = html.slice(html.indexOf('placeholder="Add an ingredient…"'), html.indexOf('<a class="fatsecret-credit" x-show="hasFatSecret(mealOnlineResults)"'));
+  assert.match(meal, /<div class="chips" x-show="mealBrand">\s*<button class="chip is-active brand-only" @click="mealBrand = null"/);
+  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="addIngredient\(choice\)">\s*<b x-text="label\(choice\)\.name"><\/b>/);
+  assert.match(meal, /<button class="chip brand-chip" x-show="label\(choice\)\.brand && !mealBrand" x-text="label\(choice\)\.brand"\s*@click="mealBrand = label\(choice\)\.brand"/);
+  assert.match(meal, /<button class="tap" @click="addIngredient\(choice\)"/);
+  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="addOnlineIngredient\(r\)">\s*<b x-text="label\(r\.draft\)\.name"><\/b>/);
+  assert.match(meal, /<button class="chip brand-chip" x-show="label\(r\.draft\)\.brand && !mealBrand" x-text="label\(r\.draft\)\.brand"\s*@click="mealBrand = label\(r\.draft\)\.brand"/);
+  assert.match(meal, /<button class="tap" @click="addOnlineIngredient\(r\)"/);
+  assert.doesNotMatch(meal, /<button class="row"/, 'no button inside a button');
+  assert.doesNotMatch(meal, /`\(\$\{/, 'no brand in brackets');
+
+  const sheet = html.slice(html.indexOf('<template x-if="sheet">'), html.indexOf('<span class="tag-high-protein" x-show="sheetHighProtein">'));
+  assert.match(sheet, /<div style="font-weight: 600;" x-text="label\(sheet\.food\)\.name"><\/div>/);
+  assert.match(sheet, /<small class="sheet-brand" x-show="label\(sheet\.food\)\.brand" x-text="label\(sheet\.food\)\.brand"><\/small>/);
+  assert.doesNotMatch(sheet, /`\(\$\{/, 'no brand in brackets');
+  const css = await read('../docs/css/pages.css');
+  assert.match(css, /\.sheet-brand \{[^}]*display: block;/, 'its own line under the name');
 });

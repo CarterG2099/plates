@@ -815,6 +815,14 @@
           </div>
         </template>
 
+        <!-- One brand of what was searched, saved and online; the chip lets it go. -->
+        <div class="chips" x-show="activeBrand">
+          <button class="chip is-active brand-only" @click="clearBrand()" :aria-label="`Show every brand, not only ${activeBrand}`">
+            <span x-text="`Only ${activeBrand}`"></span>
+            <svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+
         <div class="rows">
           <template x-for="item in results" :key="item.id">
             <div class="row-swipe" x-init="$swipeRow($el)">
@@ -975,14 +983,6 @@
 
             <p class="prefill" x-show="onlineUnmatched.length"
                x-text="`Nothing matched “${onlineUnmatched.join('”, “')}” — check the spelling.`"></p>
-
-            <!-- Browsing one brand: the chip goes back to what was searched. -->
-            <div class="chips" x-show="activeBrand">
-              <button class="chip is-active brand-only" @click="clearBrand()" :aria-label="`Show every brand, not only ${activeBrand}`">
-                <span x-text="`Only ${activeBrand}`"></span>
-                <svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
-              </button>
-            </div>
 
             <div class="rows">
               <template x-for="(r, i) in onlineResults" :key="i">
@@ -1151,16 +1151,23 @@
               </div>
 
               <div>
+                  <div class="chips" x-show="mealBrand">
+                    <button class="chip is-active brand-only" @click="mealBrand = null" :aria-label="`Show every brand, not only ${mealBrand}`">
+                      <span x-text="`Only ${mealBrand}`"></span>
+                      <svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    </button>
+                  </div>
                   <div class="rows">
                     <template x-for="choice in mealChoices" :key="choice.id">
-                      <button class="row" @click="addIngredient(choice)">
-                        <div class="row-text">
-                          <b><span x-text="choice.name"></span><span
-                            class="brand" x-show="choice.brand" x-text="` (${choice.brand})`"></span></b>
+                      <div class="row">
+                        <button class="row-text" @click="addIngredient(choice)">
+                          <b x-text="label(choice).name"></b>
                           <small x-text="amountLabel(choice.default_qty ?? choice.serving_qty, choice.serving_unit)"></small>
-                        </div>
-                        <span class="tap"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
-                      </button>
+                        </button>
+                        <button class="chip brand-chip" x-show="label(choice).brand && !mealBrand" x-text="label(choice).brand"
+                                @click="mealBrand = label(choice).brand" :aria-label="`Only ${label(choice).brand}`"></button>
+                        <button class="tap" @click="addIngredient(choice)" :aria-label="`Add ${label(choice).name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                      </div>
                     </template>
                   </div>
 
@@ -1174,16 +1181,17 @@
                       </div>
                       <div class="rows">
                         <template x-for="(r, i) in mealOnlineResults" :key="i">
-                          <button class="row" @click="addOnlineIngredient(r)">
-                            <div class="row-text">
-                              <b x-text="r.draft.name"></b>
+                          <div class="row">
+                            <button class="row-text" @click="addOnlineIngredient(r)">
+                              <b x-text="label(r.draft).name"></b>
                               <small>
-                                <span x-text="r.draft.brand ? `(${r.draft.brand})` : r.source"></span>
-                                · <span x-text="Math.round(r.draft.calories ?? 0)"></span> kcal
+                                <span x-show="!label(r.draft).brand" x-text="r.source"></span><span x-show="!label(r.draft).brand"> · </span><span x-text="Math.round(r.draft.calories ?? 0)"></span> kcal
                               </small>
-                            </div>
-                            <span class="tap"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
-                          </button>
+                            </button>
+                            <button class="chip brand-chip" x-show="label(r.draft).brand && !mealBrand" x-text="label(r.draft).brand"
+                                    @click="mealBrand = label(r.draft).brand" :aria-label="`Only ${label(r.draft).brand}`"></button>
+                            <button class="tap" @click="addOnlineIngredient(r)" :aria-label="`Add ${label(r.draft).name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                          </div>
                         </template>
                       </div>
                       <a class="fatsecret-credit" x-show="hasFatSecret(mealOnlineResults)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
@@ -1399,11 +1407,8 @@
               <div class="grabber"></div>
 
               <div>
-                <div style="font-weight: 600;">
-                  <span x-text="sheet.food.name"></span><span
-                    class="brand" x-show="sheet.food.brand"
-                    x-text="` (${sheet.food.brand})`"></span>
-                </div>
+                <div style="font-weight: 600;" x-text="label(sheet.food).name"></div>
+                <small class="sheet-brand" x-show="label(sheet.food).brand" x-text="label(sheet.food).brand"></small>
                 <span class="tag-high-protein" x-show="sheetHighProtein">High protein</span>
               </div>
 

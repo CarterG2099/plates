@@ -2246,6 +2246,7 @@ Alpine.data('logPage', () => ({
   describing: null,     // { text, error }, see startDescribe()
   meal: null,           // { id, name, items: [{food_id, name, quantity, unit}] }
   mealTerm: '',
+  mealBrand: null,      // the meal search narrowed to one maker, as activeBrand
   mealOnline: { status: 'idle', results: [], error: '', term: '' },
   // Keyed by state slot, so both searches share the machinery without sharing
   // results. See queueSearch().
@@ -3022,6 +3023,7 @@ Alpine.data('logPage', () => ({
   startMeal() {
     this.meal = { id: null, name: this.term.trim(), items: [] };
     this.mealTerm = '';
+    this.mealBrand = null;
   },
 
   editMeal(combo) {
@@ -3031,11 +3033,13 @@ Alpine.data('logPage', () => ({
       items: (combo.items ?? []).map((i) => ({ ...i })),
     };
     this.mealTerm = '';
+    this.mealBrand = null;
   },
 
   closeMeal() {
     this.meal = null;
     this.mealTerm = '';
+    this.mealBrand = null;
     this._gens.mealOnline = (this._gens.mealOnline ?? 0) + 1;   // strand any in-flight lookup
     this.mealOnline = { status: 'idle', results: [], error: '', term: '' };
   },
@@ -3044,7 +3048,9 @@ Alpine.data('logPage', () => ({
   get mealOnlineResults() {
     if (this.mealOnline.term !== this.mealTerm.trim()) return [];
     const local = this.mealChoices;
-    return this.mealOnline.results.filter((r) => !local.some((f) => food.matchesDraft(f, r.draft)));
+    const brand = this.mealBrand;
+    return this.mealOnline.results.filter((r) => !local.some((f) => food.matchesDraft(f, r.draft))
+      && (!brand || food.sameBrand(food.labelOf(r.draft).brand, brand)));
   },
 
   get mealOnlineBusy() {
@@ -3065,7 +3071,10 @@ Alpine.data('logPage', () => ({
 
   /** Foods to pick from, ranked exactly as the main list is. */
   get mealChoices() {
-    return food.searchFoods(this.ranked, this.mealTerm).slice(0, 30);
+    const brand = this.mealBrand;
+    return food.searchFoods(this.ranked, this.mealTerm)
+      .filter((f) => !brand || food.sameBrand(food.labelOf(f).brand, brand))
+      .slice(0, 30);
   },
 
   addIngredient(item) {
@@ -3076,6 +3085,7 @@ Alpine.data('logPage', () => ({
       unit: item.serving_unit ?? 'g',
     });
     this.mealTerm = '';
+    this.mealBrand = null;
   },
 
   removeIngredient(index) { this.meal.items.splice(index, 1); },
@@ -3172,26 +3182,14 @@ Alpine.data('logPage', () => ({
   /** A row's name and brand, the brand taken off the front of the name. */
   label(item) { return food.labelOf(item); },
 
-  // Tapping a result's brand searches that brand and shows only its foods, to
-  // browse a maker ("what does Chipotle have?") without a second search box.
-  // It holds while the search is the brand; typing anything else lets it go.
-  brandFilter: null,   // { brand, back }: the brand, and the search to go back to
+  // Tapping a result's brand narrows what was searched to that maker's foods,
+  // saved and online. The search stays as typed: "milk", then Great Value, is
+  // Great Value's milk. It holds until its chip is tapped.
+  activeBrand: null,
 
-  filterBrand(brand) {
-    this.brandFilter = { brand, back: this.term };
-    this.term = brand;
-  },
+  filterBrand(brand) { this.activeBrand = brand; },
 
-  clearBrand() {
-    const back = this.brandFilter?.back ?? '';
-    this.brandFilter = null;
-    this.term = back;
-  },
-
-  get activeBrand() {
-    const f = this.brandFilter;
-    return f && this.term.trim() === f.brand ? f.brand : null;
-  },
+  clearBrand() { this.activeBrand = null; },
 
   /** FatSecret's terms: its credit shows under any list that has one of its foods. */
   hasFatSecret(results) {
