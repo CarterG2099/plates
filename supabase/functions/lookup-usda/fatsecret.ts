@@ -8,7 +8,7 @@
 // so the account's list holds 0.0.0.0/0 — a range only Premier allows.
 //
 // Kept apart from index.ts so the tests can import it: fetch is passed in.
-import { REQUIRED, tidyName } from "./ranking.ts";
+import { REQUIRED, ingredientTerms, rankIngredients, tidyName, type UsdaFood } from "./ranking.ts";
 
 export const TOKEN_URL = "https://oauth.fatsecret.com/connect/token";
 export const SEARCH_URL = "https://platform.fatsecret.com/rest/foods/search/v3";
@@ -130,18 +130,22 @@ async function accessToken(fetchFn: Fetch, id: string, secret: string, now: numb
 }
 
 type Options = { fetchFn?: Fetch; id?: string; secret?: string; now?: number };
-type Drafts = { results: ReturnType<typeof toDraft>[]; error: string };
+type Draft = ReturnType<typeof toDraft>;
+type Drafts = { results: Draft[]; error: string };
+const hasCalories = (r: Draft) => r.draft.calories != null;
 
 /**
- * One piece of work against FatSecret, as drafts. Never throws: a FatSecret
- * outage, or keys not set, is an error string beside the other sources'
- * results, not a failed lookup. `work` is handed a GET that adds the token and
- * throws FatSecret's own errors, which it sends with a 200.
+ * One piece of work against FatSecret. Never throws: a FatSecret outage, or
+ * keys not set, is an error string beside the other sources' results, not a
+ * failed lookup. `work` is handed a GET that adds the token and throws
+ * FatSecret's own errors, which it sends with a 200; `keep` drops results
+ * without calories.
  */
-async function withFatSecret(
+async function withFatSecret<T>(
   { fetchFn = fetch, id, secret, now = Date.now() }: Options,
-  work: (get: (url: string) => Promise<Record<string, unknown>>) => Promise<ReturnType<typeof toDraft>[]>,
-): Promise<Drafts> {
+  work: (get: (url: string) => Promise<Record<string, unknown>>) => Promise<T[]>,
+  keep: (r: T) => boolean,
+): Promise<{ results: T[]; error: string }> {
   if (!id || !secret) return { results: [], error: "not configured" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -158,7 +162,7 @@ async function withFatSecret(
     return payload;
   };
   try {
-    const results = (await work(get)).filter((r) => r.draft.calories != null);
+    const results = (await work(get)).filter(keep);
     return { results, error: "" };
   } catch (e) {
     const err = e as Error;
@@ -174,7 +178,7 @@ export function searchFatSecret(query: string, options: Options): Promise<Drafts
     const payload = await get(`${SEARCH_URL}?search_expression=${encodeURIComponent(query)}`
       + `&format=json&max_results=${PAGE_SIZE}&flag_default_serving=true`);
     return foodsIn(payload).map(toDraft);
-  });
+  }, hasCalories);
 }
 
 /**
@@ -204,5 +208,59 @@ export function findFatSecretBarcode(code: string, options: Options): Promise<Dr
     const result = toDraft(payload.food);
     result.draft.barcode = code;
     return [result];
-  });
+  }, hasCalories);
+}
+
+/** A serving's weight in grams, or null when FatSecret doesn't give one in grams. */
+function gramsIn(s: Serving): number | null {
+  const amount = Number(s.metric_serving_amount);
+  return (s.metric_serving_unit ?? "").trim() === "g" && amount > 0 ? amount : null;
+}
+
+/**
+ * A food per 100 g, the way an ingredient is added up, from a serving that says
+ * its weight: a 100 g one if there is, else the default, else any. null when no
+ * serving gives grams.
+ */
+export function per100Of(food: FatSecretFood) {
+  const weighed = list(food.servings?.serving).filter((s) => gramsIn(s) != null);
+  const s = weighed.find((x) => gramsIn(x) === 100) ?? weighed.find((x) => x.is_default === "1") ?? weighed[0];
+  if (!s) return null;
+  const scale = 100 / gramsIn(s)!;
+  const per100: Record<string, number | null> = {};
+  for (const [theirs, ours] of Object.entries(NUTRIENTS)) {
+    const v = number(s[theirs]);
+    per100[ours] = v == null ? null : Math.round(v * scale * 10) / 10;
+  }
+  for (const k of NOT_GIVEN) per100[k] = null;
+  return {
+    fatsecret_id: food.food_id ? String(food.food_id) : null,
+    name: tidyName((food.food_name ?? "").trim()) || "Unnamed food",
+    per100,
+  };
+}
+
+type Ingredient = NonNullable<ReturnType<typeof per100Of>>;
+
+/**
+ * An ingredient USDA had nothing for, looked up on FatSecret: per 100 g, ranked
+ * by the same ingredient scoring as USDA's, generic foods before brands. Asked
+ * and ranked in the ingredient's own words, not USDA's ("poblano pepper", not
+ * "pepper hot chili green"), as that's how FatSecret names its foods.
+ */
+export function searchFatSecretIngredient(query: string, limit: number, options: Options) {
+  return withFatSecret<Ingredient>(options, async (get) => {
+    const { search } = ingredientTerms(query, { usdaWords: false });
+    const payload = await get(`${SEARCH_URL}?search_expression=${encodeURIComponent(search || query)}`
+      + `&format=json&max_results=${PAGE_SIZE}`);
+    const foods = foodsIn(payload).filter((f) => per100Of(f));
+    const rank = (some: FatSecretFood[]) => rankIngredients(
+      some.map((f) => ({ description: f.food_name, fatsecret: f }) as unknown as UsdaFood),
+      query,
+      limit,
+      { usdaWords: false },
+    ).map(({ food }) => per100Of((food as unknown as { fatsecret: FatSecretFood }).fatsecret)!);
+    const generic = rank(foods.filter((f) => f.food_type !== "Brand"));
+    return generic.length ? generic : rank(foods);
+  }, (r) => r.per100.calories != null);
 }

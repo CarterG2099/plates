@@ -22,8 +22,10 @@ import * as local from './local.js';
 import * as sync from './sync.js';
 import { supabase } from './supabase.js';
 import { itemsOf } from './grocery.js';
-import { gramsOf } from './measures.js';
+import { gramsOf, nutritionKey } from './measures.js';
 import { MACROS } from './food.js';
+
+export { nutritionKey };
 
 const round = (n, dp = 0) => Math.round(n * 10 ** dp) / 10 ** dp;
 
@@ -32,16 +34,6 @@ export const UNITS = ['g', 'oz', 'lb', 'cup', 'tbsp', 'tsp', 'each'];
 
 export function unitsFor(unit) {
   return unit && !UNITS.includes(unit) ? [unit, ...UNITS] : UNITS;
-}
-
-/**
- * The ingredient whose nutrition a line takes. A can is the canned food: "2 cans
- * great northern beans" are canned beans, about a third of dried beans'
- * calories by weight, and USDA's plain "great northern bean" is the dried one.
- */
-export function nutritionKey(name, unit) {
-  const key = String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
-  return unit === 'can' && !/\bcanned\b/.test(key) ? `canned ${key}` : key;
 }
 
 /** A cook record is picked up again for two days after it was last touched. */

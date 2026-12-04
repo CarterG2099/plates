@@ -163,6 +163,66 @@ test('a food with no calories is left out: there is nothing to log', async () =>
   assert.deepEqual(out.results.map((r) => r.draft.external_id), ['4242']);
 });
 
+// ---- an ingredient USDA had nothing for ------------------------------------------------
+
+test('a food per 100 g comes from its 100 g serving, or is scaled from another weighed in grams', () => {
+  const milk = fs.per100Of(MILK);
+  assert.deepEqual([milk.fatsecret_id, milk.name], ['794', '1% Fat Milk']);
+  assert.deepEqual([milk.per100.calories, milk.per100.protein_g, milk.per100.carbs_g, milk.per100.fat_g], [42, 3.4, 5, 1]);
+  const cupOnly = fs.per100Of({ food_id: '1', food_name: 'Milk', servings: { serving: CUP } });
+  assert.equal(cupOnly.per100.calories, 41.8, '102 kcal in 244 g');
+  assert.equal(cupOnly.per100.sodium_mg, 43.9);
+  assert.equal(cupOnly.per100.vitamin_b12_mcg, null, 'what FatSecret never gives is unknown');
+  assert.equal(fs.per100Of(BOWL), null, 'a bowl with no weight can\'t be added up by the gram');
+  assert.equal(fs.per100Of({ servings: { serving: { metric_serving_amount: '30', metric_serving_unit: 'ml', calories: '9' } } }), null);
+});
+
+const POBLANO = {
+  food_id: '11', food_name: 'Poblano Peppers', food_type: 'Generic',
+  servings: { serving: { metric_serving_amount: '100', metric_serving_unit: 'g', calories: '20', protein: '0.9', carbohydrate: '4.6', fat: '0.2' } },
+};
+const POBLANO_BRAND = { ...POBLANO, food_id: '12', food_type: 'Brand', brand_name: 'LA COSTENA', food_name: 'Roasted Poblano Peppers' };
+const SAUCE = { ...POBLANO, food_id: '13', food_name: 'Poblano Cream Sauce' };
+
+test('an ingredient is looked up by name without a default serving, generic foods first, ranked as USDA\'s are', async () => {
+  fs.resetToken();
+  const { fn, calls } = fakeFetch({ token: TOKEN, search: { body: page(POBLANO_BRAND, SAUCE, POBLANO, BOWL) } });
+  const out = await fs.searchFatSecretIngredient('poblano pepper', 8, { fetchFn: fn, ...KEYS, now: 0 });
+  assert.equal(out.error, '');
+  assert.deepEqual(out.results.map((r) => r.fatsecret_id), ['11'], 'the generic pepper; the sauce lacks "pepper", the brand waits, the bowl has no weight');
+  assert.equal(out.results[0].per100.calories, 20);
+  const search = new URL(calls[1].url);
+  assert.deepEqual(Object.fromEntries(search.searchParams), {
+    search_expression: 'poblano pepper', format: 'json', max_results: String(fs.PAGE_SIZE),
+  });
+});
+
+test('a brand is taken only when no generic food matches; nothing matching is no result and no error', async () => {
+  fs.resetToken();
+  const brands = fakeFetch({ token: TOKEN, search: { body: page(POBLANO_BRAND, BOWL) } });
+  const out = await fs.searchFatSecretIngredient('poblano pepper', 8, { fetchFn: brands.fn, ...KEYS, now: 0 });
+  assert.deepEqual(out.results.map((r) => r.fatsecret_id), ['12']);
+  const none = fakeFetch({ token: TOKEN, search: { body: page(BOWL) } });
+  assert.deepEqual(await fs.searchFatSecretIngredient('poblano pepper', 8, { fetchFn: none.fn, ...KEYS, now: 0 }), { results: [], error: '' });
+  assert.deepEqual(await fs.searchFatSecretIngredient('x', 8, {}), { results: [], error: 'not configured' });
+});
+
+test('the function asks FatSecret for an ingredient only when asked to and USDA found nothing, and says where each came from', async () => {
+  const src = await read('../supabase/functions/lookup-usda/index.ts');
+  assert.match(src, /fatsecret = body\?\.fatsecret === true;/);
+  assert.match(src, /results = ranked\.map\(\(\{ food \}\) => \(\{ \.\.\.per100g\(food\), source: "usda" \}\)\)/);
+  assert.match(src, /if \(results\.length \|\| !fatsecret\) \{/);
+  assert.match(src, /searchFatSecretIngredient\(query, INGREDIENT_LIMIT, \{/, "in the name as written");
+  assert.match(src, /results: fs\.results\.map\(\(r\) => \(\{ \.\.\.r, source: "fatsecret" \}\)\)/);
+  assert.match(src, /if \(usdaFailed && !fs\.results\.length\) return json/, 'fails only when USDA is down and FatSecret has nothing');
+});
+
+test('the recipes app\'s editors may look up ingredients, and nothing else', async () => {
+  const src = await read('../supabase/functions/lookup-usda/index.ts');
+  assert.match(src, /if \(!isMember\) \{\s*(\/\/[^\n]*\n\s*)*const \{ data: isEditor \} = mode === "ingredient" \? await supabase\.rpc\("is_editor"\) : \{ data: false \};\s*if \(!isEditor\) return json\(\{ error: "Not a Plates member\." \}, 403\);/);
+  assert.ok(src.indexOf('mode = String(body?.mode') < src.indexOf('rpc("is_member")'), 'the mode is read before it decides');
+});
+
 // ---- in the function -----------------------------------------------------------------
 
 test('the function asks FatSecret beside the others, for names only, and only fails when all three are empty', async () => {
@@ -304,7 +364,7 @@ test('a barcode lookup reports FatSecret\'s errors rather than throwing, and kee
 
 test('the function falls back to FatSecret for a barcode only when USDA has none, even with USDA down', async () => {
   const src = await read('../supabase/functions/lookup-usda/index.ts');
-  assert.match(src, /import \{ findFatSecretBarcode, searchFatSecret \} from "\.\/fatsecret\.ts";/);
+  assert.match(src, /import \{ findFatSecretBarcode, searchFatSecret, searchFatSecretIngredient \} from "\.\/fatsecret\.ts";/);
   assert.match(src, /const fallback = exact\.length\s*\? \{ results: \[\], error: "" \}\s*: await findFatSecretBarcode\(barcode, \{/);
   assert.match(src, /results = \[\.\.\.exact\.map\(\(food\) => \(\{ \.\.\.toDraft\(food\), score: null \}\)\), \.\.\.fallback\.results\]/);
   assert.match(src, /if \(!barcode && usdaDown && !off\.products\.length && !fatsecret\.results\.length\)/);
