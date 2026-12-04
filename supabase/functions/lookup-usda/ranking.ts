@@ -387,7 +387,9 @@ const OPTIONAL = new Set([
   "coarse", "fine", "kosher", "sea", "smooth", "creamy", "unsalted", "salted", "unsweetened",
   "sweetened", "low-sodium", "reduced-sodium", "no-salt-added", "extra", "virgin", "extra-virgin",
   "full-fat", "full", "fat", "nonfat", "lowfat", "light", "lean", "ripe", "baby", "rolled",
-  "old-fashioned", "quick", "packer", "jumbo", "regular",
+  "old-fashioned", "quick", "packer", "jumbo", "regular", "reduced-fat", "low-fat", "fat-free",
+  // Bone broth is broth, as near as USDA has it.
+  "bone",
 ]);
 
 /** Names USDA doesn't use, as the words it does. */
@@ -409,6 +411,10 @@ const ALIASES: Record<string, string> = {
 const EXACT: Record<string, string> = {
   pepper: "pepper black",
   water: "water tap drinking",
+  // Plain milk is whole milk, not sheep's; bacon is pork; vanilla is the extract.
+  milk: "milk whole",
+  bacon: "pork cured bacon",
+  vanilla: "vanilla extract",
 };
 
 /** Marks of a dish made from the food, or a stand-in for it, rather than the food itself. */
@@ -418,6 +424,8 @@ const MADE_WITH = [
   "candy", "frankfurter", "babyfood", "flavored", "bun", "cookie", "cracker", "bar", "mix",
   "ready-to-eat", "dessert", "pudding", "drink", "snack", "human", "infant", "formula",
   "supplement", "extender", "loaf", "meatless", "imitation", "substitute",
+  // Flavours: fat free milk is not chocolate milk.
+  "chocolate", "strawberry", "vanilla",
 ];
 
 /** Another part of the food, or something made from it: lemon juice is not a lemon. */
@@ -440,7 +448,9 @@ const GROUPS = new Set([
 ]);
 
 const singular = (w: string) =>
-  w.endsWith("ies") ? `${w.slice(0, -3)}y`
+  // Cookies are not a cooky: MADE_WITH's cookie and pie never matched.
+  /^(?:cook|p|brown)ies$/.test(w) ? w.slice(0, -1)
+    : w.endsWith("ies") ? `${w.slice(0, -3)}y`
     : /(oes|ches|shes|xes)$/.test(w) ? w.slice(0, -2)
     : w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1)
     : w;
@@ -488,7 +498,9 @@ export const INGREDIENT_FLOOR = 50;
  * an oil "for salad or cooking" is plain oil.
  */
 function describe(description: string) {
-  const text = fold(description).replace(/\b(?:with added|without)\b[^,(]*/g, " ").replace(/\bwith salt\b/g, " ")
+  // Salt said either way is a kind ("salted peanut"), so it stays as one word.
+  const text = fold(description).replace(/\bwithout salt\b/g, " unsalted ").replace(/\bwith salt\b/g, " salted ")
+    .replace(/\b(?:with added|without)\b[^,(]*/g, " ")
     // USDA's name for plain cooking oil, not a salad.
     .replace(/\bsalad or cooking\b/g, " ");
   const words = wordsOf(text);
@@ -496,8 +508,9 @@ function describe(description: string) {
   const outside = wordsOf(text.replace(/\([^)]*\)/g, " "));
   const segments = text.split(",").map((s) => wordsOf(s.replace(/\([^)]*\)/g, " "))).filter((s) => s.length);
   const lead = segments[0] ?? [];
-  const head = GROUPS.has(lead.join(" ")) ? (segments[1] ?? []) : lead;
-  return { words, outside, head };
+  const grouped = GROUPS.has(lead.join(" "));
+  const head = grouped ? (segments[1] ?? []) : lead;
+  return { words, outside, head, grouped };
 }
 
 /**
@@ -508,7 +521,7 @@ export function scoreIngredient(
   terms: { required: string[]; soft: string[]; optional?: string[] },
   food: UsdaFood,
 ): number {
-  const { words, outside, head } = describe(food.description ?? "");
+  const { words, outside, head, grouped } = describe(food.description ?? "");
   const has = (t: string) => words.includes(t);
   if (!terms.required.length || !terms.required.every(has)) return 0;
 
@@ -524,7 +537,7 @@ export function scoreIngredient(
   if (has("raw") && !terms.soft.length) score += 20;
   // The kind asked for: ground beef, not any beef.
   for (const o of optional) if (has(o)) score += 25;
-  for (const mark of MADE_WITH) if (has(mark) && !asked.has(mark)) score -= 40;
+  for (const mark of MADE_WITH) if (has(mark) && !asked.has(mark)) score -= 50;
   for (const part of PARTS) if (has(part) && !asked.has(part)) score -= 30;
   for (const kind of VARIANTS) if (has(kind) && !asked.has(kind)) score -= 15;
   // A blend: "Oil, corn, peanut, and olive".
@@ -535,8 +548,12 @@ export function scoreIngredient(
   // entries with it, so they all lose the same and keep their order.)
   if (has("skin")) score -= 25;
   // USDA names the food first: "Beans, great northern…" is beans; "Chili with
-  // beans" is chili; "Spices, cinnamon" is cinnamon.
-  if (head.some((w) => asked.has(w))) score += 15;
+  // beans" is chili; "Spices, cinnamon" is cinnamon. "Nuts, coconut milk" is
+  // coconut, not milk.
+  if (asked.has(head[0])) score += 15;
+  // Filed under a group as another food's: "Nuts, coconut milk", "Beverages,
+  // rice milk". Without this, being raw won coconut cream for cream.
+  else if (grouped && head.some((w) => asked.has(w))) score -= 20;
   return Math.max(score, 1);
 }
 

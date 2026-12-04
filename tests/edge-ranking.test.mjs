@@ -530,6 +530,30 @@ test('the wrong foods the old ranking picked lose to the food itself', () => {
     'Soup, beef broth or bouillon, canned, ready-to-serve');
 });
 
+// The household's saved matches, run again through the ranking above, still
+// picked these wrong foods: the descriptions are USDA's own.
+test('a plain name is the plain food, not another one named after it', () => {
+  const milks = ['Nuts, coconut milk, raw (liquid expressed from grated meat and water)', 'Milk, sheep, fluid',
+    'Milk, goat, fluid, with added vitamin D', 'Milk, whole, 3.25% milkfat, with added vitamin D'];
+  assert.equal(top('milk', milks), 'Milk, whole, 3.25% milkfat, with added vitamin D');
+  assert.equal(top('coconut milk', milks), 'Nuts, coconut milk, raw (liquid expressed from grated meat and water)');
+  assert.equal(top('cream', ['Nuts, coconut cream, raw (liquid expressed from grated meat)', 'Cream, fluid, heavy whipping']),
+    'Cream, fluid, heavy whipping', 'coconut cream is filed under nuts');
+  assert.equal(top('bacon', ['Bacon, turkey, unprepared', 'Pork, cured, bacon, unprepared']), 'Pork, cured, bacon, unprepared');
+  assert.equal(top('turkey bacon', ['Pork, cured, bacon, unprepared', 'Bacon, turkey, unprepared']), 'Bacon, turkey, unprepared');
+  assert.equal(top('vanilla', ['SILK Vanilla, soymilk', 'Ice creams, vanilla', 'Vanilla extract']), 'Vanilla extract');
+  assert.equal(top('fat free milk', ['Milk, chocolate, fat free, with added vitamin A and vitamin D',
+    'Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)']),
+    'Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)');
+  assert.equal(top('salted peanut', ['Peanuts, spanish, raw', 'Peanuts, all types, oil-roasted, with salt']),
+    'Peanuts, all types, oil-roasted, with salt', 'USDA says salted as "with salt"');
+  assert.equal(top('unsalted butter', ['Butter, salted', 'Butter, without salt']), 'Butter, without salt');
+  assert.equal(top('reduced-fat feta', ['Cheese, feta']), 'Cheese, feta', 'the kind is not a word it must have');
+  assert.equal(top('chicken bone broth', ['Fish broth', 'Soup, chicken broth, ready-to-serve']), 'Soup, chicken broth, ready-to-serve');
+  assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, refrigerated dough')], 'chocolate chips', 8), [], 'dough is not chips');
+  assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, soft-type')], 'chocolate chips', 8), [], 'cookies are not chips');
+});
+
 test('a food missing a word that says what the ingredient is, or far from it, is no match, and FatSecret is asked instead', () => {
   const none = (query, descriptions) => assert.deepEqual(r.rankIngredients(descriptions.map((d) => sr(d)), query, 8), [], query);
   none('coconut flake', ['Onions, dehydrated flakes']);
