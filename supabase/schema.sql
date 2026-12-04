@@ -1450,3 +1450,21 @@ end;
 $$;
 revoke all on function plates.set_recipe_nutrition(bigint, jsonb, boolean) from public, anon;
 grant execute on function plates.set_recipe_nutrition(bigint, jsonb, boolean) to authenticated;
+
+-- ---- shared ingredient lookups (added 2026-12-04) ---------------------------------
+-- What lookup-usda's ingredient mode answered for a search, kept so each one is
+-- asked of USDA (or FatSecret) once, for both this app and the recipes app. The
+-- whole ranked list is kept, as the match picker lists every result. `ranking`
+-- is the version of the ranking that made it: a row made by an older one is
+-- asked again. Only lookup-usda reads or writes it, with the service role; the
+-- apps get no access at all. A person's own pick stays in ingredient_nutrition.
+create table if not exists plates.ingredient_lookups (
+  query        text primary key,
+  ranking      text not null,
+  source       text not null check (source in ('usda', 'fatsecret')),
+  results      jsonb not null,
+  looked_up_at timestamptz not null default now()
+);
+alter table plates.ingredient_lookups enable row level security;
+revoke all on plates.ingredient_lookups from anon, authenticated;
+grant select, insert, update, delete on plates.ingredient_lookups to service_role;

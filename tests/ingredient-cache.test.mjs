@@ -1,0 +1,115 @@
+/**
+ * The shared ingredient lookups (lookup-usda's cache.ts): a search answered
+ * once is kept, for both this app and the recipes app, with its whole ranked
+ * list, and answered from there next time.
+ *
+ * cache.ts is imported straight from supabase/functions with the store passed
+ * in; the table and its locked-down access are checked in schema.sql.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const { cachedIngredient, cacheKey, RANKING } = await import('../supabase/functions/lookup-usda/cache.ts');
+const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+
+const BEANS = { name: 'Beans, black, mature seeds, canned', fdc_id: '173735', source: 'usda', per100: { calories: 91 } };
+const BEANS_2 = { name: 'Beans, black, mature seeds, raw', fdc_id: '173734', source: 'usda', per100: { calories: 341 } };
+const POBLANO = { name: 'Poblano Pepper', fatsecret_id: '36421', source: 'fatsecret', per100: { calories: 20 } };
+
+function memoryStore(rows = {}) {
+  const log = { get: [], put: [] };
+  return {
+    log,
+    rows,
+    async get(q) { log.get.push(q); return rows[q] ?? null; },
+    async put(row) { log.put.push(row); rows[row.query] = row; },
+  };
+}
+const answering = (body, status = 200) => {
+  const calls = { n: 0 };
+  const fresh = async () => { calls.n += 1; return { status, body }; };
+  return { calls, fresh };
+};
+
+test('a search is kept with its whole ranked list, under its plain form, and answered from there next time', async () => {
+  const store = memoryStore();
+  const first = answering({ query: 'Black Beans', results: [BEANS, BEANS_2] });
+  const a = await cachedIngredient('  Black   Beans ', false, store, first.fresh);
+  assert.deepEqual(a.body.results, [BEANS, BEANS_2]);
+  assert.equal(first.calls.n, 1);
+  assert.deepEqual(store.log.put, [{ query: 'black beans', ranking: RANKING, source: 'usda', results: [BEANS, BEANS_2] }]);
+
+  const again = answering({ results: [] });
+  const b = await cachedIngredient('black beans', true, store, again.fresh);
+  assert.equal(again.calls.n, 0, 'USDA isn\'t asked a second time');
+  assert.deepEqual(b, { status: 200, body: { query: 'black beans', results: [BEANS, BEANS_2], cached: true } }, 'the picker still gets every match');
+});
+
+test('a FatSecret answer is kept, but only given to a caller that asked for FatSecret', async () => {
+  const store = memoryStore();
+  await cachedIngredient('poblano pepper', true, store, answering({ results: [POBLANO] }).fresh);
+  assert.equal(store.rows['poblano pepper'].source, 'fatsecret');
+
+  const plates = answering({ query: 'poblano pepper', results: [] });
+  const p = await cachedIngredient('poblano pepper', false, store, plates.fresh);
+  assert.equal(plates.calls.n, 1, 'a caller that didn\'t ask for FatSecret is asked fresh');
+  assert.deepEqual(p.body.results, []);
+
+  const recipes = answering({ results: [] });
+  const r = await cachedIngredient('poblano pepper', true, store, recipes.fresh);
+  assert.equal(recipes.calls.n, 0);
+  assert.deepEqual(r.body.results, [POBLANO]);
+});
+
+test('nothing found, or a failure, isn\'t kept, so it\'s asked again next time', async () => {
+  const store = memoryStore();
+  await cachedIngredient('unobtainium', true, store, answering({ results: [] }).fresh);
+  await cachedIngredient('black beans', true, store, answering({ error: 'USDA responded 429.' }, 502).fresh);
+  assert.deepEqual(store.log.put, []);
+});
+
+test('an answer kept by an older ranking is asked again and replaced', async () => {
+  const store = memoryStore({ 'black beans': { query: 'black beans', ranking: 'old', source: 'usda', results: [BEANS_2] } });
+  const fresh = answering({ results: [BEANS, BEANS_2] });
+  const a = await cachedIngredient('black beans', false, store, fresh.fresh);
+  assert.equal(fresh.calls.n, 1);
+  assert.deepEqual(a.body.results, [BEANS, BEANS_2]);
+  assert.equal(store.rows['black beans'].ranking, RANKING);
+});
+
+test('the store failing never fails the lookup', async () => {
+  const broken = { get: async () => { throw new Error('down'); }, put: async () => { throw new Error('down'); } };
+  const errors = [];
+  const was = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    const a = await cachedIngredient('black beans', false, broken, answering({ results: [BEANS] }).fresh);
+    assert.deepEqual(a.body.results, [BEANS]);
+  } finally {
+    console.error = was;
+  }
+  assert.equal(errors.length, 2, 'both are logged');
+});
+
+test('an empty search goes straight through', async () => {
+  const store = memoryStore();
+  const fresh = answering({ error: 'Nothing to search for.' }, 400);
+  await cachedIngredient('   ', false, store, fresh.fresh);
+  assert.equal(fresh.calls.n, 1);
+  assert.deepEqual(store.log.get, []);
+  assert.equal(cacheKey(' Diced  GREEN chile '), 'diced green chile');
+});
+
+test('the table is shut to both apps: only the function, as the service role, uses it', async () => {
+  const sql = await read('../supabase/schema.sql');
+  const block = sql.slice(sql.indexOf('create table if not exists plates.ingredient_lookups'));
+  assert.match(block, /query\s+text primary key/);
+  assert.match(block, /alter table plates\.ingredient_lookups enable row level security;/);
+  assert.match(block, /revoke all on plates\.ingredient_lookups from anon, authenticated;/);
+  assert.doesNotMatch(block.split('-- ----')[0], /create policy|grant [a-z, ]+ on plates\.ingredient_lookups to (anon|authenticated)/);
+
+  const src = await read('../supabase/functions/lookup-usda/index.ts');
+  assert.match(src, /Deno\.env\.get\("SUPABASE_SERVICE_ROLE_KEY"\)[\s\S]{0,40}\.schema\("plates"\)\.from\("ingredient_lookups"\)/);
+  assert.ok(src.indexOf('cachedIngredient(query') > src.indexOf('if (!isEditor) return json'), 'asked only after the member/editor check');
+});
