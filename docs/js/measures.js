@@ -333,6 +333,16 @@ export function sizeOf(name) {
 }
 
 /**
+ * The newest live row of those that `match`, or null. Shared rows are read by
+ * both apps in whatever order they arrive, so where two people have kept one
+ * for the same thing, the latest wins, and both apps pick the same one.
+ */
+function newest(rows, match) {
+  return (rows ?? []).filter((r) => !r.deleted_at && match(r))
+    .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))[0] ?? null;
+}
+
+/**
  * What one `unit` of this ingredient weighs, in grams, or null if nobody knows.
  * What was learned for exactly this ingredient wins; then the reference, for
  * the ingredient and then for its last words ("fire-roasted diced tomato" →
@@ -340,7 +350,7 @@ export function sizeOf(name) {
  */
 export function gramsPer(key, unit, learned = []) {
   const k = String(key ?? '').toLowerCase().trim();
-  const taught = learned.find((m) => !m.deleted_at && m.ingredient_key === k && m.unit === unit);
+  const taught = newest(learned, (m) => m.ingredient_key === k && m.unit === unit);
   if (taught) return Number(taught.grams);
 
   const words = k.split(/\s+/).filter(Boolean);
@@ -368,6 +378,86 @@ export function gramsOf(qty, unit, key, learned = []) {
 export function nutritionKey(name, unit) {
   const key = String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
   return unit === 'can' && !/\bcanned\b/.test(key) ? `canned ${key}` : key;
+}
+
+/** The nutrition remembered for an ingredient (plates.ingredient_nutrition), or null. */
+export function nutritionOf(key, rows) {
+  const k = String(key ?? '').toLowerCase().trim();
+  return newest(rows, (r) => r.ingredient_key === k);
+}
+
+/** A recipe's own nutrition columns, per serving, and the places each is kept to. */
+export const FIGURES = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
+export const PLACES = { calories: 0, sodium_mg: 0, protein_g: 1, carbs_g: 1, fat_g: 1, fiber_g: 1 };
+const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
+
+/**
+ * Add a recipe up from its ingredient lines, with the household's remembered
+ * nutrition (ingredient_nutrition rows) and learned weights (ingredient_measures
+ * rows). Both apps run this one copy, Plates in the page and the recipes app
+ * in its Calculate, on the same rows, so a recipe adds up the same in each.
+ *
+ * Returns {complete, perServing, lines, needWeights, needNutrition, missing}:
+ * `lines` one per ingredient with its grams, calories and match (or what it's
+ * waiting for); `perServing` the figures per serving, only when complete;
+ * `needWeights` [{key, name, unit}] and `needNutrition` [key] to look up; and
+ * `missing` what stops it in words.
+ */
+export function workOut(recipe, nutrition, learned = []) {
+  const servings = Number(recipe?.servings_count);
+  const totals = Object.fromEntries(FIGURES.map((f) => [f, null]));
+  const lines = [];
+  const needWeights = [];
+  const needNutrition = [];
+
+  for (const line of nutritionLines(recipe)) {
+    if (line.qty == null) { lines.push({ ...line, grams: null, calories: null, waiting: null, counted: false }); continue; }
+    const g = gramsOf(line.qty, line.unit, line.key, learned);
+    if (g.need) {
+      needWeights.push({ key: line.key, name: line.name, unit: g.need });
+      lines.push({ ...line, grams: null, calories: null, waiting: 'weight', counted: true });
+      continue;
+    }
+    const record = nutritionOf(line.nutritionKey, nutrition);
+    if (!record) {
+      needNutrition.push(line.nutritionKey);
+      lines.push({ ...line, grams: round(g.grams, 0), calories: null, waiting: 'nutrition', counted: true });
+      continue;
+    }
+    for (const f of FIGURES) {
+      const per = record.per100?.[f];
+      if (per != null) totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
+    }
+    lines.push({
+      ...line,
+      grams: round(g.grams, 0),
+      calories: round((g.grams / 100) * Number(record.per100?.calories ?? 0), 0),
+      match: record.usda_name,
+      source: record.source ?? 'usda',
+      waiting: null,
+      counted: true,
+    });
+  }
+
+  const missing = [];
+  if (!lines.length) missing.push('its ingredients read into amounts');
+  if (!(servings > 0)) missing.push('how many servings it makes');
+  const waiting = lines.filter((l) => l.waiting);
+  if (waiting.length) missing.push(`${waiting.length === 1 ? 'one ingredient' : `${waiting.length} ingredients`} still to look up`);
+
+  const complete = missing.length === 0;
+  const perServing = complete
+    ? Object.fromEntries(FIGURES.map((f) => [f, totals[f] == null ? null : round(totals[f] / servings, PLACES[f])]))
+    : null;
+
+  return {
+    complete,
+    perServing,
+    lines,
+    needWeights: needWeights.filter((n, k) => needWeights.findIndex((o) => o.key === n.key && o.unit === n.unit) === k),
+    needNutrition: [...new Set(needNutrition)],
+    missing,
+  };
 }
 
 /**

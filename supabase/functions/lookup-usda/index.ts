@@ -10,8 +10,9 @@
 //     Its *barcode* endpoint does neither, which is why that one still runs in
 //     the page.
 //
-// Members only: we check plates.is_member() with the caller's JWT. The one
-// exception is mode "ingredient", which the recipes app's editors may use too.
+// Members only: we check plates.is_member() with the caller's JWT. The
+// exceptions are mode "ingredient" and mode "reference" (reference.ts), which
+// the recipes app's editors may use too.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   type UsdaFood,
@@ -25,6 +26,7 @@ import {
 } from "./ranking.ts";
 import { findFatSecretBarcode, searchFatSecret, searchFatSecretIngredient } from "./fatsecret.ts";
 import { type Answer, type Store, cachedIngredient } from "./cache.ts";
+import { householdReference } from "./reference.ts";
 
 const SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
@@ -279,9 +281,27 @@ Deno.serve(async (req) => {
   if (!isMember) {
     // The recipes app's Calculate looks its ingredients up here too, so both
     // apps match them the same way. Its editors needn't be Plates members, and
-    // get this one mode only: generic per-100 g foods, nothing of anyone's.
-    const { data: isEditor } = mode === "ingredient" ? await supabase.rpc("is_editor") : { data: false };
+    // get these two modes only: generic per-100 g foods, and the household's
+    // ingredient reference data, which Carter chose to share with them.
+    const editorMode = mode === "ingredient" || mode === "reference";
+    const { data: isEditor } = editorMode ? await supabase.rpc("is_editor") : { data: false };
     if (!isEditor) return json({ error: "Not a Plates member." }, 403);
+  }
+
+  // The picked matches, learned weights and Walmart products both apps add a
+  // recipe up and cost it from (reference.ts).
+  if (mode === "reference") {
+    const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    try {
+      return json(await householdReference(async (table, columns) => {
+        const { data, error } = await service.schema("plates").from(table).select(columns).is("deleted_at", null);
+        if (error) throw new Error(`${table}: ${error.message}`);
+        return data ?? [];
+      }));
+    } catch (e) {
+      console.error("reference:", (e as Error).message);
+      return json({ error: "Couldn't read the ingredient reference." }, 502);
+    }
   }
 
   const apiKey = Deno.env.get("USDA_API_KEY");

@@ -128,3 +128,57 @@ test('a recipe\'s lines and their nutrition keys are read here, where the recipe
   assert.equal(rn.nutritionKey, m.nutritionKey);
   assert.equal(rn.linesOf, m.nutritionLines);
 });
+
+test('the recipes app loads this file from the Plates site: it imports nothing and keeps the names it uses', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../docs/js/measures.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /^\s*import\s/m, 'a browser and an Edge Function must both load it alone');
+  for (const name of ['amountOf', 'sizeOf', 'gramsOf', 'gramsPer', 'packagesFor', 'nutritionKey', 'nutritionLines',
+    'nutritionOf', 'workOut', 'FIGURES', 'PLACES', 'REFERENCE']) {
+    assert.ok(name in m, `${name} is still exported`);
+  }
+  // Plates' own names for the add-up are these same functions.
+  const cook = await import('../docs/js/cook.js');
+  const rn = await import('../docs/js/recipe-nutrition.js');
+  assert.equal(cook.nutritionOf, m.nutritionOf);
+  assert.equal(rn.workOut, m.workOut);
+  assert.equal(rn.FIGURES, m.FIGURES);
+});
+
+test('where two people kept a weight or a match for the same thing, the newest wins in any order', () => {
+  const old = { ingredient_key: 'black bean', unit: 'cup', grams: 170, updated_at: '2026-12-01T00:00:00Z' };
+  const recent = { ingredient_key: 'black bean', unit: 'cup', grams: 180, updated_at: '2026-12-03T00:00:00Z' };
+  const gone = { ingredient_key: 'black bean', unit: 'cup', grams: 999, updated_at: '2026-12-04T00:00:00Z', deleted_at: 'x' };
+  assert.equal(m.gramsPer('black bean', 'cup', [old, recent, gone]), 180);
+  assert.equal(m.gramsPer('black bean', 'cup', [gone, recent, old]), 180, 'the same whichever order the rows came in');
+
+  const a = { ingredient_key: 'onion', usda_name: 'Onions, raw', updated_at: '2026-12-01T00:00:00Z', per100: {} };
+  const b = { ingredient_key: 'onion', usda_name: 'Onions, sweet, raw', updated_at: '2026-12-02T00:00:00Z', per100: {} };
+  assert.equal(m.nutritionOf('Onion ', [a, b]).usda_name, 'Onions, sweet, raw');
+  assert.equal(m.nutritionOf('onion', [b, a]).usda_name, 'Onions, sweet, raw');
+});
+
+test('a recipe adds up from the shared rows alone, the same arithmetic both apps run', () => {
+  const recipe = {
+    servings_count: 2,
+    ingredient_items: [
+      { qty: 1, unit: 'cup', name: 'Black Beans' },
+      { qty: 100, unit: 'g', name: 'Rice' },
+      { qty: null, unit: null, name: 'salt' },
+    ],
+  };
+  const nutrition = [
+    { ingredient_key: 'black beans', usda_name: 'Beans, black', per100: { calories: 100, protein_g: 8 }, updated_at: '1' },
+    { ingredient_key: 'rice', usda_name: 'Rice, white', per100: { calories: 130, protein_g: 2.5 }, source: 'fatsecret', updated_at: '1' },
+  ];
+  const learned = [{ ingredient_key: 'black beans', unit: 'cup', grams: 200, updated_at: '1' }];
+  const w = m.workOut(recipe, nutrition, learned);
+  assert.equal(w.complete, true);
+  assert.deepEqual(w.perServing, { calories: 165, protein_g: 9.3, carbs_g: null, fat_g: null, fiber_g: null, sodium_mg: null });
+  assert.deepEqual(w.lines.map((l) => [l.name, l.grams, l.calories, l.source ?? null]),
+    [['Black Beans', 200, 200, 'usda'], ['Rice', 100, 130, 'fatsecret'], ['salt', null, null, null]]);
+
+  const short = m.workOut(recipe, nutrition.slice(1), learned);
+  assert.equal(short.complete, false);
+  assert.deepEqual(short.needNutrition, ['black beans']);
+  assert.deepEqual(short.missing, ['one ingredient still to look up']);
+});

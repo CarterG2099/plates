@@ -217,9 +217,9 @@ test('the function asks FatSecret for an ingredient, for either app, when USDA f
   assert.match(src, /if \(usdaFailed && !fs\.results\.length\) return \{ status: 502,/, 'fails only when USDA is down and FatSecret has nothing');
 });
 
-test('the recipes app\'s editors may look up ingredients, and nothing else', async () => {
+test('the recipes app\'s editors may look up ingredients and read the reference, and nothing else', async () => {
   const src = await read('../supabase/functions/lookup-usda/index.ts');
-  assert.match(src, /if \(!isMember\) \{\s*(\/\/[^\n]*\n\s*)*const \{ data: isEditor \} = mode === "ingredient" \? await supabase\.rpc\("is_editor"\) : \{ data: false \};\s*if \(!isEditor\) return json\(\{ error: "Not a Plates member\." \}, 403\);/);
+  assert.match(src, /if \(!isMember\) \{\s*(\/\/[^\n]*\n\s*)*const editorMode = mode === "ingredient" \|\| mode === "reference";\s*const \{ data: isEditor \} = editorMode \? await supabase\.rpc\("is_editor"\) : \{ data: false \};\s*if \(!isEditor\) return json\(\{ error: "Not a Plates member\." \}, 403\);/);
   assert.ok(src.indexOf('mode = String(body?.mode') < src.indexOf('rpc("is_member")'), 'the mode is read before it decides');
 });
 

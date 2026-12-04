@@ -18,87 +18,18 @@
  */
 import * as local from './local.js';
 import { supabase } from './supabase.js';
-import { gramsOf, nutritionKey, nutritionLines } from './measures.js';
-import { nutritionOf } from './cook.js';
+import { FIGURES, PLACES, nutritionKey, nutritionLines, workOut } from './measures.js';
 
-export { nutritionKey };
+// The add-up itself is in measures.js, which has no imports, so the recipes
+// app's Calculate runs this same code on the same rows.
+export { FIGURES, nutritionKey, workOut };
 
-/** The recipe's own columns, per serving. */
-export const FIGURES = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg'];
-const PLACES = { calories: 0, sodium_mg: 0, protein_g: 1, carbs_g: 1, fat_g: 1, fiber_g: 1 };
-const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
 
 /** Where the recipe's numbers came from, as the recipes app stores it. */
 export const SOURCE = 'ingredients';
 
 /** Each ingredient line as it's weighed and priced (see measures.js). */
 export const linesOf = nutritionLines;
-
-/**
- * Add the recipe up.
- *
- * Returns {complete, perServing, lines, needWeights, needNutrition, missing}:
- * `lines` one per ingredient with its grams, calories and USDA match (or what
- * it's waiting for); `perServing` the figures per serving, only when complete;
- * `needWeights` [{key, name, unit}] and `needNutrition` [key] to look up; and
- * `missing` what stops it in words.
- */
-export function workOut(recipe, nutrition, learned = []) {
-  const servings = Number(recipe?.servings_count);
-  const totals = Object.fromEntries(FIGURES.map((f) => [f, null]));
-  const lines = [];
-  const needWeights = [];
-  const needNutrition = [];
-
-  for (const line of linesOf(recipe)) {
-    if (line.qty == null) { lines.push({ ...line, grams: null, calories: null, waiting: null, counted: false }); continue; }
-    const g = gramsOf(line.qty, line.unit, line.key, learned);
-    if (g.need) {
-      needWeights.push({ key: line.key, name: line.name, unit: g.need });
-      lines.push({ ...line, grams: null, calories: null, waiting: 'weight', counted: true });
-      continue;
-    }
-    const record = nutritionOf(line.nutritionKey, nutrition);
-    if (!record) {
-      needNutrition.push(line.nutritionKey);
-      lines.push({ ...line, grams: round(g.grams, 0), calories: null, waiting: 'nutrition', counted: true });
-      continue;
-    }
-    for (const f of FIGURES) {
-      const per = record.per100?.[f];
-      if (per != null) totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
-    }
-    lines.push({
-      ...line,
-      grams: round(g.grams, 0),
-      calories: round((g.grams / 100) * Number(record.per100?.calories ?? 0), 0),
-      match: record.usda_name,
-      source: record.source ?? 'usda',
-      waiting: null,
-      counted: true,
-    });
-  }
-
-  const missing = [];
-  if (!lines.length) missing.push('its ingredients read into amounts');
-  if (!(servings > 0)) missing.push('how many servings it makes');
-  const waiting = lines.filter((l) => l.waiting);
-  if (waiting.length) missing.push(`${waiting.length === 1 ? 'one ingredient' : `${waiting.length} ingredients`} still to look up`);
-
-  const complete = missing.length === 0;
-  const perServing = complete
-    ? Object.fromEntries(FIGURES.map((f) => [f, totals[f] == null ? null : round(totals[f] / servings, PLACES[f])]))
-    : null;
-
-  return {
-    complete,
-    perServing,
-    lines,
-    needWeights: needWeights.filter((n, k) => needWeights.findIndex((o) => o.key === n.key && o.unit === n.unit) === k),
-    needNutrition: [...new Set(needNutrition)],
-    missing,
-  };
-}
 
 /** Whether the recipe's stored numbers already say this. */
 export function matches(recipe, perServing) {

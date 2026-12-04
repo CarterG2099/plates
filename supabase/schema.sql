@@ -1473,3 +1473,19 @@ create table if not exists plates.ingredient_lookups (
 alter table plates.ingredient_lookups enable row level security;
 revoke all on plates.ingredient_lookups from anon, authenticated;
 grant select, insert, update, delete on plates.ingredient_lookups to service_role;
+
+-- ---- shared ingredient reference (added 2026-12-04) --------------------------------
+-- Picked matches, learned weights and Walmart products are the household's
+-- reference data, not anyone's own: every member reads every row, so each adds
+-- a recipe up from the same rows, and where two kept one for the same thing the
+-- newest wins (measures.js). Writing stays as it was. Recipes editors read them
+-- through lookup-usda's reference mode, never here: these policies don't
+-- consult the recipes allowlist.
+do $$
+declare t text;
+begin
+  foreach t in array array['ingredient_nutrition', 'ingredient_measures', 'walmart_products'] loop
+    execute format('drop policy if exists %1$s_read on plates.%1$I', t);
+    execute format('create policy %1$s_read on plates.%1$I for select using (plates.is_member())', t);
+  end loop;
+end $$;

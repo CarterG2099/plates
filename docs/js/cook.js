@@ -22,10 +22,10 @@ import * as local from './local.js';
 import * as sync from './sync.js';
 import { supabase } from './supabase.js';
 import { itemsOf } from './grocery.js';
-import { gramsOf, nutritionKey } from './measures.js';
+import { gramsOf, nutritionKey, nutritionOf } from './measures.js';
 import { MACROS } from './food.js';
 
-export { nutritionKey };
+export { nutritionKey, nutritionOf };
 
 const round = (n, dp = 0) => Math.round(n * 10 ** dp) / 10 ** dp;
 
@@ -77,13 +77,6 @@ export function linesOf(recipe, times, run) {
       match: s.match ?? null,
     };
   });
-}
-
-/** The nutrition remembered for an ingredient, or null. */
-export function nutritionOf(key, rows) {
-  const k = String(key ?? '').toLowerCase().trim();
-  return (rows ?? []).filter((r) => !r.deleted_at && r.ingredient_key === k)
-    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] ?? null;
 }
 
 /**
