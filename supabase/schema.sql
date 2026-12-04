@@ -1489,3 +1489,10 @@ begin
     execute format('create policy %1$s_read on plates.%1$I for select using (plates.is_member())', t);
   end loop;
 end $$;
+
+-- ---- container weights (added 2026-12-04) ----------------------------------------
+-- "1 jar marinara" can't be added up without what a jar of it weighs, so the
+-- containers are learnable units too (measures.js LEARNABLE, plan-week MEASURE_UNITS).
+alter table plates.ingredient_measures drop constraint if exists ingredient_measures_unit_check;
+alter table plates.ingredient_measures add constraint ingredient_measures_unit_check
+  check (unit in ('cup', 'each', 'clove', 'slice', 'bunch', 'can', 'package', 'jar', 'bottle', 'box', 'bag'));

@@ -11,6 +11,27 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const { cachedIngredient, cacheKey, RANKING } = await import('../supabase/functions/lookup-usda/cache.ts');
+const { createHash } = await import('node:crypto');
+
+/**
+ * The code that decides what an ingredient search returns, by the version it
+ * was kept under. Change it and this fails until RANKING is bumped (and its
+ * fingerprint added here), so answers kept from the old ranking aren't served
+ * as the new one's.
+ */
+const RANKED_BY = {
+  2: '4ace56d160f06f3b',
+};
+
+test('the ingredient ranking can\'t change without its version changing', async () => {
+  const src = (f) => readFile(new URL(`../supabase/functions/lookup-usda/${f}`, import.meta.url), 'utf8');
+  const ranking = await src('ranking.ts');
+  const fatsecret = await src('fatsecret.ts');
+  const code = ranking.slice(ranking.indexOf('// ---- ingredients'))
+    + fatsecret.slice(fatsecret.indexOf('export function per100Of'));
+  const fingerprint = createHash('sha256').update(code).digest('hex').slice(0, 16);
+  assert.equal(fingerprint, RANKED_BY[RANKING], `ranking changed: bump RANKING in cache.ts and add ${fingerprint} for it here`);
+});
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
 
 const BEANS = { name: 'Beans, black, mature seeds, canned', fdc_id: '173735', source: 'usda', per100: { calories: 91 } };

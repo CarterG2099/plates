@@ -31,9 +31,9 @@ const CUP_ML = VOLUME.cup;
 /**
  * Containers a recipe counts in whose size it didn't give: one of the
  * product, whatever it holds. (A size it did give is used instead; see
- * grocery.itemsOf. A can without one is weighed as the common 15 oz can.)
+ * lineAmount. A can without one is weighed as the common 15 oz can.)
  */
-const PACKAGES = new Set(['package', 'jar', 'bottle', 'box', 'bag']);
+export const PACKAGES = new Set(['package', 'jar', 'bottle', 'box', 'bag']);
 
 /** A recipe "can" with nothing better known: the common 15 oz can. */
 const CAN_GRAMS = 425;
@@ -102,6 +102,9 @@ export const REFERENCE = {
   lime: { cup: 210, each: 67 },
   'lemon juice': { cup: 244 },
   'lime juice': { cup: 246 },
+  // "zest of 1 lemon": one fruit's worth
+  'lemon zest': { each: 2 },
+  'lime zest': { each: 1 },
   banana: { cup: 150, each: 118 },
   apple: { cup: 125, each: 182 },
   blueberry: { cup: 148 },
@@ -140,8 +143,16 @@ export const REFERENCE = {
   'beef broth': { cup: 240 },
   'vegetable broth': { cup: 240 },
   water: { cup: 237 },
-  // grains and bread (uncooked unless named)
+  // grains and bread (uncooked unless named; a cooked one is tried before them, see gramsPer)
   rice: { cup: 185 },
+  'cooked rice': { cup: 158 },
+  'cooked white rice': { cup: 158 },
+  'cooked brown rice': { cup: 195 },
+  'cooked quinoa': { cup: 185 },
+  'cooked pasta': { cup: 140 },
+  'cooked spaghetti': { cup: 140 },
+  'cooked penne': { cup: 140 },
+  'cooked macaroni': { cup: 140 },
   'white rice': { cup: 185 },
   'brown rice': { cup: 190 },
   'jasmine rice': { cup: 185 },
@@ -274,8 +285,38 @@ export const REFERENCE = {
   'bay leaf': { each: 0.2 },
 };
 
-/** The units a weight can be learned for: the ones a recipe counts in, and a cup for volume. */
-export const LEARNABLE = ['cup', 'each', 'clove', 'slice', 'bunch', 'can'];
+/**
+ * The units a weight can be learned for: the ones a recipe counts in, a cup
+ * for volume, and the containers ("1 jar marinara"), which a recipe can't be
+ * added up without weighing.
+ */
+export const LEARNABLE = ['cup', 'each', 'clove', 'slice', 'bunch', 'can', ...PACKAGES];
+
+/** One word, singular: "onions" is weighed as onion. */
+export function singular(w) {
+  // A word that only looks plural (molasses, swiss) is cut the same way in the key and the name, so still matches.
+  if (w.length <= 3 || !w.endsWith('s')) return w;
+  if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;                     // berries
+  if (/(oes|ches|shes|xes)$/.test(w)) return w.slice(0, -2);              // tomatoes, peaches, radishes, boxes
+  return w.slice(0, -1);                                                  // beans, chiles
+}
+
+/** The key an ingredient's rows are kept under: lower case, single spaces. */
+export function ingredientKey(name) {
+  return String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * A recipe line's amount in its own unit, a sized container in its size's:
+ * "2 can (15 oz)" is 30 oz, which is what a product's size is compared with.
+ */
+export function lineAmount(item) {
+  const sized = item?.qty != null && item.size?.qty > 0 && item.size?.unit;
+  return {
+    qty: sized ? item.qty * item.size.qty : (item?.qty ?? null),
+    unit: sized ? item.size.unit : (item?.unit ?? null),
+  };
+}
 
 /**
  * An amount as a quantity of one kind: grams, millilitres, or a count of some
@@ -307,9 +348,11 @@ export function sizeOf(name) {
     [String.raw`${n}\s*(?:qt|quarts?)\b`, VOLUME.quart],
     [String.raw`${n}\s*(?:pt|pints?)\b`, VOLUME.pint],
   ];
+  // "12 fl oz, 8 Pack" is eight of the size, not one.
+  const pack = Number(s.match(new RegExp(String.raw`${n}\s*(?:pack|pk)\b`))?.[1]) || 1;
   for (const [re, per] of volume) {
     const m = s.match(new RegExp(re));
-    if (m) return { kind: 'ml', value: Number(m[1]) * per };
+    if (m) return { kind: 'ml', value: Number(m[1]) * per * pack };
   }
   if (/\bhalf\s+gallon\b/.test(s)) return { kind: 'ml', value: VOLUME.gallon / 2 };
   if (/\bgallon\b/.test(s)) return { kind: 'ml', value: VOLUME.gallon };
@@ -322,9 +365,11 @@ export function sizeOf(name) {
   ];
   for (const [re, per] of mass) {
     const m = s.match(new RegExp(re));
-    if (m) return { kind: 'g', value: Number(m[1]) * per };
+    if (m) return { kind: 'g', value: Number(m[1]) * per * pack };
   }
 
+  const dozens = s.match(new RegExp(String.raw`(?:${n}\s*)?dozen\b`));
+  if (dozens) return { kind: 'count', value: (Number(dozens[1]) || 1) * 12, unit: 'each' };
   const count = s.match(new RegExp(String.raw`${n}\s*(?:count|ct|pack|pk|pieces?|each)\b`));
   if (count) return { kind: 'count', value: Number(count[1]), unit: 'each' };
   if (/\beach\b/.test(s)) return { kind: 'count', value: 1, unit: 'each' };
@@ -346,17 +391,23 @@ function newest(rows, match) {
  * What one `unit` of this ingredient weighs, in grams, or null if nobody knows.
  * What was learned for exactly this ingredient wins; then the reference, for
  * the ingredient and then for its last words ("fire-roasted diced tomato" →
- * "diced tomato" → "tomato"); then, for a can, the common 15 oz can.
+ * "diced tomato" → "tomato"), each as written and with its last word singular
+ * ("green onions" → green onion), accents dropped (jalapeño → jalapeno); a
+ * cooked one tries the cooked entries first, as a cup of cooked rice weighs
+ * less than one of dry; then, for a can, the common 15 oz can.
  */
 export function gramsPer(key, unit, learned = []) {
-  const k = String(key ?? '').toLowerCase().trim();
+  const k = ingredientKey(key);
   const taught = newest(learned, (m) => m.ingredient_key === k && m.unit === unit);
   if (taught) return Number(taught.grams);
 
-  const words = k.split(/\s+/).filter(Boolean);
-  for (let i = 0; i < words.length; i++) {
-    const ref = REFERENCE[words.slice(i).join(' ')];
-    if (ref?.[unit] != null) return ref[unit];
+  const words = k.normalize('NFD').replace(/\p{Diacritic}/gu, '').split(' ').filter(Boolean);
+  const tails = words.map((w, i) => words.slice(i).join(' '));
+  const cooked = words.includes('cooked') ? tails.map((t) => (t.startsWith('cooked ') ? t : `cooked ${t}`)) : [];
+  for (const phrase of [...cooked, ...tails]) {
+    for (const p of [phrase, phrase.replace(/\S+$/, singular)]) {
+      if (REFERENCE[p]?.[unit] != null) return REFERENCE[p][unit];
+    }
   }
   return unit === 'can' ? CAN_GRAMS : null;
 }
@@ -376,13 +427,13 @@ export function gramsOf(qty, unit, key, learned = []) {
  * calories by weight, and USDA's plain "great northern bean" is the dried one.
  */
 export function nutritionKey(name, unit) {
-  const key = String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const key = ingredientKey(name);
   return unit === 'can' && !/\bcanned\b/.test(key) ? `canned ${key}` : key;
 }
 
 /** The nutrition remembered for an ingredient (plates.ingredient_nutrition), or null. */
 export function nutritionOf(key, rows) {
-  const k = String(key ?? '').toLowerCase().trim();
+  const k = ingredientKey(key);
   return newest(rows, (r) => r.ingredient_key === k);
 }
 
@@ -401,7 +452,8 @@ const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
  * `lines` one per ingredient with its grams, calories and match (or what it's
  * waiting for); `perServing` the figures per serving, only when complete;
  * `needWeights` [{key, name, unit}] and `needNutrition` [key] to look up; and
- * `missing` what stops it in words.
+ * `missing` what stops it in words. A figure any counted line's match doesn't
+ * give is null in `perServing`, not the rest added up as if it were zero.
  */
 export function workOut(recipe, nutrition, learned = []) {
   const servings = Number(recipe?.servings_count);
@@ -409,6 +461,7 @@ export function workOut(recipe, nutrition, learned = []) {
   const lines = [];
   const needWeights = [];
   const needNutrition = [];
+  const unknown = new Set();
 
   for (const line of nutritionLines(recipe)) {
     if (line.qty == null) { lines.push({ ...line, grams: null, calories: null, waiting: null, counted: false }); continue; }
@@ -426,7 +479,8 @@ export function workOut(recipe, nutrition, learned = []) {
     }
     for (const f of FIGURES) {
       const per = record.per100?.[f];
-      if (per != null) totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
+      if (per == null) unknown.add(f);
+      else totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
     }
     lines.push({
       ...line,
@@ -447,17 +501,22 @@ export function workOut(recipe, nutrition, learned = []) {
 
   const complete = missing.length === 0;
   const perServing = complete
-    ? Object.fromEntries(FIGURES.map((f) => [f, totals[f] == null ? null : round(totals[f] / servings, PLACES[f])]))
+    ? Object.fromEntries(FIGURES.map((f) => [f, totals[f] == null || unknown.has(f) ? null : round(totals[f] / servings, PLACES[f])]))
     : null;
 
   return {
     complete,
     perServing,
     lines,
-    needWeights: needWeights.filter((n, k) => needWeights.findIndex((o) => o.key === n.key && o.unit === n.unit) === k),
+    needWeights: uniqueNeeds(needWeights),
     needNutrition: [...new Set(needNutrition)],
     missing,
   };
+}
+
+/** Weights to learn, each ingredient and unit once. */
+export function uniqueNeeds(needs) {
+  return needs.filter((n, k) => needs.findIndex((o) => o.key === n.key && o.unit === n.unit) === k);
 }
 
 /**
@@ -475,15 +534,7 @@ export function nutritionLines(recipe) {
   raw.forEach((item, i) => {
     const name = String(item?.name ?? '').trim();
     if (!name) return;
-    const sized = item.qty != null && item.size?.qty > 0 && item.size?.unit;
-    out.push({
-      i,
-      name,
-      key: name.toLowerCase().replace(/\s+/g, ' '),
-      nutritionKey: nutritionKey(name, item.unit),
-      qty: sized ? item.qty * item.size.qty : (item.qty ?? null),
-      unit: sized ? item.size.unit : (item.unit ?? null),
-    });
+    out.push({ i, name, key: ingredientKey(name), nutritionKey: nutritionKey(name, item.unit), ...lineAmount(item) });
   });
   return out;
 }
@@ -512,28 +563,30 @@ const packages = (needed, size) => Math.max(1, Math.ceil(needed / size - SLACK))
  * How many of `productName` a line of `qty unit` of `key` needs.
  *
  * `count` is always a number to put in the cart: 1 when nothing better can be
- * worked out. `need` lists what would have to be learned to do better —
+ * worked out. `ratio` is how many before rounding up, what the line costs in
+ * packages; null when not worked out. `need` lists what would have to be learned to do better —
  * [{key, unit}] — and is empty when the count is worked out, or when no
  * weight could help (an amount nobody wrote down, a product whose size its
  * name doesn't give).
  */
 export function packagesFor({ key, qty, unit }, productName, learned = []) {
   const amount = amountOf(qty, unit);
-  if (!amount) return { count: 1, need: [] };
+  const worked = (ratio) => ({ count: packages(ratio, 1), ratio, need: [] });
+  if (!amount) return { count: 1, ratio: null, need: [] };
   // A package in the recipe is one of the product, whatever it weighs.
-  if (amount.kind === 'count' && PACKAGES.has(amount.unit)) return { count: packages(amount.value, 1), need: [] };
+  if (amount.kind === 'count' && PACKAGES.has(amount.unit)) return worked(amount.value);
 
   const size = sizeOf(productName);
-  if (!size) return { count: 1, need: [] };
+  if (!size) return { count: 1, ratio: null, need: [] };
 
   if (amount.kind === size.kind && (amount.kind !== 'count' || amount.unit === size.unit)) {
-    return { count: packages(amount.value, size.value), need: [] };
+    return worked(amount.value / size.value);
   }
 
   const a = inGrams(amount, key, learned);
   const p = inGrams(size, key, learned);
   // Never the same unit twice: two counts in one unit are the same kind, handled above.
   const need = [a.need, p.need].filter(Boolean).map((u) => ({ key, unit: u }));
-  if (need.length) return { count: 1, need };
-  return { count: packages(a.grams, p.grams), need: [] };
+  if (need.length) return { count: 1, ratio: null, need };
+  return worked(a.grams / p.grams);
 }

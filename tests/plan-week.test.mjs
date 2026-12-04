@@ -123,6 +123,7 @@ test('the weights prompt explains each unit and carries the asks as data', () =>
   assert.match(prompt, /grams of ONE of the given unit/);
   assert.match(prompt, /- cup: one US cup/);
   assert.match(prompt, /- each: one of it as sold/);
+  assert.match(prompt, /- package, jar, bottle, box, bag: one of it in its usual size as sold, by its net weight/);
   assert.match(prompt, /\{"key":"quark","name":"quark","unit":"cup"\}/);
   assert.deepEqual(p.MEASURES_SCHEMA.properties.measures.items.properties.unit.enum, p.MEASURE_UNITS);
 });

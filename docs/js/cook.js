@@ -21,11 +21,8 @@
 import * as local from './local.js';
 import * as sync from './sync.js';
 import { supabase } from './supabase.js';
-import { itemsOf } from './grocery.js';
-import { gramsOf, nutritionKey, nutritionOf } from './measures.js';
+import { gramsOf, ingredientKey, nutritionLines, nutritionOf, uniqueNeeds } from './measures.js';
 import { MACROS } from './food.js';
-
-export { nutritionKey, nutritionOf };
 
 const round = (n, dp = 0) => Math.round(n * 10 ** dp) / 10 ** dp;
 
@@ -55,18 +52,15 @@ export function amountText(qty, unit, name) {
  * included, so the recipes app and Plates mean the same line by it.
  */
 export function linesOf(recipe, times, run) {
-  const raw = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
-  const places = raw.map((x, j) => j).filter((j) => raw[j] && String(raw[j].name ?? '').trim());
-  const items = itemsOf(recipe) ?? [];
   const saved = new Map((run?.lines ?? []).map((l) => [l.i, l]));
-  return items.map((item, n) => {
-    const i = places[n];
+  return nutritionLines(recipe).map((item) => {
+    const { i } = item;
     const s = saved.get(i) ?? {};
     const qty = item.qty == null ? null : item.qty * Number(times);
     return {
       i,
       key: item.key,
-      nutritionKey: nutritionKey(item.name, raw[i]?.unit),
+      nutritionKey: item.nutritionKey,
       name: item.name,
       qty,
       unit: item.unit,
@@ -131,7 +125,7 @@ export function changesOf(lines, extras, nutrition, learned = []) {
     add({ kind: line.status, i: line.i, name: line.name }, line.nutritionKey ?? line.key, delta);
   }
   for (const extra of extras ?? []) {
-    const key = String(extra.name ?? '').toLowerCase().trim();
+    const key = ingredientKey(extra.name);
     if (!key) continue;
     add({ kind: 'added', id: extra.id, name: extra.name }, key, grams(extra.qty, extra.unit, key, extra.name));
   }
@@ -140,7 +134,7 @@ export function changesOf(lines, extras, nutrition, learned = []) {
   return {
     adjust,
     changes,
-    needWeights: needWeights.filter((n, i) => needWeights.findIndex((o) => o.key === n.key && o.unit === n.unit) === i),
+    needWeights: uniqueNeeds(needWeights),
     needNutrition: [...new Set(needNutrition)],
   };
 }
@@ -188,7 +182,7 @@ export async function rememberNutrition(key, result, email, rows) {
   const existing = nutritionOf(key, rows);
   const row = await local.save('ingredient_nutrition', {
     ...(existing ? { id: existing.id } : {}),
-    ingredient_key: String(key).toLowerCase().trim(),
+    ingredient_key: ingredientKey(key),
     fdc_id: result.fdc_id ?? null,
     usda_name: result.name,
     source: result.source === 'fatsecret' ? 'fatsecret' : 'usda',

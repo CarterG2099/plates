@@ -18,18 +18,12 @@
  */
 import * as local from './local.js';
 import { supabase } from './supabase.js';
-import { FIGURES, PLACES, nutritionKey, nutritionLines, workOut } from './measures.js';
-
 // The add-up itself is in measures.js, which has no imports, so the recipes
 // app's Calculate runs this same code on the same rows.
-export { FIGURES, nutritionKey, workOut };
-
+import { FIGURES, PLACES, uniqueNeeds, workOut } from './measures.js';
 
 /** Where the recipe's numbers came from, as the recipes app stores it. */
 export const SOURCE = 'ingredients';
-
-/** Each ingredient line as it's weighed and priced (see measures.js). */
-export const linesOf = nutritionLines;
 
 /** Whether the recipe's stored numbers already say this. */
 export function matches(recipe, perServing) {
@@ -76,8 +70,7 @@ export function keepUp(recipes, { nutrition, learned, learn }) {
   running = (async () => {
     let state = { nutrition, learned };
     const first = recipes.map((r) => workOut(r, state.nutrition, state.learned));
-    const needWeights = first.flatMap((w) => w.needWeights)
-      .filter((n, k, all) => all.findIndex((o) => o.key === n.key && o.unit === n.unit) === k);
+    const needWeights = uniqueNeeds(first.flatMap((w) => w.needWeights));
     const needNutrition = [...new Set(first.flatMap((w) => w.needNutrition))];
     if ((needWeights.length || needNutrition.length) && navigator.onLine) {
       state = await learn({ needWeights, needNutrition });

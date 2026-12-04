@@ -220,8 +220,8 @@ export function cleanIngredients(parsed: unknown, recipeIds: Set<number>) {
 
 // ---- measures ------------------------------------------------------------------
 
-/** The units a weight is asked for: what recipes count in, and a cup for volume. Matches the table's check. */
-export const MEASURE_UNITS = ["cup", "each", "clove", "slice", "bunch", "can"];
+/** The units a weight is asked for: what recipes count in, a cup for volume, and the containers. Matches the table's check. */
+export const MEASURE_UNITS = ["cup", "each", "clove", "slice", "bunch", "can", "package", "jar", "bottle", "box", "bag"];
 
 /** Weights asked in one request: a whole list's unknowns with room to spare. */
 export const MAX_MEASURES = 60;
@@ -270,6 +270,8 @@ export function measuresPrompt(items: Array<{ key: string; name: string; unit: s
     "- each: one of it as sold at the store (one onion, one head of lettuce, one breast, one bulb of garlic).\n" +
     "- clove, slice, bunch: one clove, slice or bunch of it.\n" +
     "- can: one standard can of it as sold, by its net weight.\n" +
+    "- package, jar, bottle, box, bag: one of it in its usual size as sold, by its net weight " +
+    "(one packet of taco seasoning, one jar of marinara).\n" +
     "Give a single typical number, not a range. Echo each key and unit exactly as given.\n\n" +
     "Return ONLY JSON: {\"measures\": [{\"key\": string, \"unit\": string, \"grams\": number}]}.\n\n" +
     items.map((i) => JSON.stringify({ key: i.key, name: i.name, unit: i.unit })).join("\n");

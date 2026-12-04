@@ -358,18 +358,37 @@ export function per100g(food: UsdaFood) {
 // is a plain food, and USDA files those as "Chicken, broilers or fryers, breast,
 // meat only, raw": the words of the ingredient, in any order, plus a state. Its
 // own scorer picked "Chicken breast tenders, breaded" for chicken breast and
-// "Corn dogs, frozen" for frozen corn. This one wants every word of the
-// ingredient, prefers it raw and plain, and pushes down anything made from it.
+// "Corn dogs, frozen" for frozen corn. This one wants every word that says what
+// the ingredient is, prefers it raw and plain, and pushes down anything made
+// from it, or another part of it, or another kind of it.
 
 /** How a recipe is cut or handled, which USDA doesn't file under. */
 const PREPARATION = new Set([
   "diced", "chopped", "minced", "sliced", "shredded", "grated", "crushed", "cubed",
-  "fresh", "large", "small", "medium", "boneless", "skinless", "ground", "packed",
-  "drained", "rinsed", "finely", "roughly", "whole", "fire-roasted", "can", "cans",
+  "fresh", "large", "small", "medium", "boneless", "skinless", "packed",
+  "drained", "rinsed", "finely", "roughly", "fire-roasted", "can", "cans",
+  "cold", "pitted", "softened", "melted", "crumbled", "heaping",
+  // Joining words, which no food is filed under either.
+  "in", "of", "and", "or", "the", "a", "with", "for", "to", "taste",
 ]);
 
 /** Words that are a state worth matching when given, but not required. */
 const SOFT = new Set(["frozen", "canned", "dried", "cooked", "raw"]);
+
+/**
+ * Words that say which kind, which USDA often leaves out ("ground cumin" is
+ * "Spices, cumin seed"): worth a lot when the food has them, never required.
+ * Every other word is: a food missing one ("curry" of red curry paste) is no
+ * match, and FatSecret, which names foods as people do, is asked instead.
+ * Letting such words go was how coconut flakes became onion flakes.
+ */
+const OPTIONAL = new Set([
+  "ground", "whole", "smoked", "organic", "natural", "pure", "plain", "uncooked", "dry",
+  "coarse", "fine", "kosher", "sea", "smooth", "creamy", "unsalted", "salted", "unsweetened",
+  "sweetened", "low-sodium", "reduced-sodium", "no-salt-added", "extra", "virgin", "extra-virgin",
+  "full-fat", "full", "fat", "nonfat", "lowfat", "light", "lean", "ripe", "baby", "rolled",
+  "old-fashioned", "quick", "packer", "jumbo", "regular",
+]);
 
 /** Names USDA doesn't use, as the words it does. */
 const ALIASES: Record<string, string> = {
@@ -382,14 +401,43 @@ const ALIASES: Record<string, string> = {
   "bell pepper": "pepper sweet",
   "chicken broth": "soup chicken broth",
   "chicken stock": "soup chicken broth",
+  // USDA files every broth as a soup. Last, so the ones above go first.
+  broth: "soup broth",
 };
 
-/** Marks of a dish made from the food rather than the food itself. */
+/** Whole names that mean one food in a recipe, as USDA's words for it. */
+const EXACT: Record<string, string> = {
+  pepper: "pepper black",
+  water: "water tap drinking",
+};
+
+/** Marks of a dish made from the food, or a stand-in for it, rather than the food itself. */
 const MADE_WITH = [
   "breaded", "battered", "fried", "with", "roll", "deli", "prepared", "microwaved",
-  "sauce", "soup", "dog", "dogs", "bread", "sandwich", "nugget", "nuggets",
-  "patties", "salad", "cake", "pie", "candies", "frankfurter", "babyfood", "flavored",
+  "sauce", "soup", "dog", "bread", "sandwich", "nugget", "patty", "salad", "cake", "pie",
+  "candy", "frankfurter", "babyfood", "flavored", "bun", "cookie", "cracker", "bar", "mix",
+  "ready-to-eat", "dessert", "pudding", "drink", "snack", "human", "infant", "formula",
+  "supplement", "extender", "loaf", "meatless", "imitation", "substitute",
 ];
+
+/** Another part of the food, or something made from it: lemon juice is not a lemon. */
+const PARTS = [
+  "yolk", "peel", "juice", "zest", "bran", "germ", "leave", "leaf", "stalk", "hull", "oil",
+  "butter", "buttermilk", "paste", "powder", "flour", "meal", "extract", "syrup", "flake",
+  "dehydrated", "concentrate", "nectar", "dry",
+];
+
+/** Another kind of it, when no kind was asked: milk is whole milk, rice is white. */
+const VARIANTS = [
+  "nonfat", "lowfat", "low-fat", "reduced", "skim", "light", "lite", "low-sodium", "free",
+  "diet", "brown", "glutinous", "wild",
+];
+
+/** USDA's groups, filed first: "Spices, cinnamon, ground" is cinnamon. */
+const GROUPS = new Set([
+  "spice", "nut", "seed", "oil", "sugar", "syrup", "leavening agent", "soup", "sauce",
+  "cereal", "beverage", "fish", "candy",
+]);
 
 const singular = (w: string) =>
   w.endsWith("ies") ? `${w.slice(0, -3)}y`
@@ -397,22 +445,26 @@ const singular = (w: string) =>
     : w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1)
     : w;
 
-const wordsOf = (text: string) =>
-  text.toLowerCase().replace(/chile/g, "chili").split(/[^a-z0-9%-]+/).filter(Boolean).map(singular);
+const fold = (text: string) =>
+  text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/chile/g, "chili");
+
+const wordsOf = (text: string) => fold(text).split(/[^a-z0-9%-]+/).filter(Boolean).map(singular);
 
 /**
- * The words to look an ingredient up by, and which of them must match:
- * "diced green chile" → green chili; "3 poblano peppers" → pepper hot chili green.
+ * The words to look an ingredient up by, and how each counts: `required` say
+ * what it is, `soft` its state, `optional` its kind. "diced green chile" →
+ * green chili; "3 poblano peppers" → pepper hot chili green.
  * `usdaWords: false` keeps the name as people say it ("poblano pepper"), for a
  * source like FatSecret that files foods that way.
  */
 export function ingredientTerms(
   query: string,
   { usdaWords = true }: { usdaWords?: boolean } = {},
-): { required: string[]; soft: string[]; search: string } {
+): { required: string[]; soft: string[]; optional: string[]; search: string } {
   let words = wordsOf(query).filter((w) => !PREPARATION.has(w) && !/^\d/.test(w));
   const joined = words.join(" ");
-  for (const [name, usda] of usdaWords ? Object.entries(ALIASES) : []) {
+  if (usdaWords && EXACT[joined]) words = EXACT[joined].split(" ");
+  for (const [name, usda] of usdaWords && !EXACT[joined] ? Object.entries(ALIASES) : []) {
     const key = wordsOf(name).join(" ");
     if (joined.includes(key)) {
       words = [...joined.replace(key, usda).split(" ").filter(Boolean)];
@@ -420,41 +472,78 @@ export function ingredientTerms(
     }
   }
   words = [...new Set(words)];
-  const required = words.filter((w) => !SOFT.has(w));
+  const optional = words.filter((w) => OPTIONAL.has(w));
+  // An ingredient that is only such words still needs one: "light" alone is something.
+  const required = words.filter((w) => !SOFT.has(w) && (!OPTIONAL.has(w) || optional.length === words.length));
   const soft = words.filter((w) => SOFT.has(w));
-  return { required, soft, search: words.join(" ") };
+  return { required, soft, optional: optional.filter((w) => !required.includes(w)), search: words.join(" ") };
+}
+
+/** Below this an entry is too far from the ingredient to stand for it. */
+export const INGREDIENT_FLOOR = 50;
+
+/**
+ * A food's words for scoring: "with added vitamin D", "without salt" and
+ * "without peel" say what isn't in it, so they don't count as its words, and
+ * an oil "for salad or cooking" is plain oil.
+ */
+function describe(description: string) {
+  const text = fold(description).replace(/\b(?:with added|without)\b[^,(]*/g, " ").replace(/\bwith salt\b/g, " ")
+    // USDA's name for plain cooking oil, not a salad.
+    .replace(/\bsalad or cooking\b/g, " ");
+  const words = wordsOf(text);
+  // Words in brackets ("Coriander (cilantro) leaves") can match but aren't padding.
+  const outside = wordsOf(text.replace(/\([^)]*\)/g, " "));
+  const segments = text.split(",").map((s) => wordsOf(s.replace(/\([^)]*\)/g, " "))).filter((s) => s.length);
+  const lead = segments[0] ?? [];
+  const head = GROUPS.has(lead.join(" ")) ? (segments[1] ?? []) : lead;
+  return { words, outside, head };
 }
 
 /**
  * Score a reference food as an ingredient, or 0 when it is missing a word the
  * ingredient needs.
  */
-export function scoreIngredient(terms: { required: string[]; soft: string[] }, food: UsdaFood): number {
-  const words = wordsOf(food.description ?? "");
+export function scoreIngredient(
+  terms: { required: string[]; soft: string[]; optional?: string[] },
+  food: UsdaFood,
+): number {
+  const { words, outside, head } = describe(food.description ?? "");
   const has = (t: string) => words.includes(t);
   if (!terms.required.length || !terms.required.every(has)) return 0;
 
+  const optional = terms.optional ?? [];
+  const asked = new Set([...terms.required, ...terms.soft, ...optional]);
   let score = 100;
-  score -= 3 * Math.max(0, words.length - terms.required.length);
+  score -= 3 * outside.filter((w) => !asked.has(w)).length;
   // A state you named counts for a food in it and against one that isn't:
-  // without that, "Corn grain, white" won frozen corn on being short.
+  // without that, "Corn grain, white" won frozen corn on being short. One you
+  // didn't name counts a little against: milk isn't dried milk.
   for (const s of terms.soft) score += has(s) ? 8 : -30;
+  for (const s of SOFT) if (s !== "raw" && has(s) && !asked.has(s)) score -= 15;
   if (has("raw") && !terms.soft.length) score += 20;
-  const asked = new Set([...terms.required, ...terms.soft]);
+  // The kind asked for: ground beef, not any beef.
+  for (const o of optional) if (has(o)) score += 25;
   for (const mark of MADE_WITH) if (has(mark) && !asked.has(mark)) score -= 40;
+  for (const part of PARTS) if (has(part) && !asked.has(part)) score -= 30;
+  for (const kind of VARIANTS) if (has(kind) && !asked.has(kind)) score -= 15;
+  // A blend: "Oil, corn, peanut, and olive".
+  if (has("and")) score -= 10;
+  // An egg is the whole egg unless its white or yolk was asked for.
+  if (words[0] === "egg" && (has("white") || has("yolk")) && !asked.has("white") && !asked.has("yolk")) score -= 40;
   // A recipe's chicken breast is skinless. (Asking for skin matches only
   // entries with it, so they all lose the same and keep their order.)
   if (has("skin")) score -= 25;
   // USDA names the food first: "Beans, great northern…" is beans; "Chili with
-  // beans" is chili.
-  if (asked.has(words[0])) score += 15;
+  // beans" is chili; "Spices, cinnamon" is cinnamon.
+  if (head.some((w) => asked.has(w))) score += 15;
   return Math.max(score, 1);
 }
 
 /**
- * The best reference foods for an ingredient. Every word is needed; when no
- * food has them all, the first word is let go, as "smoked paprika" is still
- * paprika, down to the last one.
+ * The best reference foods for an ingredient, those close enough to stand for
+ * it. Every word that says what it is is needed; with no food having them all,
+ * there's no match, and the caller asks FatSecret.
  */
 export function rankIngredients(
   foods: UsdaFood[],
@@ -463,13 +552,9 @@ export function rankIngredients(
   options: { usdaWords?: boolean } = {},
 ) {
   const terms = ingredientTerms(query, options);
-  for (let drop = 0; drop < Math.max(1, terms.required.length); drop++) {
-    const t = { required: terms.required.slice(drop), soft: terms.soft };
-    const ranked = foods
-      .map((food) => ({ food, score: scoreIngredient(t, food) }))
-      .filter((r) => r.score > 0)
-      .sort((a, b) => b.score - a.score);
-    if (ranked.length) return ranked.slice(0, limit);
-  }
-  return [];
+  return foods
+    .map((food) => ({ food, score: scoreIngredient(terms, food) }))
+    .filter((r) => r.score >= INGREDIENT_FLOOR)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }

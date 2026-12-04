@@ -2642,7 +2642,7 @@ Alpine.data('logPage', () => ({
   /** Why a recipe can't be logged yet, short enough for the greyed row. */
   recipeWhyNot(r) {
     if (!(Number(r.servings_count) > 0)) return 'No servings count';
-    if (!recipeNutrition.linesOf(r).length) return 'Ingredients not read yet';
+    if (!measures.nutritionLines(r).length) return 'Ingredients not read yet';
     return 'No nutrition yet';
   },
 
@@ -2651,7 +2651,7 @@ Alpine.data('logPage', () => ({
    * and the ingredient list itself are fixed in the recipes app.
    */
   recipeCanWorkOut(r) {
-    return !recipes.hasNutrition(r) && Number(r.servings_count) > 0 && recipeNutrition.linesOf(r).length > 0;
+    return !recipes.hasNutrition(r) && Number(r.servings_count) > 0 && measures.nutritionLines(r).length > 0;
   },
 
   workingOut: null,   // the id of the recipe being worked out
@@ -2705,7 +2705,7 @@ Alpine.data('logPage', () => ({
     const r = this.breakdownRecipe;
     if (!r) return null;
     const data = snapshot();   // redrawn when a lookup lands
-    return recipeNutrition.workOut(r, data.ingredientNutrition, data.ingredientMeasures);
+    return measures.workOut(r, data.ingredientNutrition, data.ingredientMeasures);
   },
 
   get breakdownSummary() {

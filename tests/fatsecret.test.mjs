@@ -174,6 +174,9 @@ test('a food per 100 g comes from its 100 g serving, or is scaled from another w
   assert.equal(cupOnly.per100.sodium_mg, 43.9);
   assert.equal(cupOnly.per100.vitamin_b12_mcg, null, 'what FatSecret never gives is unknown');
   assert.equal(fs.per100Of(BOWL), null, 'a bowl with no weight can\'t be added up by the gram');
+  const pinch = fs.per100Of({ servings: { serving: { metric_serving_amount: '5', metric_serving_unit: 'g', calories: '1', fat: '0.04', sodium: '' } } });
+  assert.equal(pinch.per100.fat_g, 0.8, 'scaled before it is rounded: 0.04 g in 5 g, not 0');
+  assert.equal(pinch.per100.sodium_mg, null, 'a blank is unknown, not zero');
   assert.equal(fs.per100Of({ servings: { serving: { metric_serving_amount: '30', metric_serving_unit: 'ml', calories: '9' } } }), null);
 });
 

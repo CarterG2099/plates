@@ -8,6 +8,8 @@ import { installBrowser } from './helpers/browser.mjs';
 
 installBrowser();
 const m = await import('../docs/js/measures.js');
+/** packagesFor's count and needs, the shopping list's half of it; `ratio` has its own test. */
+const counted = (...a) => { const { ratio, ...rest } = m.packagesFor(...a); return rest; };
 
 test('a product\'s size is read from its name: volume over weight, then a count', () => {
   assert.deepEqual(m.sizeOf('Great Value Black Beans, 15 oz Can'), { kind: 'g', value: 15 * 28.3495 });
@@ -46,12 +48,40 @@ test('what a unit weighs: learned first, then the reference, then its last words
   assert.equal(m.gramsPer('Garlic', 'clove'), 5, 'keys compare in lower case');
 });
 
+test('a multipack holds its size that many times, and a dozen is twelve', () => {
+  assert.equal(Math.round(m.sizeOf('LaCroix Sparkling Water, 12 fl oz, 8 Pack').value), Math.round(12 * 29.5735 * 8));
+  assert.deepEqual(m.sizeOf('Granola Bars, 1.2 oz, 6 pk'), { kind: 'g', value: 1.2 * 28.3495 * 6 });
+  assert.deepEqual(m.sizeOf('Chicken Breasts, 3 lb, 4 Count'), { kind: 'g', value: 3 * 453.592 }, 'a count of pieces is not a multipack');
+  assert.deepEqual(m.sizeOf('Great Value Large White Eggs, 1 Dozen'), { kind: 'count', value: 12, unit: 'each' });
+  assert.deepEqual(m.sizeOf('Large Eggs, 2 dozen'), { kind: 'count', value: 24, unit: 'each' });
+  assert.deepEqual(m.sizeOf('Eggs, Dozen'), { kind: 'count', value: 12, unit: 'each' });
+  assert.equal(m.packagesFor({ key: 'egg', qty: 18, unit: null }, 'Large Eggs, 1 Dozen').count, 2);
+});
+
+test('a weight is found for a plural, an accented or a cooked name', () => {
+  assert.equal(m.gramsPer('onions', 'each'), 150);
+  assert.equal(m.gramsPer('eggs', 'each'), 50);
+  assert.equal(m.gramsPer('green onions', 'each'), 15, 'the last word made singular');
+  assert.equal(m.gramsPer('cherry tomatoes', 'each'), 17);
+  assert.equal(m.gramsPer('fresh raspberries', 'cup'), 123);
+  assert.equal(m.gramsPer('old-fashioned oats', 'cup'), 81);
+  assert.equal(m.gramsPer('brussels sprouts', 'each'), 19, 'only the last word: brussels stays');
+  assert.equal(m.gramsPer('jalapeño', 'each'), 14, 'accents dropped');
+  assert.equal(m.gramsPer('cooked white rice', 'cup'), 158);
+  assert.equal(m.gramsPer('cooked jasmine rice', 'cup'), 158, 'a cooked one finds cooked rice before dry jasmine rice');
+  assert.equal(m.gramsPer('jasmine rice', 'cup'), 185, 'dry unless it says cooked');
+  assert.equal(m.gramsPer('cooked chicken', 'cup'), 140, 'and the plain entry when there is no cooked one');
+  assert.equal(m.gramsPer('lemon zest', 'each'), 2);
+  assert.equal(m.gramsPer('eggs', 'each', [{ ingredient_key: 'eggs', unit: 'each', grams: 60 }]), 60, 'what was learned still wins');
+  assert.equal(m.gramsOf(3, null, 'Eggs').grams, 150);
+});
+
 test('the same kind of measure is arithmetic: ounces against pounds, cups against fluid ounces, counts against counts', () => {
-  assert.deepEqual(m.packagesFor({ key: 'chicken breast', qty: 4, unit: 'lb' }, 'Chicken Breasts, 3 lb'), { count: 2, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'milk', qty: 10, unit: 'cup' }, 'Milk, Half Gallon, 64 fl oz'), { count: 2, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'milk', qty: 8, unit: 'cup' }, 'Milk, Half Gallon, 64 fl oz'), { count: 1, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'tortilla', qty: 12, unit: null }, 'Flour Tortillas, 10 Count'), { count: 2, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'lime', qty: 3, unit: null }, 'Fresh Lime, Each'), { count: 3, need: [] });
+  assert.deepEqual(counted({ key: 'chicken breast', qty: 4, unit: 'lb' }, 'Chicken Breasts, 3 lb'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'milk', qty: 10, unit: 'cup' }, 'Milk, Half Gallon, 64 fl oz'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'milk', qty: 8, unit: 'cup' }, 'Milk, Half Gallon, 64 fl oz'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'tortilla', qty: 12, unit: null }, 'Flour Tortillas, 10 Count'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'lime', qty: 3, unit: null }, 'Fresh Lime, Each'), { count: 3, need: [] });
 });
 
 test('up to 5% over a package still buys one', () => {
@@ -61,35 +91,47 @@ test('up to 5% over a package still buys one', () => {
 
 test('different kinds go through what the ingredient weighs', () => {
   // 1½ cups of beans is 258 g; a 15 oz can is 425 g.
-  assert.deepEqual(m.packagesFor({ key: 'black bean', qty: 1.5, unit: 'cup' }, 'Black Beans, 15 oz Can'), { count: 1, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'black bean', qty: 3, unit: 'cup' }, 'Black Beans, 15 oz Can'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'black bean', qty: 1.5, unit: 'cup' }, 'Black Beans, 15 oz Can'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'black bean', qty: 3, unit: 'cup' }, 'Black Beans, 15 oz Can'), { count: 2, need: [] });
   // One onion against a 3 lb bag; 10 onions is 1500 g.
-  assert.deepEqual(m.packagesFor({ key: 'onion', qty: 1, unit: null }, 'Yellow Onions, 3 lb Bag'), { count: 1, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'onion', qty: 10, unit: null }, 'Yellow Onions, 3 lb Bag'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'onion', qty: 1, unit: null }, 'Yellow Onions, 3 lb Bag'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'onion', qty: 10, unit: null }, 'Yellow Onions, 3 lb Bag'), { count: 2, need: [] });
   // Cloves against bulbs sold each.
-  assert.deepEqual(m.packagesFor({ key: 'garlic', qty: 12, unit: 'clove' }, 'Fresh Garlic, Each'), { count: 2, need: [] });
+  assert.deepEqual(counted({ key: 'garlic', qty: 12, unit: 'clove' }, 'Fresh Garlic, Each'), { count: 2, need: [] });
   // Two recipe cans of diced tomato against one big can.
-  assert.deepEqual(m.packagesFor({ key: 'diced tomato', qty: 2, unit: 'can' }, 'Diced Tomatoes, 28 oz Can'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'diced tomato', qty: 2, unit: 'can' }, 'Diced Tomatoes, 28 oz Can'), { count: 1, need: [] });
 });
 
 test('a package, jar, bottle, box or bag in the recipe is one product, whatever its size', () => {
   for (const unit of ['package', 'jar', 'bottle', 'box', 'bag']) {
-    assert.deepEqual(m.packagesFor({ key: 'taco seasoning', qty: 2, unit }, 'Taco Seasoning, 1 oz'), { count: 2, need: [] }, unit);
+    assert.deepEqual(counted({ key: 'taco seasoning', qty: 2, unit }, 'Taco Seasoning, 1 oz'), { count: 2, need: [] }, unit);
   }
 });
 
 test('what nobody knows yet is named, and one is bought meanwhile', () => {
-  assert.deepEqual(m.packagesFor({ key: 'quark', qty: 2, unit: 'cup' }, 'Quark, 16 oz'), { count: 1, need: [{ key: 'quark', unit: 'cup' }] });
-  assert.deepEqual(m.packagesFor({ key: 'quark', qty: 2, unit: 'slice' }, 'Quark, Each'),
+  assert.deepEqual(counted({ key: 'quark', qty: 2, unit: 'cup' }, 'Quark, 16 oz'), { count: 1, need: [{ key: 'quark', unit: 'cup' }] });
+  assert.deepEqual(counted({ key: 'quark', qty: 2, unit: 'slice' }, 'Quark, Each'),
     { count: 1, need: [{ key: 'quark', unit: 'slice' }, { key: 'quark', unit: 'each' }] });
   // Once learned, worked out.
   const learned = [{ ingredient_key: 'quark', unit: 'cup', grams: 240 }];
-  assert.deepEqual(m.packagesFor({ key: 'quark', qty: 4, unit: 'cup' }, 'Quark, 16 oz', learned), { count: 3, need: [] });
+  assert.deepEqual(counted({ key: 'quark', qty: 4, unit: 'cup' }, 'Quark, 16 oz', learned), { count: 3, need: [] });
+});
+
+test('ratio is the packages a line takes before rounding up, what it costs; null where the count is a guess', () => {
+  const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b} ${msg ?? ''}`);
+  near(m.packagesFor({ key: 'chicken breast', qty: 4, unit: 'lb' }, 'Chicken Breasts, 3 lb').ratio, 4 / 3);
+  near(m.packagesFor({ key: 'x', qty: 15.5, unit: 'oz' }, 'X, 15 oz').ratio, 15.5 / 15, 'the slack only rounds the count');
+  // 1½ cups of beans, 258 g, of a 425 g can.
+  near(m.packagesFor({ key: 'black bean', qty: 1.5, unit: 'cup' }, 'Black Beans, 15 oz Can').ratio, 258 / (15 * 28.3495));
+  assert.equal(m.packagesFor({ key: 'taco seasoning', qty: 2, unit: 'package' }, 'Taco Seasoning, 1 oz').ratio, 2);
+  assert.equal(m.packagesFor({ key: 'quark', qty: 2, unit: 'cup' }, 'Quark, 16 oz').ratio, null);
+  assert.equal(m.packagesFor({ key: 'salt', qty: null, unit: null }, 'Salt, 26 oz').ratio, null);
+  assert.equal(m.packagesFor({ key: 'broccoli', qty: 4, unit: 'cup' }, 'Fresh Broccoli Crowns').ratio, null);
 });
 
 test('no amount, or no size in the name, is one, with nothing to ask', () => {
-  assert.deepEqual(m.packagesFor({ key: 'salt', qty: null, unit: null }, 'Salt, 26 oz'), { count: 1, need: [] });
-  assert.deepEqual(m.packagesFor({ key: 'broccoli', qty: 4, unit: 'cup' }, 'Fresh Broccoli Crowns'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'salt', qty: null, unit: null }, 'Salt, 26 oz'), { count: 1, need: [] });
+  assert.deepEqual(counted({ key: 'broccoli', qty: 4, unit: 'cup' }, 'Fresh Broccoli Crowns'), { count: 1, need: [] });
 });
 
 test('every reference weight is a positive number for a unit that can be learned', () => {
@@ -121,27 +163,69 @@ test('a recipe\'s lines and their nutrition keys are read here, where the recipe
   ]);
   assert.deepEqual(m.nutritionLines({ title: 'Unread' }), []);
   assert.equal(m.nutritionKey('Canned  Corn', 'can'), 'canned corn');
-  // Plates' own names for them are these same functions.
+  // Plates reads lines the same way: the cook record and the shopping list.
   const cook = await import('../docs/js/cook.js');
-  const rn = await import('../docs/js/recipe-nutrition.js');
-  assert.equal(cook.nutritionKey, m.nutritionKey);
-  assert.equal(rn.nutritionKey, m.nutritionKey);
-  assert.equal(rn.linesOf, m.nutritionLines);
+  const grocery = await import('../docs/js/grocery.js');
+  assert.deepEqual(cook.linesOf(recipe, 1, null).map((l) => [l.i, l.key, l.nutritionKey, l.qty, l.unit]),
+    m.nutritionLines(recipe).map((l) => [l.i, l.key, l.nutritionKey, l.qty, l.unit]));
+  assert.deepEqual(grocery.itemsOf(recipe).map((l) => [l.key, l.qty, l.unit]), m.nutritionLines(recipe).map((l) => [l.key, l.qty, l.unit]));
 });
 
 test('the recipes app loads this file from the Plates site: it imports nothing and keeps the names it uses', async () => {
   const src = await (await import('node:fs/promises')).readFile(new URL('../docs/js/measures.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /^\s*import\s/m, 'a browser and an Edge Function must both load it alone');
   for (const name of ['amountOf', 'sizeOf', 'gramsOf', 'gramsPer', 'packagesFor', 'nutritionKey', 'nutritionLines',
-    'nutritionOf', 'workOut', 'FIGURES', 'PLACES', 'REFERENCE']) {
+    'nutritionOf', 'workOut', 'FIGURES', 'PLACES', 'REFERENCE', 'MASS', 'VOLUME', 'LEARNABLE', 'PACKAGES',
+    'ingredientKey', 'lineAmount', 'singular', 'uniqueNeeds']) {
     assert.ok(name in m, `${name} is still exported`);
   }
-  // Plates' own names for the add-up are these same functions.
-  const cook = await import('../docs/js/cook.js');
-  const rn = await import('../docs/js/recipe-nutrition.js');
-  assert.equal(cook.nutritionOf, m.nutritionOf);
-  assert.equal(rn.workOut, m.workOut);
-  assert.equal(rn.FIGURES, m.FIGURES);
+});
+
+test('the shapes the recipes app reads stay what it reads', () => {
+  // costs.js: amounts and sizes are {kind, value, unit?} in grams, millilitres or a count.
+  assert.deepEqual(m.amountOf(2, 'lb'), { kind: 'g', value: 2 * 453.592 });
+  assert.deepEqual(m.amountOf(1, 'cup'), { kind: 'ml', value: 236.588 });
+  assert.deepEqual(m.amountOf(3, null), { kind: 'count', value: 3, unit: 'each' });
+  assert.deepEqual(m.sizeOf('Milk, 64 fl oz'), { kind: 'ml', value: 64 * 29.5735 });
+  // costs.js weighs a volume in millilitres, as a cup's worth.
+  assert.deepEqual(m.gramsOf(236.588, 'ml', 'milk'), { grams: 244 });
+  assert.deepEqual(m.gramsOf(1, 'cup', 'quark'), { need: 'cup' });
+  assert.deepEqual(m.gramsOf(null, 'cup', 'milk'), { grams: null });
+  // costs.js prices a line as price × ratio.
+  assert.deepEqual(Object.keys(m.packagesFor({ key: 'x', qty: 1, unit: 'lb' }, 'X, 1 lb')).sort(), ['count', 'need', 'ratio']);
+  assert.ok(m.PACKAGES instanceof Set && m.PACKAGES.has('jar'));
+  // costs.js and plates-cook.js key and size lines with these.
+  assert.equal(m.ingredientKey('  Black   Beans '), 'black beans');
+  assert.deepEqual(m.lineAmount({ qty: 2, unit: 'can', size: { qty: 15, unit: 'oz' } }), { qty: 30, unit: 'oz' });
+  assert.deepEqual(m.lineAmount({ qty: 2, unit: 'can' }), { qty: 2, unit: 'can' });
+  assert.deepEqual(m.lineAmount({ qty: null, unit: null, size: { qty: 15, unit: 'oz' } }), { qty: null, unit: null });
+  // estimate-nutrition and recipe.js read workOut's result and lines by these names.
+  const w = m.workOut({ servings_count: 1, ingredient_items: [{ qty: 1, unit: 'cup', name: 'quark' }] }, [], []);
+  assert.deepEqual(Object.keys(w).sort(), ['complete', 'lines', 'missing', 'needNutrition', 'needWeights', 'perServing']);
+  assert.deepEqual(Object.keys(w.lines[0]).sort(), ['calories', 'counted', 'grams', 'i', 'key', 'name', 'nutritionKey', 'qty', 'unit', 'waiting']);
+  assert.deepEqual(w.needWeights, [{ key: 'quark', name: 'quark', unit: 'cup' }]);
+  // The reference rows it passes in (lookup-usda's reference mode) are read by these fields.
+  const row = { ingredient_key: 'quark', fdc_id: '1', usda_name: 'Quark', per100: { calories: 100 }, source: 'usda', updated_at: '1' };
+  assert.equal(m.nutritionOf('quark', [row]), row);
+  assert.equal(m.gramsPer('quark', 'cup', [{ ingredient_key: 'quark', unit: 'cup', grams: 240, updated_at: '1' }]), 240);
+});
+
+test('a figure one counted line\'s match doesn\'t give is unknown, not the rest added up as if it were zero', () => {
+  const recipe = {
+    servings_count: 1,
+    ingredient_items: [{ qty: 100, unit: 'g', name: 'oats' }, { qty: 100, unit: 'g', name: 'bar' }, { qty: null, unit: null, name: 'salt' }],
+  };
+  const all = { calories: 100, protein_g: 1, carbs_g: 1, fat_g: 1, fiber_g: 10, sodium_mg: 6 };
+  const nutrition = [
+    { ingredient_key: 'oats', usda_name: 'Oats', per100: all },
+    { ingredient_key: 'bar', usda_name: 'Bar', per100: { ...all, fiber_g: null } },
+    { ingredient_key: 'salt', usda_name: 'Salt', per100: { calories: 0 } },
+  ];
+  const w = m.workOut(recipe, nutrition, []);
+  assert.equal(w.complete, true, 'still complete: the rest is known');
+  assert.deepEqual(w.perServing, { calories: 200, protein_g: 2, carbs_g: 2, fat_g: 2, fiber_g: null, sodium_mg: 12 });
+  assert.equal(m.workOut({ ...recipe, ingredient_items: recipe.ingredient_items.slice(0, 1) }, nutrition, []).perServing.fiber_g, 10,
+    'and known when every line gives it');
 });
 
 test('where two people kept a weight or a match for the same thing, the newest wins in any order', () => {

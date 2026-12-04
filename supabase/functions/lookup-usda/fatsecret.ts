@@ -229,8 +229,10 @@ export function per100Of(food: FatSecretFood) {
   const scale = 100 / gramsIn(s)!;
   const per100: Record<string, number | null> = {};
   for (const [theirs, ours] of Object.entries(NUTRIENTS)) {
-    const v = number(s[theirs]);
-    per100[ours] = v == null ? null : Math.round(v * scale * 10) / 10;
+    // Scaled as given, and rounded once: rounded first, a 5 g serving's 0.04 g
+    // of fat was 0 per 100 g instead of 0.8.
+    const v = s[theirs] == null || String(s[theirs]).trim() === "" ? NaN : Number(s[theirs]);
+    per100[ours] = Number.isFinite(v) ? Math.round(v * scale * 10) / 10 : null;
   }
   for (const k of NOT_GIVEN) per100[k] = null;
   return {

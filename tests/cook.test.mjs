@@ -12,6 +12,7 @@ import { loadApp } from './helpers/app.mjs';
 
 const { Alpine, components } = await loadApp();
 const cook = await import('../docs/js/cook.js');
+const m = await import('../docs/js/measures.js');
 const batch = await import('../docs/js/batch.js');
 const local = await import('../docs/js/local.js');
 const { supabase } = await import('../docs/js/supabase.js');
@@ -93,8 +94,8 @@ test('a line measured in cans is priced as the canned food, as the recipe\'s own
   assert.equal(lines[0].nutritionKey, 'chicken breast');
   const r = cook.changesOf(lines, [], []);
   assert.deepEqual(r.needNutrition, ['canned diced green chile']);
-  assert.equal(cook.nutritionKey('Canned  Corn', 'can'), 'canned corn', 'already canned stays as it is');
-  assert.equal(cook.nutritionKey('salsa verde', 'jar'), 'salsa verde');
+  assert.equal(m.nutritionKey('Canned  Corn', 'can'), 'canned corn', 'already canned stays as it is');
+  assert.equal(m.nutritionKey('salsa verde', 'jar'), 'salsa verde');
 });
 
 test('lines cooked as written cost nothing and need nothing', () => {
@@ -125,8 +126,8 @@ test('the latest remembered nutrition for an ingredient wins, and removed ones a
     { ingredient_key: 'onion', usda_name: 'new', updated_at: '2026-12-01' },
     { ingredient_key: 'onion', usda_name: 'gone', updated_at: '2026-12-02', deleted_at: 'x' },
   ];
-  assert.equal(cook.nutritionOf('Onion ', rows).usda_name, 'new');
-  assert.equal(cook.nutritionOf('leek', rows), null);
+  assert.equal(m.nutritionOf('Onion ', rows).usda_name, 'new');
+  assert.equal(m.nutritionOf('leek', rows), null);
 });
 
 test('the batch\'s portions carry the changes; a figure the recipe never had stays unknown', () => {
@@ -189,7 +190,7 @@ test('nutrition is looked up once per ingredient, the best match kept, and repla
     assert.deepEqual(missed, ['unobtainium']);
     assert.deepEqual(calls.map((c) => [c.name, c.body.mode, c.body.query]),
       [['lookup-usda', 'ingredient', 'leek'], ['lookup-usda', 'ingredient', 'unobtainium']]);
-    const first = cook.nutritionOf('leek', await local.all('ingredient_nutrition'));
+    const first = m.nutritionOf('leek', await local.all('ingredient_nutrition'));
     assert.equal(first.usda_name, 'Leeks, raw');
 
     await cook.rememberNutrition('leek', RESULTS.leek[1], ME, await local.all('ingredient_nutrition'));

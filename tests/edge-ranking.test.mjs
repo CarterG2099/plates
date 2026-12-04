@@ -440,10 +440,10 @@ const top = (query, descriptions) =>
   r.rankIngredients(descriptions.map((d) => sr(d)), query, 8).map((x) => x.food.description)[0];
 
 test('an ingredient\'s words, stripped of how it was cut, in USDA\'s spelling', () => {
-  assert.deepEqual(r.ingredientTerms('diced green chile'), { required: ['green', 'chili'], soft: [], search: 'green chili' });
-  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers'), { required: ['pepper', 'hot', 'chili', 'green'], soft: [], search: 'pepper hot chili green' });
-  assert.deepEqual(r.ingredientTerms('frozen corn'), { required: ['corn'], soft: ['frozen'], search: 'frozen corn' });
-  assert.deepEqual(r.ingredientTerms('boneless skinless chicken breasts'), { required: ['chicken', 'breast'], soft: [], search: 'chicken breast' });
+  assert.deepEqual(r.ingredientTerms('diced green chile'), { required: ['green', 'chili'], soft: [], optional: [], search: 'green chili' });
+  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers'), { required: ['pepper', 'hot', 'chili', 'green'], soft: [], optional: [], search: 'pepper hot chili green' });
+  assert.deepEqual(r.ingredientTerms('frozen corn'), { required: ['corn'], soft: ['frozen'], optional: [], search: 'frozen corn' });
+  assert.deepEqual(r.ingredientTerms('boneless skinless chicken breasts'), { required: ['chicken', 'breast'], soft: [], optional: [], search: 'chicken breast' });
 });
 
 test('the plain food beats a dish made from it', () => {
@@ -483,15 +483,84 @@ test('raw is preferred unless a state was asked for', () => {
   assert.equal(top('canned green chile', ['Peppers, chili, green, canned', 'Peppers, hot chili, green, raw']), 'Peppers, chili, green, canned');
 });
 
-test('every word is needed; with none matching, the first word is let go', () => {
+test('every word that says what it is is needed; one that says which kind is not', () => {
   assert.equal(r.scoreIngredient({ required: ['banana', 'pepper'], soft: [] }, sr('Peppers, hot chili, green, raw')), 0);
   assert.equal(top('smoked paprika', ['Spices, paprika']), 'Spices, paprika');
   assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'unobtainium', 8), []);
   assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'diced', 8), [], 'nothing left to look for');
 });
 
+// The household's saved matches, every one the old ranking's top pick, were
+// these wrong foods: the descriptions are USDA's own, from those rows.
+test('the wrong foods the old ranking picked lose to the food itself', () => {
+  assert.equal(top('milk', [
+    'Milk, buttermilk, dried',
+    'Milk, human, mature, fluid',
+    'Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)',
+    'Milk, whole, 3.25% milkfat, with added vitamin D',
+  ]), 'Milk, whole, 3.25% milkfat, with added vitamin D', '"with added vitamin D" is not a dish made with milk');
+  assert.equal(top('eggs', ['Egg, white, raw, fresh', 'Egg, yolk, raw, fresh', 'Egg, whole, raw, fresh']), 'Egg, whole, raw, fresh');
+  assert.equal(top('egg white', ['Egg, whole, raw, fresh', 'Egg, white, raw, fresh']), 'Egg, white, raw, fresh');
+  assert.equal(top('lemon', ['Lemon juice, raw', 'Lemon peel, raw', 'Lemons, raw, without peel']), 'Lemons, raw, without peel');
+  assert.equal(top('lemon juice', ['Lemons, raw, without peel', 'Lemon juice, raw']), 'Lemon juice, raw');
+  assert.equal(top('cinnamon', ['Cinnamon buns, frosted (includes honey buns)', 'Spices, cinnamon, ground']), 'Spices, cinnamon, ground');
+  assert.equal(top('jalapeño', ['Beverages, PEPSICO QUAKER, Gatorade, G performance O 2, ready-to-drink.', 'Peppers, jalapeno, raw']),
+    'Peppers, jalapeno, raw', 'accents dropped, and "o" is not a word of it');
+  assert.equal(top('water', ['Water convolvulus,raw', 'Beverages, water, tap, drinking']), 'Beverages, water, tap, drinking');
+  assert.equal(top('pepper', ['Pepper, banana, raw', 'Spices, pepper, black']), 'Spices, pepper, black', 'salt and pepper');
+  assert.equal(top('bacon', ['Bacon, meatless', 'Pork, cured, bacon, unprepared']), 'Pork, cured, bacon, unprepared');
+  assert.equal(top('sweet potato', ['Sweet potato leaves, raw', 'Sweet potato, raw, unprepared (Includes foods for USDA\'s Food Distribution Program)']),
+    'Sweet potato, raw, unprepared (Includes foods for USDA\'s Food Distribution Program)');
+  assert.equal(top('olive oil', ['Oil, corn, peanut, and olive', 'Oil, olive, salad or cooking']), 'Oil, olive, salad or cooking');
+  assert.equal(top('ground nutmeg', ['Oil, nutmeg butter', 'Spices, nutmeg, ground']), 'Spices, nutmeg, ground');
+  assert.equal(top('ground ginger', ['Ginger root, raw', 'Spices, ginger, ground']), 'Spices, ginger, ground');
+  assert.equal(top('ground beef', ['Beef, cured, corned beef, brisket, raw', 'Beef, variety meats and by-products, liver, raw',
+    'Beef, ground, 80% lean meat / 20% fat, raw']), 'Beef, ground, 80% lean meat / 20% fat, raw');
+  assert.equal(top('whole milk', ['Milk, human, mature, fluid', 'Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D',
+    'Milk, whole, 3.25% milkfat, with added vitamin D']), 'Milk, whole, 3.25% milkfat, with added vitamin D');
+  assert.equal(top('creamy peanut butter', ['Peanut butter with omega-3, creamy', 'Peanut butter, smooth style, with salt']),
+    'Peanut butter, smooth style, with salt', 'the kind is worth less than being the plain food');
+  assert.equal(top('baking powder', ['Leavening agents, baking powder, low-sodium', 'Leavening agents, baking powder, double-acting, sodium aluminum sulfate']),
+    'Leavening agents, baking powder, double-acting, sodium aluminum sulfate');
+  assert.equal(top('salted peanut', ['Nuts, mixed nuts, oil roasted, without peanuts, lightly salted', 'Peanuts, all types, oil-roasted, with salt']),
+    'Peanuts, all types, oil-roasted, with salt', '"without peanuts" is not peanuts');
+  assert.equal(top('rice', ['Rice, brown, long-grain, raw', 'Rice, white, long-grain, regular, raw, enriched']), 'Rice, white, long-grain, regular, raw, enriched');
+  assert.equal(top('sugar', ['Sugars, brown', 'Sugars, granulated']), 'Sugars, granulated');
+  assert.equal(top('beef broth', ['Soup, beef broth, cubed, dry', 'Soup, beef broth or bouillon, canned, ready-to-serve']),
+    'Soup, beef broth or bouillon, canned, ready-to-serve');
+});
+
+test('a food missing a word that says what the ingredient is, or far from it, is no match, and FatSecret is asked instead', () => {
+  const none = (query, descriptions) => assert.deepEqual(r.rankIngredients(descriptions.map((d) => sr(d)), query, 8), [], query);
+  none('coconut flake', ['Onions, dehydrated flakes']);
+  none('romaine lettuce heart', ['Hearts of palm, raw']);
+  none('red curry paste', ['Nuts, almond paste']);
+  none('stew meat', ['Meat extender']);
+  none('kalamata olive', ['Olive loaf, pork']);
+  none('canned artichoke hearts in water', ['Fish, tuna, light, canned in water, drained solids']);
+  none('canned water chestnut', ['Nuts, chestnuts, chinese, dried']);
+  none('flax meal', ['Soy meal, defatted, raw']);
+  none('italian seasoning', ['Seasoning mix, dry, chili, original']);
+  none('ranch dressing mix', ['Beverages, Cocoa mix, powder']);
+  none('chocolate chips', ['Cookies, chocolate chip, dry mix'], 'there, but far from it');
+  none('coconut sugar', ['Breakfast bars, oats, sugar, raisins, coconut (include granola bar)']);
+  none('crushed red pepper flake', ['Onions, dehydrated flakes']);
+  none('chicken bone broth', ['Fish broth']);
+});
+
+test('the words of an ingredient: joining words and how it was cut go, the kind is optional, a few names are USDA\'s', () => {
+  assert.deepEqual(r.ingredientTerms('ground beef'), { required: ['beef'], soft: [], optional: ['ground'], search: 'ground beef' });
+  assert.deepEqual(r.ingredientTerms('chicken breast with skin').required, ['chicken', 'breast', 'skin']);
+  assert.deepEqual(r.ingredientTerms('salt to taste').required, ['salt']);
+  assert.equal(r.ingredientTerms('pepper').search, 'pepper black');
+  assert.equal(r.ingredientTerms('black pepper').search, 'black pepper');
+  assert.equal(r.ingredientTerms('pepper', { usdaWords: false }).search, 'pepper');
+  assert.equal(r.ingredientTerms('jalapeño pepper').search, 'jalapeno pepper');
+  assert.deepEqual(r.ingredientTerms('light').required, ['light'], 'a name that is only a kind still needs it');
+});
+
 test('an ingredient can be kept in its own words, for FatSecret, which names foods as people do', () => {
-  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers', { usdaWords: false }), { required: ['poblano', 'pepper'], soft: [], search: 'poblano pepper' });
+  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers', { usdaWords: false }), { required: ['poblano', 'pepper'], soft: [], optional: [], search: 'poblano pepper' });
   assert.equal(r.ingredientTerms('chopped cilantro', { usdaWords: false }).search, 'cilantro');
   const foods = [sr('Poblano Peppers'), sr('Peppers, hot chili, green, raw')];
   assert.deepEqual(r.rankIngredients(foods, 'poblano pepper', 5, { usdaWords: false }).map((x) => x.food.description), ['Poblano Peppers']);

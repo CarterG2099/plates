@@ -10,6 +10,7 @@ import { loadApp } from './helpers/app.mjs';
 
 const { Alpine, components } = await loadApp();
 const rn = await import('../docs/js/recipe-nutrition.js');
+const m = await import('../docs/js/measures.js');
 const local = await import('../docs/js/local.js');
 const { supabase } = await import('../docs/js/supabase.js');
 
@@ -36,7 +37,7 @@ const LEARNED = [{ ingredient_key: 'quark', unit: 'cup', grams: 240 }];
 // ---- the arithmetic ------------------------------------------------------------------
 
 test('every line is weighed, priced per 100 g, added up and divided by the servings', () => {
-  const r = rn.workOut(CHILI, NUTRITION, LEARNED);
+  const r = m.workOut(CHILI, NUTRITION, LEARNED);
   assert.equal(r.complete, true);
   assert.deepEqual(r.missing, []);
   // 907.2 g chicken, 850.5 g canned beans, 240 g quark.
@@ -53,19 +54,19 @@ test('every line is weighed, priced per 100 g, added up and divided by the servi
 });
 
 test('a can is the canned food, sized by its size', () => {
-  const [, beans] = rn.linesOf(CHILI);
+  const [, beans] = m.nutritionLines(CHILI);
   assert.deepEqual([beans.qty, beans.unit, beans.nutritionKey, beans.key], [30, 'oz', 'canned great northern bean', 'great northern bean']);
 });
 
 test('a figure no ingredient has stays unknown, not zero', () => {
   const only = { ...CHILI, ingredient_items: [ITEMS[1]] };
-  const r = rn.workOut(only, [row('chicken breast', 'Chicken', per(120, 22.5, 0, 2.6))], []);
+  const r = m.workOut(only, [row('chicken breast', 'Chicken', per(120, 22.5, 0, 2.6))], []);
   assert.equal(r.perServing.fiber_g, null);
   assert.equal(r.perServing.calories, Math.round(907.184 * 1.2 / 6));
 });
 
 test('what stops it is said, and nothing is worked out until it is all there', () => {
-  const r = rn.workOut(CHILI, NUTRITION.slice(0, 1), []);
+  const r = m.workOut(CHILI, NUTRITION.slice(0, 1), []);
   assert.equal(r.complete, false);
   assert.equal(r.perServing, null);
   assert.deepEqual(r.needWeights, [{ key: 'quark', name: 'quark', unit: 'cup' }]);
@@ -74,19 +75,19 @@ test('what stops it is said, and nothing is worked out until it is all there', (
   assert.deepEqual(r.lines.map((l) => l.waiting), [null, 'nutrition', 'weight', null]);
   assert.equal(r.lines[1].grams, 850, 'the weight is known while the nutrition is looked up');
 
-  assert.deepEqual(rn.workOut({ ...CHILI, servings_count: null }, NUTRITION, LEARNED).missing, ['how many servings it makes']);
-  assert.deepEqual(rn.workOut({ ...CHILI, ingredient_items: null }, NUTRITION, LEARNED).missing, ['its ingredients read into amounts']);
-  assert.deepEqual(rn.workOut({ ...CHILI, ingredient_items: [ITEMS[1], ITEMS[1]] }, [], []).missing, ['2 ingredients still to look up']);
-  assert.deepEqual(rn.workOut({ ...CHILI, ingredient_items: [ITEMS[1], ITEMS[1]] }, [], []).needNutrition, ['chicken breast'], 'asked once');
-  assert.deepEqual(rn.workOut({ ...CHILI, ingredient_items: [ITEMS[1]] }, [], []).missing, ['one ingredient still to look up']);
-  assert.deepEqual(rn.workOut({ ...CHILI, ingredient_items: [ITEMS[3], ITEMS[3]] }, NUTRITION, []).needWeights,
+  assert.deepEqual(m.workOut({ ...CHILI, servings_count: null }, NUTRITION, LEARNED).missing, ['how many servings it makes']);
+  assert.deepEqual(m.workOut({ ...CHILI, ingredient_items: null }, NUTRITION, LEARNED).missing, ['its ingredients read into amounts']);
+  assert.deepEqual(m.workOut({ ...CHILI, ingredient_items: [ITEMS[1], ITEMS[1]] }, [], []).missing, ['2 ingredients still to look up']);
+  assert.deepEqual(m.workOut({ ...CHILI, ingredient_items: [ITEMS[1], ITEMS[1]] }, [], []).needNutrition, ['chicken breast'], 'asked once');
+  assert.deepEqual(m.workOut({ ...CHILI, ingredient_items: [ITEMS[1]] }, [], []).missing, ['one ingredient still to look up']);
+  assert.deepEqual(m.workOut({ ...CHILI, ingredient_items: [ITEMS[3], ITEMS[3]] }, NUTRITION, []).needWeights,
     [{ key: 'quark', name: 'quark', unit: 'cup' }], 'a weight asked once, however many lines need it');
 });
 
 // ---- writing it onto the recipe ------------------------------------------------------
 
 test('written when complete, different, and not typed in by hand', () => {
-  const r = rn.workOut(CHILI, NUTRITION, LEARNED);
+  const r = m.workOut(CHILI, NUTRITION, LEARNED);
   assert.equal(rn.shouldWrite(CHILI, r), true, 'over an AI estimate');
   assert.equal(rn.shouldWrite({ ...CHILI, nutrition_source: null, calories: null }, r), true, 'where there was nothing');
   assert.equal(rn.shouldWrite({ ...CHILI, nutrition_source: 'manual' }, r), false, 'never over typed-in numbers');
@@ -97,7 +98,7 @@ test('written when complete, different, and not typed in by hand', () => {
   assert.equal(rn.shouldWrite({ ...same, fiber_g: null }, r), true, 'a figure gained');
   assert.equal(rn.shouldWrite({ ...same, calories: String(same.calories) }, r), false, 'numbers come back as text from Postgres');
   assert.equal(rn.shouldWrite({ ...same, protein_g: same.protein_g + 0.04 }, r), false, 'within the rounding');
-  assert.equal(rn.shouldWrite(CHILI, rn.workOut(CHILI, [], [])), false, 'not while incomplete');
+  assert.equal(rn.shouldWrite(CHILI, m.workOut(CHILI, [], [])), false, 'not while incomplete');
 });
 
 function stubRpc(error = null) {
@@ -111,7 +112,7 @@ test('writing back sends the figures to the members-only function and updates th
   const rpc = stubRpc();
   try {
     const recipe = { ...CHILI };
-    const figures = rn.workOut(CHILI, NUTRITION, LEARNED).perServing;
+    const figures = m.workOut(CHILI, NUTRITION, LEARNED).perServing;
     await rn.writeBack(recipe, figures);
     assert.deepEqual(rpc.calls, [['plates', 'set_recipe_nutrition', { p_recipe: 38, p_figures: figures, p_replace_manual: false }]]);
     assert.equal(recipe.calories, figures.calories);
@@ -136,7 +137,7 @@ test('writing back sends the figures to the members-only function and updates th
 test('a pass looks up what\'s missing once, then writes only the complete, changed recipes', async () => {
   const rpc = stubRpc();
   try {
-    const done = { ...CHILI, id: 39, ...rn.workOut(CHILI, NUTRITION, LEARNED).perServing, nutrition_source: 'ingredients' };
+    const done = { ...CHILI, id: 39, ...m.workOut(CHILI, NUTRITION, LEARNED).perServing, nutrition_source: 'ingredients' };
     const typed = { ...CHILI, id: 40, nutrition_source: 'manual' };
     const unread = { ...CHILI, id: 41, ingredient_items: null };
     const chili = { ...CHILI };
@@ -344,7 +345,8 @@ test('the app works recipes out in the background at start, looking up only what
   try {
     await store.refreshRecipeNutrition();
     assert.deepEqual(asked, ['parsnip', 'kohlrabi paste'], "one already known to have no match is not asked again, and Mom's recipe isn't worked out");
-    assert.deepEqual(gemini, [], 'a package is not a weight Gemini is asked for');
+    assert.deepEqual(gemini, [{ mode: 'measures', items: [{ key: 'taco seasoning', name: 'taco seasoning', unit: 'package' }] }],
+      'a package is weighed like any other unit, or a recipe with one never adds up');
     assert.ok((await rn.missedKeys()).has('kohlrabi paste'), 'and the new one with no match is remembered');
     assert.equal(rpc.calls.length, 0, 'incomplete, so not written');
   } finally {
@@ -405,7 +407,7 @@ const SKYR = { fdc_id: '9', name: 'Yogurt, skyr', per100: per(63, 11, 4, 0.2, 0,
 async function unworked(page, { extra = [], name = 'skyr' } = {}) {
   for (const r of NUTRITION.slice(0, 2)) await local.save('ingredient_nutrition', { ...r }, 'me@example.com');
   await Alpine.store('data').refreshCore();
-  const recipe = { ...CHILI, id: 80, ingredient_items: [...ITEMS.slice(0, 3), { qty: 200, unit: 'g', name }, ...extra], ...Object.fromEntries(rn.FIGURES.map((f) => [f, null])), nutrition_source: null };
+  const recipe = { ...CHILI, id: 80, ingredient_items: [...ITEMS.slice(0, 3), { qty: 200, unit: 'g', name }, ...extra], ...Object.fromEntries(m.FIGURES.map((f) => [f, null])), nutrition_source: null };
   Object.assign(Alpine.store('recipes'), { list: [recipe], status: 'done', fetchedAt: Date.now() });
   return Alpine.store('recipes').list[0];
 }
@@ -543,7 +545,7 @@ test('Work it out is offered in the search, the Recipes view and the sheet', asy
 test('a line matched to a FatSecret food says so, and the summary names no source', async () => {
   const page = logPage();
   const fromFatSecret = NUTRITION.map((r) => (r.ingredient_key === 'quark' ? { ...r, usda_name: 'Quark', source: 'fatsecret' } : r));
-  const w = rn.workOut(CHILI, fromFatSecret, LEARNED);
+  const w = m.workOut(CHILI, fromFatSecret, LEARNED);
   assert.deepEqual(w.lines.filter((l) => l.counted).map((l) => l.source), ['usda', 'usda', 'fatsecret']);
   assert.equal(page.hasFatSecretMatch, undefined);
 

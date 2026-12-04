@@ -20,7 +20,7 @@ import { supabase } from './supabase.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
 import { toDateOnly, STORE_BRANDS } from './food.js';
-import { MASS, VOLUME, packagesFor, REFERENCE } from './measures.js';
+import { MASS, VOLUME, nutritionLines, packagesFor, REFERENCE, singular } from './measures.js';
 
 /**
  * Walmart's add-to-cart link. Not documented by Walmart — it came from a
@@ -109,15 +109,7 @@ export function productLabel(product) {
   return product?.brand ? `${name} · ${product.brand}` : name;
 }
 
-/** One word, singular: ingredient keys are singular, product names often aren't. */
-function singular(w) {
-  // A word that only looks plural (molasses, swiss) is cut the same way in the key and the name, so still matches.
-  if (w.length <= 3 || !w.endsWith('s')) return w;
-  if (w.endsWith('ies')) return `${w.slice(0, -3)}y`;                     // berries
-  if (/(oes|ches|shes|xes)$/.test(w)) return w.slice(0, -2);              // tomatoes, peaches, radishes, boxes
-  return w.slice(0, -1);                                                  // beans, chiles
-}
-
+// Ingredient keys are singular, product names often aren't: both go through measures.singular.
 const words = (text) => String(text ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   .split(/[^a-z0-9]+/).filter(Boolean).map(singular);
 
@@ -391,17 +383,7 @@ async function ask(body) {
 export function itemsOf(recipe) {
   const items = recipe?.ingredient_items;
   if (!Array.isArray(items)) return null;
-  return items.filter((i) => i && String(i.name ?? '').trim()).map((i) => {
-    const name = String(i.name).trim();
-    const sized = i.qty != null && i.size?.qty > 0 && i.size?.unit;
-    return {
-      key: name.toLowerCase().replace(/\s+/g, ' '),
-      name,
-      qty: sized ? i.qty * i.size.qty : (i.qty ?? null),
-      unit: sized ? i.size.unit : (i.unit ?? null),
-      staple: i.staple === true,
-    };
-  });
+  return nutritionLines(recipe).map(({ i, key, name, qty, unit }) => ({ key, name, qty, unit, staple: items[i].staple === true }));
 }
 
 /**
