@@ -807,7 +807,7 @@
                   <b x-text="r.title"></b>
                   <small x-text="recipeWhyNot(r)"></small>
                 </button>
-                <button class="btn" x-show="!recipeHasNutrition(r)" @click="workOutRecipe(r)" :disabled="workingOut"
+                <button class="btn" x-show="recipeCanWorkOut(r)" @click="workOutRecipe(r)" :disabled="workingOut"
                         x-text="workingOut === r.id ? 'Working it out…' : 'Work it out'"></button>
                 <span class="pill" x-show="recipeHasNutrition(r)">recipe</span>
               </div>
@@ -879,7 +879,7 @@
                     <b x-text="r.title"></b>
                     <small x-text="recipeWhyNot(r)"></small>
                   </button>
-                  <button class="btn" x-show="!recipeHasNutrition(r)" @click="workOutRecipe(r)" :disabled="workingOut"
+                  <button class="btn" x-show="recipeCanWorkOut(r)" @click="workOutRecipe(r)" :disabled="workingOut"
                           x-text="workingOut === r.id ? 'Working it out…' : 'Work it out'"></button>
                   <button class="tap" @click="openBreakdown(r)" :aria-label="`How ${r.title} is worked out`"><svg class="icon icon-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
                 </div>

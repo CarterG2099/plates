@@ -2636,13 +2636,19 @@ Alpine.data('logPage', () => ({
   get recipeRows() { return recipes.mineFirst(recipes.searchRecipes(this.ourRecipes, this.term), this.email); },
   recipeHasNutrition(r) { return recipes.hasNutrition(r); },
 
-  /** Why a recipe can't be logged yet, in the greyed row. */
+  /** Why a recipe can't be logged yet, short enough for the greyed row. */
   recipeWhyNot(r) {
-    const data = snapshot();
-    const w = recipeNutrition.workOut(r, data.ingredientNutrition, data.ingredientMeasures);
-    if (!(Number(r.servings_count) > 0)) return 'No nutrition yet: it doesn\'t say how many servings it makes';
-    if (!w.lines.length) return 'No nutrition yet: its ingredients haven\'t been read';
+    if (!(Number(r.servings_count) > 0)) return 'No servings count';
+    if (!recipeNutrition.linesOf(r).length) return 'Ingredients not read yet';
     return 'No nutrition yet';
+  },
+
+  /**
+   * Whether Work it out can help: it looks ingredients up, but the servings
+   * and the ingredient list itself are fixed in the recipes app.
+   */
+  recipeCanWorkOut(r) {
+    return !recipes.hasNutrition(r) && Number(r.servings_count) > 0 && recipeNutrition.linesOf(r).length > 0;
   },
 
   workingOut: null,   // the id of the recipe being worked out

@@ -507,16 +507,27 @@ test('Work it out: one at a time', async () => {
   }
 });
 
-test('a greyed recipe says why it can\'t be logged', () => {
+test('a greyed recipe says why it can\'t be logged, in a few words', () => {
   const page = logPage();
-  assert.equal(page.recipeWhyNot({ ...CHILI, servings_count: null }), "No nutrition yet: it doesn't say how many servings it makes");
-  assert.equal(page.recipeWhyNot({ ...CHILI, ingredient_items: null }), "No nutrition yet: its ingredients haven't been read");
+  assert.equal(page.recipeWhyNot({ ...CHILI, servings_count: null }), 'No servings count');
+  assert.equal(page.recipeWhyNot({ ...CHILI, servings_count: 0 }), 'No servings count');
+  assert.equal(page.recipeWhyNot({ ...CHILI, ingredient_items: null }), 'Ingredients not read yet');
+  assert.equal(page.recipeWhyNot({ ...CHILI, ingredient_items: [null, { name: ' ' }] }), 'Ingredients not read yet');
   assert.equal(page.recipeWhyNot(CHILI), 'No nutrition yet');
+});
+
+test('Work it out is offered only where it can help: not for servings or ingredients, which the recipes app fixes', () => {
+  const page = logPage();
+  const blank = { ...CHILI, calories: null };
+  assert.equal(page.recipeCanWorkOut(blank), true);
+  assert.equal(page.recipeCanWorkOut(CHILI), false, 'already has nutrition');
+  assert.equal(page.recipeCanWorkOut({ ...blank, servings_count: null }), false);
+  assert.equal(page.recipeCanWorkOut({ ...blank, ingredient_items: null }), false);
 });
 
 test('Work it out is offered in the search, the Recipes view and the sheet', async () => {
   const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
-  const button = /x-show="!recipeHasNutrition\(r\)" @click="workOutRecipe\(r\)"/;
+  const button = /x-show="recipeCanWorkOut\(r\)" @click="workOutRecipe\(r\)"/;
   const search = html.slice(html.indexOf('x-for="r in recipeMatches"'), html.indexOf('x-for="item in results"'));
   assert.match(search, button);
   assert.match(search, /x-text="recipeWhyNot\(r\)"/);
