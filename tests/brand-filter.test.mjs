@@ -191,3 +191,37 @@ test('the meal builder and food sheet show the name without its brand, and no br
   const css = await read('../docs/css/pages.css');
   assert.match(css, /\.sheet-brand \{[^}]*display: block;/, 'its own line under the name');
 });
+
+test('a chain USDA leads with in capitals is the brand when none is set', () => {
+  const l = (name, brand) => food.labelOf({ name, brand });
+  assert.deepEqual(l('CHICK-FIL-A, chicken sandwich'), { name: 'chicken sandwich', brand: 'Chick-Fil-A' });
+  assert.deepEqual(l('CHICK-FIL-A, Chick-n-Strips'), { name: 'Chick-n-Strips', brand: 'Chick-Fil-A' });
+  assert.deepEqual(l('PAPA JOHN\'S 14" Pepperoni Pizza, Original Crust'),
+    { name: '14" Pepperoni Pizza, Original Crust', brand: 'Papa John\'s' }, 'two words in capitals, no comma');
+  assert.deepEqual(l('KFC, Original Recipe'), { name: 'Original Recipe', brand: 'Kfc' });
+  assert.deepEqual(l('KFC, BBQ Wings'), { name: 'BBQ Wings', brand: 'Kfc' }, 'the brand ends at its comma');
+  assert.deepEqual(l('BBQ Sauce'), { name: 'BBQ Sauce', brand: '' }, 'one plain word in capitals is just the name');
+  assert.deepEqual(l('TRAIL MIX'), { name: 'TRAIL MIX', brand: '' }, 'capitals throughout are the name');
+  assert.deepEqual(l('Milk, reduced fat'), { name: 'Milk, reduced fat', brand: '' });
+  assert.deepEqual(l('LYTE Blueberry Pomegranate', 'BODYARMOR'), { name: 'LYTE Blueberry Pomegranate', brand: 'BODYARMOR' },
+    'a brand already set is left alone');
+});
+
+test('a brand takes foods whose name starts with it, whether or not a brand is set', () => {
+  assert.equal(food.ofBrand({ name: 'Chick-fil-a Sauce' }, 'Chick-Fil-A'), true);
+  assert.equal(food.ofBrand({ name: 'Chick Fil A Sauce' }, 'Chick-Fil-A'), true);
+  assert.equal(food.ofBrand({ name: 'CHICK-FIL-A, hash browns' }, 'Chick-Fil-A'), true);
+  assert.equal(food.ofBrand({ name: 'Spicy Sandwich', brand: 'Chick-fil-A' }, 'Chick-Fil-A'), true);
+  assert.equal(food.ofBrand({ name: 'Chicken Sauce' }, 'Chick-Fil-A'), false);
+  assert.equal(food.ofBrand({ name: 'Sauce', brand: 'Raising Cane\'s' }, 'Chick-Fil-A'), false);
+  assert.equal(food.ofBrand({ name: 'Anything' }, '!!'), false, 'punctuation alone is no brand');
+
+  const p = page('chick fil a', [
+    result('CHICK-FIL-A, chicken sandwich', null, 'SR Legacy'),
+    result('Chick-fil-a Sauce', null, 'Open Food Facts'),
+    result('Chicken Sandwich', 'Popeyes'),
+  ]);
+  assert.equal(p.label(p.onlineResults[0].draft).brand, 'Chick-Fil-A', 'the button shows on USDA\'s row');
+  p.filterBrand('Chick-Fil-A');
+  assert.deepEqual(p.onlineResults.map((r) => r.draft.name), ['CHICK-FIL-A, chicken sandwich', 'Chick-fil-a Sauce']);
+});

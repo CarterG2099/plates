@@ -2349,7 +2349,7 @@ Alpine.data('logPage', () => ({
       list = list.filter((f) => f.owner_email === this.email && food.isCreated(f));
     }
     const brand = this.activeBrand;
-    if (brand) list = list.filter((f) => food.sameBrand(food.labelOf(f).brand, brand));
+    if (brand) list = list.filter((f) => food.ofBrand(f, brand));
     return list.slice(0, 60);
   },
 
@@ -3050,7 +3050,7 @@ Alpine.data('logPage', () => ({
     const local = this.mealChoices;
     const brand = this.mealBrand;
     return this.mealOnline.results.filter((r) => !local.some((f) => food.matchesDraft(f, r.draft))
-      && (!brand || food.sameBrand(food.labelOf(r.draft).brand, brand)));
+      && (!brand || food.ofBrand(r.draft, brand)));
   },
 
   get mealOnlineBusy() {
@@ -3073,7 +3073,7 @@ Alpine.data('logPage', () => ({
   get mealChoices() {
     const brand = this.mealBrand;
     return food.searchFoods(this.ranked, this.mealTerm)
-      .filter((f) => !brand || food.sameBrand(food.labelOf(f).brand, brand))
+      .filter((f) => !brand || food.ofBrand(f, brand))
       .slice(0, 30);
   },
 
@@ -3176,7 +3176,7 @@ Alpine.data('logPage', () => ({
     const mine = this.results;
     const brand = this.activeBrand;
     return this.online.results.filter((r) => !mine.some((f) => food.matchesDraft(f, r.draft))
-      && (!brand || food.sameBrand(food.labelOf(r.draft).brand, brand)));
+      && (!brand || food.ofBrand(r.draft, brand)));
   },
 
   /** A row's name and brand, the brand taken off the front of the name. */

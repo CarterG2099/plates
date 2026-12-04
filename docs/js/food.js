@@ -637,7 +637,51 @@ export function labelOf(item) {
     const store = STORE_BRANDS.find((b) => fold(b) === fold(lead));
     if (rest && (store || sameBrand(lead, brand))) return { name: rest, brand: store ?? lead };
   }
+  if (!brand) {
+    const chain = capitalLead(name);
+    if (chain) return chain;
+  }
   return { name, brand };
+}
+
+const isCapitals = (word) => {
+  const letters = word.replace(/[^A-Za-z]/g, '');
+  return letters.length >= 2 && (word.match(/[A-Z]/g) ?? []).length / letters.length >= 0.8;
+};
+
+/**
+ * USDA's restaurant foods carry no brand but lead with the chain in capitals:
+ * "CHICK-FIL-A, chicken sandwich", "PAPA JOHN'S 14" Pepperoni Pizza". A lead of
+ * capitals is the brand when a comma ends it or it's more than one plain word,
+ * so "BBQ Sauce" stays a name, and so does a name in capitals throughout.
+ */
+function capitalLead(name) {
+  const words = name.split(/\s+/);
+  let n = 0;
+  while (n < words.length && isCapitals(words[n].replace(/,$/, ''))) {
+    n += 1;
+    if (words[n - 1].endsWith(',')) break;
+  }
+  if (!n) return null;
+  const lead = words.slice(0, n).join(' ').replace(/,$/, '');
+  const rest = words.slice(n).join(' ').trim();
+  const marked = words[n - 1].endsWith(',') || n > 1 || /['’-]/.test(lead);
+  if (!marked || !/[a-z]/.test(rest)) return null;
+  const titled = lead.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, at, c) => at + c.toUpperCase());
+  return { name: rest, brand: titled };
+}
+
+/**
+ * Whether a food is the brand's, for the brand filter: its brand as shown, or,
+ * with no brand at all, its name starting with the brand, as "Chick-fil-a
+ * Sauce" does. Only for a brand of two parts or more: a one-word brand is often
+ * a food too, and Chipotle Powder isn't the restaurant's.
+ */
+export function ofBrand(item, brand) {
+  const own = labelOf(item).brand;
+  if (own) return sameBrand(own, brand);
+  const parts = fold(brand).split(/[^a-z0-9]+/).filter(Boolean);
+  return parts.length > 1 && fold(item?.name).replace(/[^a-z0-9]/g, '').startsWith(parts.join(''));
 }
 
 /** One phrase against one food. */
