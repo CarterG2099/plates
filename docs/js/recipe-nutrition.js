@@ -18,8 +18,8 @@
  */
 import * as local from './local.js';
 import { supabase } from './supabase.js';
-import { gramsOf } from './measures.js';
-import { nutritionOf, nutritionKey } from './cook.js';
+import { gramsOf, nutritionKey, nutritionLines } from './measures.js';
+import { nutritionOf } from './cook.js';
 
 export { nutritionKey };
 
@@ -31,30 +31,8 @@ const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
 /** Where the recipe's numbers came from, as the recipes app stores it. */
 export const SOURCE = 'ingredients';
 
-/**
- * Each ingredient line as it's weighed and priced: its place in
- * ingredient_items (headings included, as cook records count), name, amount in
- * the line's own unit (a sized container already in its size's unit), the key
- * its weight is known by, the key its nutrition is known by.
- */
-export function linesOf(recipe) {
-  const raw = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
-  const out = [];
-  raw.forEach((item, i) => {
-    const name = String(item?.name ?? '').trim();
-    if (!name) return;
-    const sized = item.qty != null && item.size?.qty > 0 && item.size?.unit;
-    out.push({
-      i,
-      name,
-      key: name.toLowerCase().replace(/\s+/g, ' '),
-      nutritionKey: nutritionKey(name, item.unit),
-      qty: sized ? item.qty * item.size.qty : (item.qty ?? null),
-      unit: sized ? item.size.unit : (item.unit ?? null),
-    });
-  });
-  return out;
-}
+/** Each ingredient line as it's weighed and priced (see measures.js). */
+export const linesOf = nutritionLines;
 
 /**
  * Add the recipe up.

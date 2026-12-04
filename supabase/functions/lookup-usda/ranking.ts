@@ -403,11 +403,16 @@ const wordsOf = (text: string) =>
 /**
  * The words to look an ingredient up by, and which of them must match:
  * "diced green chile" → green chili; "3 poblano peppers" → pepper hot chili green.
+ * `usdaWords: false` keeps the name as people say it ("poblano pepper"), for a
+ * source like FatSecret that files foods that way.
  */
-export function ingredientTerms(query: string): { required: string[]; soft: string[]; search: string } {
+export function ingredientTerms(
+  query: string,
+  { usdaWords = true }: { usdaWords?: boolean } = {},
+): { required: string[]; soft: string[]; search: string } {
   let words = wordsOf(query).filter((w) => !PREPARATION.has(w) && !/^\d/.test(w));
   const joined = words.join(" ");
-  for (const [name, usda] of Object.entries(ALIASES)) {
+  for (const [name, usda] of usdaWords ? Object.entries(ALIASES) : []) {
     const key = wordsOf(name).join(" ");
     if (joined.includes(key)) {
       words = [...joined.replace(key, usda).split(" ").filter(Boolean)];
@@ -451,8 +456,13 @@ export function scoreIngredient(terms: { required: string[]; soft: string[] }, f
  * food has them all, the first word is let go, as "smoked paprika" is still
  * paprika, down to the last one.
  */
-export function rankIngredients(foods: UsdaFood[], query: string, limit: number) {
-  const terms = ingredientTerms(query);
+export function rankIngredients(
+  foods: UsdaFood[],
+  query: string,
+  limit: number,
+  options: { usdaWords?: boolean } = {},
+) {
+  const terms = ingredientTerms(query, options);
   for (let drop = 0; drop < Math.max(1, terms.required.length); drop++) {
     const t = { required: terms.required.slice(drop), soft: terms.soft };
     const ranked = foods

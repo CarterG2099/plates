@@ -102,3 +102,29 @@ test('every reference weight is a positive number for a unit that can be learned
   }
   assert.ok(Object.keys(m.REFERENCE).length >= 150);
 });
+
+// ---- shared with the recipes app -------------------------------------------------
+
+test('a recipe\'s lines and their nutrition keys are read here, where the recipes app reads them too', async () => {
+  const recipe = {
+    ingredient_items: [
+      { qty: 2, unit: 'can', size: { qty: 15, unit: 'oz' }, name: 'Great Northern Beans' },
+      { qty: null, unit: null, name: '' },
+      { qty: 1, unit: 'can', name: 'diced green chile' },
+      { qty: null, unit: null, name: 'salt' },
+    ],
+  };
+  assert.deepEqual(m.nutritionLines(recipe), [
+    { i: 0, name: 'Great Northern Beans', key: 'great northern beans', nutritionKey: 'canned great northern beans', qty: 30, unit: 'oz' },
+    { i: 2, name: 'diced green chile', key: 'diced green chile', nutritionKey: 'canned diced green chile', qty: 1, unit: 'can' },
+    { i: 3, name: 'salt', key: 'salt', nutritionKey: 'salt', qty: null, unit: null },
+  ]);
+  assert.deepEqual(m.nutritionLines({ title: 'Unread' }), []);
+  assert.equal(m.nutritionKey('Canned  Corn', 'can'), 'canned corn');
+  // Plates' own names for them are these same functions.
+  const cook = await import('../docs/js/cook.js');
+  const rn = await import('../docs/js/recipe-nutrition.js');
+  assert.equal(cook.nutritionKey, m.nutritionKey);
+  assert.equal(rn.nutritionKey, m.nutritionKey);
+  assert.equal(rn.linesOf, m.nutritionLines);
+});

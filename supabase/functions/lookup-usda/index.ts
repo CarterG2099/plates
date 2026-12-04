@@ -10,7 +10,8 @@
 //     Its *barcode* endpoint does neither, which is why that one still runs in
 //     the page.
 //
-// Members only: we check plates.is_member() with the caller's JWT.
+// Members only: we check plates.is_member() with the caller's JWT. The one
+// exception is mode "ingredient", which the recipes app's editors may use too.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   type UsdaFood,
@@ -22,7 +23,7 @@ import {
   toDraft,
   unmatchedTerms,
 } from "./ranking.ts";
-import { findFatSecretBarcode, searchFatSecret } from "./fatsecret.ts";
+import { findFatSecretBarcode, searchFatSecret, searchFatSecretIngredient } from "./fatsecret.ts";
 
 const SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
@@ -204,24 +205,32 @@ Deno.serve(async (req) => {
     { global: { headers: { Authorization: authHeader } } },
   );
 
-  const { data: isMember } = await supabase.schema("plates").rpc("is_member");
-  if (!isMember) return json({ error: "Not a Plates member." }, 403);
-
-  const apiKey = Deno.env.get("USDA_API_KEY");
-  if (!apiKey) {
-    return json({ error: "USDA lookup isn't configured yet (missing USDA_API_KEY)." }, 503);
-  }
-
   let query = "";
   let barcode = "";
   let mode = "";
+  let fatsecret = false;
   try {
     const body = await req.json();
     query = String(body?.query ?? "").trim();
     barcode = String(body?.barcode ?? "").trim();
     mode = String(body?.mode ?? "");
+    fatsecret = body?.fatsecret === true;
   } catch {
     return json({ error: "Expected a JSON body with a query or barcode." }, 400);
+  }
+
+  const { data: isMember } = await supabase.schema("plates").rpc("is_member");
+  if (!isMember) {
+    // The recipes app's Calculate looks its ingredients up here too, so both
+    // apps match them the same way. Its editors needn't be Plates members, and
+    // get this one mode only: generic per-100 g foods, nothing of anyone's.
+    const { data: isEditor } = mode === "ingredient" ? await supabase.rpc("is_editor") : { data: false };
+    if (!isEditor) return json({ error: "Not a Plates member." }, 403);
+  }
+
+  const apiKey = Deno.env.get("USDA_API_KEY");
+  if (!apiKey) {
+    return json({ error: "USDA lookup isn't configured yet (missing USDA_API_KEY)." }, 503);
   }
   if (!query && !barcode) return json({ error: "Nothing to search for." }, 400);
 
@@ -229,6 +238,9 @@ Deno.serve(async (req) => {
   // brands, no Open Food Facts), per 100 g, for the client to scale by the
   // grams it worked out. The batch sheet shows the match it took and offers
   // the rest.
+  //
+  // `fatsecret: true` asks FatSecret, per 100 g, when USDA has nothing (or is
+  // down). Each result says which it came from in `source`.
   if (mode === "ingredient") {
     // Asked in USDA's words ("diced green chile" as green chili), both ways
     // round as the product search is, and ranked as an ingredient.
@@ -237,14 +249,29 @@ Deno.serve(async (req) => {
       fetchFoods(search || query, apiKey, false, INGREDIENT_TYPES),
       ...(search.includes(" ") ? [fetchFoods(search, apiKey, true, INGREDIENT_TYPES)] : []),
     ]);
-    if (passes.every((r) => "error" in r)) return json({ error: (passes[0] as { error: string }).error }, 502);
+    const usdaFailed = passes.every((r) => "error" in r);
     const byId = new Map<number | string, UsdaFood>();
     for (const result of passes.slice().reverse()) {
       if ("error" in result) continue;
       for (const food of result.foods) byId.set(food.fdcId ?? food.description ?? "", food);
     }
     const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
-    return json({ query, results: ranked.map(({ food }) => per100g(food)).filter((r) => r.per100.calories != null) });
+    const results = ranked.map(({ food }) => ({ ...per100g(food), source: "usda" }))
+      .filter((r) => r.per100.calories != null);
+    if (results.length || !fatsecret) {
+      if (usdaFailed) return json({ error: (passes[0] as { error: string }).error }, 502);
+      return json({ query, results });
+    }
+    const fs = await searchFatSecretIngredient(query, INGREDIENT_LIMIT, {
+      id: Deno.env.get("FATSECRET_CLIENT_ID"),
+      secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
+    });
+    if (usdaFailed && !fs.results.length) return json({ error: (passes[0] as { error: string }).error }, 502);
+    return json({
+      query,
+      results: fs.results.map((r) => ({ ...r, source: "fatsecret" })),
+      fatsecretError: fs.error,
+    });
   }
 
   const term = barcode || query;

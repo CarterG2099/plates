@@ -360,6 +360,44 @@ export function gramsOf(qty, unit, key, learned = []) {
   return amount ? inGrams(amount, key, learned) : { grams: null };
 }
 
+/**
+ * The ingredient whose nutrition a line takes. A can is the canned food: "2 cans
+ * great northern beans" are canned beans, about a third of dried beans'
+ * calories by weight, and USDA's plain "great northern bean" is the dried one.
+ */
+export function nutritionKey(name, unit) {
+  const key = String(name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
+  return unit === 'can' && !/\bcanned\b/.test(key) ? `canned ${key}` : key;
+}
+
+/**
+ * Each ingredient line of a recipe as it's weighed and looked up: its place in
+ * ingredient_items (headings included, as cook records count), name, amount in
+ * the line's own unit (a sized container already in its size's unit), the key
+ * its weight is known by, the key its nutrition is known by.
+ *
+ * Here rather than in recipe-nutrition.js so the recipes app's Calculate
+ * (its estimate-nutrition Edge Function) reads lines exactly as Plates does.
+ */
+export function nutritionLines(recipe) {
+  const raw = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
+  const out = [];
+  raw.forEach((item, i) => {
+    const name = String(item?.name ?? '').trim();
+    if (!name) return;
+    const sized = item.qty != null && item.size?.qty > 0 && item.size?.unit;
+    out.push({
+      i,
+      name,
+      key: name.toLowerCase().replace(/\s+/g, ' '),
+      nutritionKey: nutritionKey(name, item.unit),
+      qty: sized ? item.qty * item.size.qty : (item.qty ?? null),
+      unit: sized ? item.size.unit : (item.unit ?? null),
+    });
+  });
+  return out;
+}
+
 /** An amount in grams, using the ingredient's weights where it isn't already one. */
 function inGrams(amount, key, learned) {
   if (amount.kind === 'g') return { grams: amount.value };

@@ -489,3 +489,11 @@ test('every word is needed; with none matching, the first word is let go', () =>
   assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'unobtainium', 8), []);
   assert.deepEqual(r.rankIngredients([sr('Onions, raw')], 'diced', 8), [], 'nothing left to look for');
 });
+
+test('an ingredient can be kept in its own words, for FatSecret, which names foods as people do', () => {
+  assert.deepEqual(r.ingredientTerms('3 Poblano Peppers', { usdaWords: false }), { required: ['poblano', 'pepper'], soft: [], search: 'poblano pepper' });
+  assert.equal(r.ingredientTerms('chopped cilantro', { usdaWords: false }).search, 'cilantro');
+  const foods = [sr('Poblano Peppers'), sr('Peppers, hot chili, green, raw')];
+  assert.deepEqual(r.rankIngredients(foods, 'poblano pepper', 5, { usdaWords: false }).map((x) => x.food.description), ['Poblano Peppers']);
+  assert.deepEqual(r.rankIngredients(foods, 'poblano pepper', 5).map((x) => x.food.description), ['Peppers, hot chili, green, raw'], 'USDA\'s words by default, as before');
+});
