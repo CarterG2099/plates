@@ -3111,6 +3111,11 @@ Alpine.data('logPage', () => ({
     return this.online.results.filter((r) => !mine.some((f) => food.matchesDraft(f, r.draft)));
   },
 
+  /** FatSecret's terms: its credit shows under any list that has one of its foods. */
+  hasFatSecret(results) {
+    return (results ?? []).some((r) => r.draft?.source === 'fatsecret');
+  },
+
   get onlineBusy() {
     return this.online.status === 'searching' && this.online.term === this.term.trim();
   },
@@ -3231,18 +3236,26 @@ Alpine.data('logPage', () => ({
     const offProducts = data.off ?? [];
     const off = draftsFromProducts(offProducts);
 
+    // Mapped in the function: no other path ever sees a FatSecret food.
+    const fatsecret = (data.fatsecret ?? []).map((r) => ({
+      draft: r.draft,
+      missing: r.missing ?? [],
+      source: r.dataType ?? 'FatSecret',
+    }));
+
     // USDA first on a collision: its values are lab-measured or label-verified,
     // where OFF is whatever the last person to scan it typed in.
     // Your own recipes first: on a name collision "banana bread" should be the
     // one your mom wrote, not USDA's reference loaf. A failed recipe fetch costs
     // nothing but the recipes — the other two sources are already in hand.
-    const results = food.mergeDrafts([await ownRecipes, usda, off], term);
+    // FatSecret between the two: a curated set, checked by its own staff.
+    const results = food.mergeDrafts([await ownRecipes, usda, fatsecret, off], term);
 
     return {
       results,
-      // Only trust the typo hint when the word is missing from both sources.
+      // Only trust the typo hint when the word is missing from every source.
       unmatched: (data.unmatched ?? []).filter(
-        (t) => !off.some((r) => `${r.draft.name} ${r.draft.brand ?? ''}`.toLowerCase().includes(t)),
+        (t) => ![...off, ...fatsecret].some((r) => `${r.draft.name} ${r.draft.brand ?? ''}`.toLowerCase().includes(t)),
       ),
       // Which source produced what. Both failure modes are silent by design —
       // one source going down must not take the other with it — so without this
@@ -3254,6 +3267,8 @@ Alpine.data('logPage', () => ({
         off: off.length,
         offFetched: offProducts.length,
         offError: data.offError ?? '',
+        fatsecret: fatsecret.length,
+        fatsecretError: data.fatsecretError ?? '',
       },
       error: results.length ? '' : (data.error ?? ''),
     };

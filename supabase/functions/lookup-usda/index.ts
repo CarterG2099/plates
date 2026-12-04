@@ -1,6 +1,6 @@
 // lookup-usda — food name search. Despite the name it now queries USDA
-// FoodData Central *and* Open Food Facts, and returns unsaved drafts for the
-// food form to pre-fill. It never writes to the database; the human reviews and
+// FoodData Central, Open Food Facts *and* FatSecret (fatsecret.ts), and returns
+// unsaved drafts for the food form to pre-fill. It never writes to the database; the human reviews and
 // saves, the same convention as import-photo.
 //
 // Two reasons this is a function rather than a browser fetch:
@@ -22,6 +22,7 @@ import {
   toDraft,
   unmatchedTerms,
 } from "./ranking.ts";
+import { searchFatSecret } from "./fatsecret.ts";
 
 const SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
@@ -268,14 +269,23 @@ Deno.serve(async (req) => {
     ? Promise.resolve({ products: [] as unknown[], error: "" })
     : fetchOff(term);
 
-  const [settled, off] = await Promise.all([Promise.all(passes), offPromise]);
+  // FatSecret alongside too: restaurant foods and everyday servings.
+  const fatsecretPromise = barcode
+    ? Promise.resolve({ results: [], error: "" })
+    : searchFatSecret(term, {
+      id: Deno.env.get("FATSECRET_CLIENT_ID"),
+      secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
+    });
 
-  // A USDA outage must not discard OFF's results — that is the entire reason
-  // for asking two sources. Only fail outright when nothing at all came back.
+  const [settled, off, fatsecret] = await Promise.all([Promise.all(passes), offPromise, fatsecretPromise]);
+  if (fatsecret.error) console.error("fatsecret:", fatsecret.error);
+
+  // A USDA outage must not discard the other sources' results — that is the
+  // entire reason for asking several. Only fail outright when nothing came back.
   const usdaDown = settled.every((r) => "error" in r);
   const usdaError = usdaDown ? (settled[0] as { error: string }).error : "";
-  if (usdaDown && !off.products.length) {
-    return json({ error: usdaError, offError: off.error }, 502);
+  if (usdaDown && !off.products.length && !fatsecret.results.length) {
+    return json({ error: usdaError, offError: off.error, fatsecretError: fatsecret.error }, 502);
   }
 
   // Deduped by fdcId, strict pass first so its hits survive.
@@ -315,6 +325,9 @@ Deno.serve(async (req) => {
     // Raw, for the client to map with the same code the barcode path uses.
     off: off.products,
     offError: off.error,
+    // Already drafts: only this path ever sees a FatSecret food.
+    fatsecret: fatsecret.results,
+    fatsecretError: fatsecret.error,
   });
 });
 

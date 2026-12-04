@@ -739,6 +739,14 @@ button.nf-tap:active { background: var(--color-hover); }
   color: var(--color-text-dim);
 }
 
+/* FatSecret's required credit, under any list showing one of its foods. */
+.fatsecret-credit {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+  text-align: center;
+}
+
 .prefill {
   font-family: var(--font-sans);
   font-size: var(--text-xs);
