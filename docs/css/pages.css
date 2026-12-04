@@ -748,6 +748,9 @@ button.nf-tap:active { background: var(--color-hover); }
   text-overflow: ellipsis;
 }
 
+/* The chip and its close mark on one line, not the mark wrapped under it. */
+.brand-only { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+
 /* FatSecret's required credit, under any list showing one of its foods. */
 .fatsecret-credit {
   display: block;

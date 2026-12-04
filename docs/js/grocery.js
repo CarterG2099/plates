@@ -19,7 +19,7 @@
 import { supabase } from './supabase.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
-import { toDateOnly } from './food.js';
+import { toDateOnly, STORE_BRANDS } from './food.js';
 import { MASS, VOLUME, packagesFor, REFERENCE } from './measures.js';
 
 /**
@@ -78,16 +78,6 @@ function nameInLink(link) {
   try { text = decodeURIComponent(slug); } catch { /* a malformed escape: the slug as it is */ }
   return text.replace(/[-_]+/g, ' ').trim();
 }
-
-/**
- * Walmart's own brands, which its product names start with. A share sends only
- * a title, so these are the brands that can be told apart from the food; any
- * other brand is left in the name for the person to move.
- */
-export const STORE_BRANDS = [
-  'Great Value', 'Marketside', 'Freshness Guaranteed', "Sam's Choice", 'bettergoods',
-  'Equate', "Parent's Choice", 'Prima Della', 'Mainstays',
-];
 
 /** The size at the end of a Walmart name: ", 15 oz Can", ", 2.5 oz", ", Each". */
 const SIZE = /,\s*((?:\d[\d./]*\s*(?:fl\.? oz|oz|lbs?|g|kg|ml|l|ct|count|pack|pk|gal|qt|pt)\b[^,]*)|each)\s*$/i;

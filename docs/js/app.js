@@ -2347,6 +2347,8 @@ Alpine.data('logPage', () => ({
       // because logging a lookup hit writes it as a food — see food.isCreated.
       list = list.filter((f) => f.owner_email === this.email && food.isCreated(f));
     }
+    const brand = this.activeBrand;
+    if (brand) list = list.filter((f) => food.sameBrand(food.labelOf(f).brand, brand));
     return list.slice(0, 60);
   },
 
@@ -3164,8 +3166,11 @@ Alpine.data('logPage', () => ({
     const mine = this.results;
     const brand = this.activeBrand;
     return this.online.results.filter((r) => !mine.some((f) => food.matchesDraft(f, r.draft))
-      && (!brand || food.sameBrand(r.draft.brand, brand)));
+      && (!brand || food.sameBrand(food.labelOf(r.draft).brand, brand)));
   },
+
+  /** A row's name and brand, the brand taken off the front of the name. */
+  label(item) { return food.labelOf(item); },
 
   // Tapping a result's brand searches that brand and shows only its foods, to
   // browse a maker ("what does Chipotle have?") without a second search box.

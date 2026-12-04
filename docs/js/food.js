@@ -609,6 +609,37 @@ export function sameBrand(a, b) {
   return Boolean(x && y) && (x.startsWith(y) || y.startsWith(x));
 }
 
+/**
+ * Walmart's own brands, which its product names start with. A share sends only
+ * a title, so these are the brands that can be told apart from the food; any
+ * other brand is left in the name for the person to move. Sources file them
+ * under the company instead: Great Value's maker is Wal-Mart Stores Inc.
+ */
+export const STORE_BRANDS = [
+  'Great Value', 'Marketside', 'Freshness Guaranteed', "Sam's Choice", 'bettergoods',
+  'Equate', "Parent's Choice", 'Prima Della', 'Mainstays',
+];
+
+/**
+ * A food's name and brand as a list shows them. USDA and Open Food Facts often
+ * lead the name with the brand, "Darigold, Cottage Cheese", and file a store
+ * brand under its company: "Great value, 1% low fat milk" by Wal-Mart Stores
+ * Inc. That lead is taken off the name and shown as the brand. Only what's
+ * shown changes; the food keeps its name, and logs keep their snapshot.
+ */
+export function labelOf(item) {
+  const name = String(item?.name ?? '').trim();
+  const brand = String(item?.brand ?? '').trim();
+  const comma = name.indexOf(',');
+  if (comma > 0) {
+    const lead = name.slice(0, comma).trim();
+    const rest = name.slice(comma + 1).trim();
+    const store = STORE_BRANDS.find((b) => fold(b) === fold(lead));
+    if (rest && (store || sameBrand(lead, brand))) return { name: rest, brand: store ?? lead };
+  }
+  return { name, brand };
+}
+
 /** One phrase against one food. */
 function phraseWeight(food, q) {
   const name = fold(food.name);
