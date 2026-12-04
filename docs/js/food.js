@@ -598,6 +598,17 @@ function fold(text) {
     .toLowerCase();
 }
 
+/**
+ * Whether two brands are the same maker, as each source spells it: "Darigold"
+ * and "Darigold, Inc.", "Great Value" and "GREAT VALUE". Letters and digits
+ * only, and one may run on past the other.
+ */
+export function sameBrand(a, b) {
+  const x = fold(a).replace(/[^a-z0-9]/g, '');
+  const y = fold(b).replace(/[^a-z0-9]/g, '');
+  return Boolean(x && y) && (x.startsWith(y) || y.startsWith(x));
+}
+
 /** One phrase against one food. */
 function phraseWeight(food, q) {
   const name = fold(food.name);

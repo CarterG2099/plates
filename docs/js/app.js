@@ -3162,7 +3162,30 @@ Alpine.data('logPage', () => ({
   get onlineResults() {
     if (this.online.term !== this.term.trim()) return [];
     const mine = this.results;
-    return this.online.results.filter((r) => !mine.some((f) => food.matchesDraft(f, r.draft)));
+    const brand = this.activeBrand;
+    return this.online.results.filter((r) => !mine.some((f) => food.matchesDraft(f, r.draft))
+      && (!brand || food.sameBrand(r.draft.brand, brand)));
+  },
+
+  // Tapping a result's brand searches that brand and shows only its foods, to
+  // browse a maker ("what does Chipotle have?") without a second search box.
+  // It holds while the search is the brand; typing anything else lets it go.
+  brandFilter: null,   // { brand, back }: the brand, and the search to go back to
+
+  filterBrand(brand) {
+    this.brandFilter = { brand, back: this.term };
+    this.term = brand;
+  },
+
+  clearBrand() {
+    const back = this.brandFilter?.back ?? '';
+    this.brandFilter = null;
+    this.term = back;
+  },
+
+  get activeBrand() {
+    const f = this.brandFilter;
+    return f && this.term.trim() === f.brand ? f.brand : null;
   },
 
   /** FatSecret's terms: its credit shows under any list that has one of its foods. */

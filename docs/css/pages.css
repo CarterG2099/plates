@@ -739,6 +739,15 @@ button.nf-tap:active { background: var(--color-hover); }
   color: var(--color-text-dim);
 }
 
+/* A result's brand, tapped to see only that brand. Long names are cut, not wrapped. */
+.brand-chip {
+  flex-shrink: 1;
+  max-width: 40%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* FatSecret's required credit, under any list showing one of its foods. */
 .fatsecret-credit {
   display: block;

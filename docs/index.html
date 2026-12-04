@@ -975,26 +975,37 @@
             <p class="prefill" x-show="onlineUnmatched.length"
                x-text="`Nothing matched “${onlineUnmatched.join('”, “')}” — check the spelling.`"></p>
 
+            <!-- Browsing one brand: the chip goes back to what was searched. -->
+            <div class="chips" x-show="activeBrand">
+              <button class="chip is-active" @click="clearBrand()" :aria-label="`Show every brand, not only ${activeBrand}`">
+                <span x-text="`Only ${activeBrand}`"></span>
+                <svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+
             <div class="rows">
               <template x-for="(r, i) in onlineResults" :key="i">
-                <button class="row" @click="chooseOnline(r)">
-                  <div class="row-text">
+                <!-- Three buttons, not one: the brand is its own tap, and a
+                     button can't hold another. -->
+                <div class="row">
+                  <button class="row-text" @click="chooseOnline(r)">
                     <b x-text="r.draft.name"></b>
                     <small>
-                      <span x-text="r.draft.brand ? `(${r.draft.brand})` : r.source"></span>
-                      · <span x-text="Math.round(r.draft.calories ?? 0)"></span> kcal
+                      <span x-show="!r.draft.brand" x-text="r.source"></span><span x-show="!r.draft.brand"> · </span><span x-text="Math.round(r.draft.calories ?? 0)"></span> kcal
                       <span x-show="r.draft.serving_unit === 'serving'">per serving</span>
                       <span x-show="r.draft.serving_unit !== 'serving'">/ <span x-text="r.draft.serving_qty"></span><span x-text="r.draft.serving_unit"></span></span>
                     </small>
-                  </div>
+                  </button>
+                  <button class="chip brand-chip" x-show="r.draft.brand && !activeBrand" x-text="r.draft.brand"
+                          @click="filterBrand(r.draft.brand)" :aria-label="`Only ${r.draft.brand}`"></button>
                   <!-- Incomplete data is called out rather than hidden: OFF and
                        USDA both return partial entries, and a silent null would
                        become a silent zero in your day. -->
                   <span class="pill" x-show="r.missing.length"
                         :title="r.missing.join(', ')"
                         x-text="`${r.missing.length} missing`"></span>
-                  <span class="tap"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
-                </button>
+                  <button class="tap" @click="chooseOnline(r)" :aria-label="`Choose ${r.draft.name}`"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+                </div>
               </template>
             </div>
             <a class="fatsecret-credit" x-show="hasFatSecret(onlineResults)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
