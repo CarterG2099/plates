@@ -125,6 +125,7 @@ export function changesOf(lines, extras, nutrition, learned = []) {
       grams: round(deltaGrams),
       calories: round((deltaGrams / 100) * Number(record.per100?.calories ?? 0)),
       match: record.usda_name,
+      source: record.source ?? 'usda',
       waiting: null,
     });
   };
@@ -197,6 +198,7 @@ export async function rememberNutrition(key, result, email, rows) {
     ingredient_key: String(key).toLowerCase().trim(),
     fdc_id: result.fdc_id ?? null,
     usda_name: result.name,
+    source: result.source === 'fatsecret' ? 'fatsecret' : 'usda',
     per100: result.per100,
   }, existing?.owner_email ?? email);
   sync.nudge();

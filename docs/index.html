@@ -922,6 +922,7 @@
                       </button>
                     </template>
                   </div>
+                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(breakdownResult.lines)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <template x-if="!breakdownResult.complete && breakdownResult.lines.some((l) => l.waiting)">
                     <button class="btn btn-block" @click="workOutRecipe(breakdownRecipe)" :disabled="workingOut"
                             x-text="workingOut ? 'Looking them up…' : 'Look up what\'s missing'"></button>
@@ -938,19 +939,20 @@
                 <div class="weigh-step">
                   <span class="card-label" x-text="`What is ${breakdown.matching.name}?`"></span>
                   <div class="search">
-                    <input type="search" x-model="breakdown.matching.term" @keydown.enter="searchRecipeMatch()" aria-label="Search USDA foods">
+                    <input type="search" x-model="breakdown.matching.term" @keydown.enter="searchRecipeMatch()" aria-label="Search foods for this ingredient">
                   </div>
                   <button class="btn btn-block" @click="searchRecipeMatch()" :disabled="breakdown.matching.busy">Search</button>
                   <small class="plan-hint" x-show="breakdown.matching.busy">Searching…</small>
                   <p class="notice notice-error" x-show="breakdown.matching.error" x-text="breakdown.matching.error"></p>
                   <div class="plan-swap-list">
-                    <template x-for="r in breakdown.matching.results" :key="r.fdc_id ?? r.name">
+                    <template x-for="r in breakdown.matching.results" :key="r.fdc_id ?? r.fatsecret_id ?? r.name">
                       <button class="setting setting-text" @click="pickRecipeMatch(r)">
                         <b x-text="r.name"></b>
                         <small x-text="`${r.per100.calories} kcal, ${r.per100.protein_g ?? '–'} g protein per 100 g`"></small>
                       </button>
                     </template>
                   </div>
+                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(breakdown.matching.results)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <button class="btn btn-ghost btn-block" @click="breakdown.matching = null">Cancel</button>
                 </div>
               </template>
@@ -2810,6 +2812,7 @@
                         <small x-text="changeLine(c)"></small>
                       </button>
                     </template>
+                    <a class="fatsecret-credit" x-show="hasFatSecretMatch(cookChanges.changes)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                     <small class="plan-hint" x-show="weighing.looking">Looking up…</small>
                     <p class="notice notice-error" x-show="weighing.lookupError" x-text="weighing.lookupError"></p>
                   </div>
@@ -2821,19 +2824,20 @@
                 <div class="weigh-step">
                   <span class="card-label" x-text="`What was ${weighing.matching.name}?`"></span>
                   <div class="search">
-                    <input type="search" x-model="weighing.matching.term" @keydown.enter="searchMatch()" aria-label="Search USDA foods">
+                    <input type="search" x-model="weighing.matching.term" @keydown.enter="searchMatch()" aria-label="Search foods for this ingredient">
                   </div>
                   <button class="btn btn-block" @click="searchMatch()" :disabled="weighing.matching.busy">Search</button>
                   <small class="plan-hint" x-show="weighing.matching.busy">Searching…</small>
                   <p class="notice notice-error" x-show="weighing.matching.error" x-text="weighing.matching.error"></p>
                   <div class="plan-swap-list">
-                    <template x-for="r in weighing.matching.results" :key="r.fdc_id ?? r.name">
+                    <template x-for="r in weighing.matching.results" :key="r.fdc_id ?? r.fatsecret_id ?? r.name">
                       <button class="setting setting-text" @click="pickMatch(r)">
                         <b x-text="r.name"></b>
                         <small x-text="`${r.per100.calories} kcal, ${r.per100.protein_g ?? '–'} g protein per 100 g`"></small>
                       </button>
                     </template>
                   </div>
+                  <a class="fatsecret-credit" x-show="hasFatSecretMatch(weighing.matching.results)" href="https://www.fatsecret.com" target="_blank" rel="noopener">Powered by fatsecret</a>
                   <button class="btn btn-ghost btn-block" @click="weighing.matching = null">Cancel</button>
                 </div>
               </template>

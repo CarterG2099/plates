@@ -537,3 +537,38 @@ test('Work it out is offered in the search, the Recipes view and the sheet', asy
   const sheet = html.slice(html.indexOf('<template x-if="breakdown">'));
   assert.match(sheet, /@click="workOutRecipe\(breakdownRecipe\)"/);
 });
+
+// ---- FatSecret's matches ---------------------------------------------------------------
+
+test('a line matched to a FatSecret food says so, and the sheet credits FatSecret', async () => {
+  const page = logPage();
+  const fromFatSecret = NUTRITION.map((r) => (r.ingredient_key === 'quark' ? { ...r, usda_name: 'Quark', source: 'fatsecret' } : r));
+  const w = rn.workOut(CHILI, fromFatSecret, LEARNED);
+  assert.deepEqual(w.lines.filter((l) => l.counted).map((l) => l.source), ['usda', 'usda', 'fatsecret']);
+  assert.equal(page.hasFatSecretMatch(w.lines), true);
+  assert.equal(page.hasFatSecretMatch(rn.workOut(CHILI, NUTRITION, LEARNED).lines), false);
+
+  for (const r of fromFatSecret) await local.save('ingredient_nutrition', { ...r }, 'me@example.com');
+  await local.save('ingredient_measures', { ingredient_key: 'quark', unit: 'cup', grams: 240 }, 'me@example.com');
+  await Alpine.store('data').refreshCore();
+  page.openBreakdown(CHILI);
+  assert.match(page.breakdownSummary, /with USDA's and FatSecret's figures\./);
+  const cook = await import('../docs/js/cook.js');
+  await cook.rememberNutrition('quark', { fdc_id: '1', name: 'Cheese, quark', per100: NUTRITION[2].per100, source: 'usda' },
+    'me@example.com', await local.all('ingredient_nutrition'));
+  await Alpine.store('data').refreshCore();
+  assert.match(page.breakdownSummary, /with USDA's figures\./);
+});
+
+test('the sheet shows FatSecret\'s credit under its matches and under lines matched to it', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const credit = (list) => new RegExp(`<a class="fatsecret-credit" x-show="hasFatSecretMatch\\(${list.replace(/\./g, '\\.')}\\)" href="https://www\\.fatsecret\\.com"[^>]*>Powered by fatsecret</a>`);
+  const sheet = html.slice(html.indexOf('<template x-if="breakdown">'));
+  const lines = sheet.slice(0, sheet.indexOf('<template x-if="breakdown?.matching">'));
+  assert.match(lines, credit('breakdownResult.lines'));
+  const picker = sheet.slice(sheet.indexOf('<template x-if="breakdown?.matching">'));
+  assert.match(picker.slice(0, picker.indexOf('<template x-if="weighing')), credit('breakdown.matching.results'));
+  assert.match(html, /x-for="r in breakdown\.matching\.results" :key="r\.fdc_id \?\? r\.fatsecret_id \?\? r\.name"/, 'FatSecret results have no fdc_id to key on');
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  assert.match(schema, /alter table plates\.ingredient_nutrition add column if not exists source text check \(source in \('usda', 'fatsecret'\)\);/);
+});

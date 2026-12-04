@@ -73,6 +73,7 @@ export function workOut(recipe, nutrition, learned = []) {
       grams: round(g.grams, 0),
       calories: round((g.grams / 100) * Number(record.per100?.calories ?? 0), 0),
       match: record.usda_name,
+      source: record.source ?? 'usda',
       waiting: null,
       counted: true,
     });

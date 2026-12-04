@@ -1072,6 +1072,11 @@ begin
   end loop;
 end $$;
 
+-- Where an ingredient's figures came from (added 2026-12-04): lookup-usda falls
+-- back to FatSecret when USDA has nothing, and FatSecret's terms want its credit
+-- shown wherever its data is. Null is an older row, which was USDA's.
+alter table plates.ingredient_nutrition add column if not exists source text check (source in ('usda', 'fatsecret'));
+
 -- A product's brand apart from its name (added 2026-12-03). A share sends only
 -- a title, so the app guesses Walmart's own brands off the front and asks; the
 -- name keeps the food and size, which is what the list matches and reads.

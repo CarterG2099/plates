@@ -427,3 +427,35 @@ test('the sheet\'s checklist, its line editor, added ingredients and the match p
   assert.match(sheet, /x-for="c in cookChanges\.changes"[\s\S]*?openMatch\(c\)/);
   assert.match(sheet, /@click="pickMatch\(r\)"/);
 });
+
+// ---- FatSecret's matches ---------------------------------------------------------------
+
+test('a match remembers whether it was USDA\'s or FatSecret\'s, and a change says so', async () => {
+  const rows = await local.all('ingredient_nutrition');
+  await cook.rememberNutrition('za\'atar', { fatsecret_id: '77', name: 'Za\'atar', per100: per(300, 10), source: 'fatsecret' }, ME, rows);
+  await cook.rememberNutrition('sumac', { fdc_id: '5', name: 'Sumac, ground', per100: per(250, 4), source: 'usda' }, ME, rows);
+  await cook.rememberNutrition('mace', { fdc_id: '6', name: 'Spices, mace, ground', per100: per(475, 7) }, ME, rows);
+  const all = await local.all('ingredient_nutrition');
+  const of = (k) => all.find((r) => r.ingredient_key === k);
+  assert.deepEqual([of('za\'atar').source, of('za\'atar').fdc_id], ['fatsecret', null]);
+  assert.equal(of('sumac').source, 'usda');
+  assert.equal(of('mace').source, 'usda', 'a result that doesn\'t say is USDA\'s, as they all were');
+
+  const extras = [{ id: 'z', name: 'za\'atar', qty: 10, unit: 'g' }, { id: 'c', name: 'Cheddar cheese', qty: 10, unit: 'g' }];
+  const r = cook.changesOf(cook.linesOf(chili(1), 1, { lines: [] }), extras, [...NUTRITION, of('za\'atar')]);
+  assert.deepEqual(r.changes.map((c) => [c.name, c.source]), [['za\'atar', 'fatsecret'], ['Cheddar cheese', 'usda']],
+    'an older row with no source is USDA\'s');
+});
+
+test('Cook shows FatSecret\'s credit under its matches and under changes matched to it', async () => {
+  const html = await read('../docs/index.html');
+  const credit = (list) => new RegExp(`<a class="fatsecret-credit" x-show="hasFatSecretMatch\\(${list.replace(/\./g, '\\.')}\\)" href="https://www\\.fatsecret\\.com"[^>]*>Powered by fatsecret</a>`);
+  const picker = html.slice(html.indexOf('<template x-if="weighing.matching">'), html.indexOf('<!-- The pot:'));
+  assert.match(picker, credit('weighing.matching.results'));
+  const changes = html.slice(html.indexOf('<div class="cook-changes"'), html.indexOf('<template x-if="weighing.matching">'));
+  assert.match(changes, credit('cookChanges.changes'));
+  const plan = Alpine.reactive(components.planPage());
+  assert.equal(plan.hasFatSecretMatch([{ source: 'usda' }, { source: 'fatsecret' }]), true);
+  assert.equal(plan.hasFatSecretMatch([{ source: 'usda' }, {}]), false);
+  assert.equal(plan.hasFatSecretMatch(null), false);
+});
