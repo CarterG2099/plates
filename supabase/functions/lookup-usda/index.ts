@@ -208,13 +208,15 @@ Deno.serve(async (req) => {
   let query = "";
   let barcode = "";
   let mode = "";
-  let fatsecret = false;
+  // Not `fatsecret`: the name search below already has one, and two in the
+  // same function stop the file loading at all.
+  let askFatSecret = false;
   try {
     const body = await req.json();
     query = String(body?.query ?? "").trim();
     barcode = String(body?.barcode ?? "").trim();
     mode = String(body?.mode ?? "");
-    fatsecret = body?.fatsecret === true;
+    askFatSecret = body?.fatsecret === true;
   } catch {
     return json({ error: "Expected a JSON body with a query or barcode." }, 400);
   }
@@ -258,7 +260,7 @@ Deno.serve(async (req) => {
     const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
     const results = ranked.map(({ food }) => ({ ...per100g(food), source: "usda" }))
       .filter((r) => r.per100.calories != null);
-    if (results.length || !fatsecret) {
+    if (results.length || !askFatSecret) {
       if (usdaFailed) return json({ error: (passes[0] as { error: string }).error }, 502);
       return json({ query, results });
     }
