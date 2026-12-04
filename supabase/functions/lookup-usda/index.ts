@@ -22,7 +22,7 @@ import {
   toDraft,
   unmatchedTerms,
 } from "./ranking.ts";
-import { searchFatSecret } from "./fatsecret.ts";
+import { findFatSecretBarcode, searchFatSecret } from "./fatsecret.ts";
 
 const SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
@@ -284,7 +284,8 @@ Deno.serve(async (req) => {
   // entire reason for asking several. Only fail outright when nothing came back.
   const usdaDown = settled.every((r) => "error" in r);
   const usdaError = usdaDown ? (settled[0] as { error: string }).error : "";
-  if (usdaDown && !off.products.length && !fatsecret.results.length) {
+  // A barcode goes on to FatSecret even with USDA down.
+  if (!barcode && usdaDown && !off.products.length && !fatsecret.results.length) {
     return json({ error: usdaError, offError: off.error, fatsecretError: fatsecret.error }, 502);
   }
 
@@ -302,11 +303,22 @@ Deno.serve(async (req) => {
   if (barcode) {
     const wanted = normaliseUpc(barcode);
     const exact = foods.filter((f) => f.gtinUpc && normaliseUpc(f.gtinUpc) === wanted);
+    // FatSecret only when USDA has no such product: a scan wants one answer,
+    // and USDA's is the manufacturer's own label.
+    const fallback = exact.length
+      ? { results: [], error: "" }
+      : await findFatSecretBarcode(barcode, {
+        id: Deno.env.get("FATSECRET_CLIENT_ID"),
+        secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
+      });
+    if (fallback.error) console.error("fatsecret barcode:", fallback.error);
+    const results = [...exact.map((food) => ({ ...toDraft(food), score: null })), ...fallback.results];
     return json({
       barcode,
-      count: exact.length,
+      count: results.length,
       fetched: foods.length,
-      results: exact.map((food) => ({ ...toDraft(food), score: null })),
+      results,
+      fatsecretError: fallback.error,
     });
   }
 

@@ -12,6 +12,8 @@ import { REQUIRED, tidyName } from "./ranking.ts";
 
 export const TOKEN_URL = "https://oauth.fatsecret.com/connect/token";
 export const SEARCH_URL = "https://platform.fatsecret.com/rest/foods/search/v3";
+export const BARCODE_URL = "https://platform.fatsecret.com/rest/food/barcode/find-by-id/v1";
+export const FOOD_URL = "https://platform.fatsecret.com/rest/food/v4";
 export const PAGE_SIZE = 20;
 const TIMEOUT_MS = 6000;
 /** A token is renewed this long before FatSecret says it expires. */
@@ -127,31 +129,36 @@ async function accessToken(fetchFn: Fetch, id: string, secret: string, now: numb
   return token.value;
 }
 
+type Options = { fetchFn?: Fetch; id?: string; secret?: string; now?: number };
+type Drafts = { results: ReturnType<typeof toDraft>[]; error: string };
+
 /**
- * Search FatSecret, as drafts. Never throws: a FatSecret outage, or keys not
- * set, is an error string beside the other sources' results, not a failed search.
+ * One piece of work against FatSecret, as drafts. Never throws: a FatSecret
+ * outage, or keys not set, is an error string beside the other sources'
+ * results, not a failed lookup. `work` is handed a GET that adds the token and
+ * throws FatSecret's own errors, which it sends with a 200.
  */
-export async function searchFatSecret(
-  query: string,
-  { fetchFn = fetch, id, secret, now = Date.now() }: { fetchFn?: Fetch; id?: string; secret?: string; now?: number },
-): Promise<{ results: ReturnType<typeof toDraft>[]; error: string }> {
+async function withFatSecret(
+  { fetchFn = fetch, id, secret, now = Date.now() }: Options,
+  work: (get: (url: string) => Promise<Record<string, unknown>>) => Promise<ReturnType<typeof toDraft>[]>,
+): Promise<Drafts> {
   if (!id || !secret) return { results: [], error: "not configured" };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-  try {
+  const get = async (url: string) => {
     const bearer = await accessToken(fetchFn, id, secret, now);
-    const url = `${SEARCH_URL}?search_expression=${encodeURIComponent(query)}`
-      + `&format=json&max_results=${PAGE_SIZE}&flag_default_serving=true`;
     const res = await fetchFn(url, { headers: { Authorization: `Bearer ${bearer}` }, signal: controller.signal });
-    if (!res.ok) return { results: [], error: `${res.status}` };
+    if (!res.ok) throw new Error(`${res.status}`);
     const payload = await res.json();
-    // FatSecret reports its own errors with a 200 and an error object.
     if (payload?.error) {
-      // An expired or refused token is asked for again on the next search.
+      // An expired or refused token is asked for again next time.
       if ([13, 14].includes(Number(payload.error.code))) token = null;
-      return { results: [], error: `${payload.error.code ?? ""} ${payload.error.message ?? "error"}`.trim() };
+      throw new Error(`${payload.error.code ?? ""} ${payload.error.message ?? "error"}`.trim());
     }
-    const results = foodsIn(payload).map(toDraft).filter((r) => r.draft.calories != null);
+    return payload;
+  };
+  try {
+    const results = (await work(get)).filter((r) => r.draft.calories != null);
     return { results, error: "" };
   } catch (e) {
     const err = e as Error;
@@ -159,4 +166,43 @@ export async function searchFatSecret(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Search FatSecret by name, as drafts. */
+export function searchFatSecret(query: string, options: Options): Promise<Drafts> {
+  return withFatSecret(options, async (get) => {
+    const payload = await get(`${SEARCH_URL}?search_expression=${encodeURIComponent(query)}`
+      + `&format=json&max_results=${PAGE_SIZE}&flag_default_serving=true`);
+    return foodsIn(payload).map(toDraft);
+  });
+}
+
+/**
+ * The 13-digit form FatSecret looks barcodes up by: a 12-digit UPC-A gets its
+ * leading zero, an EAN-13 is already there. Anything else isn't one it can find.
+ */
+export function gtin13(code: string): string | null {
+  const digits = String(code ?? "").replace(/\D/g, "");
+  if (digits.length < 8 || digits.length > 13) return null;
+  return digits.padStart(13, "0");
+}
+
+/**
+ * Look a barcode up on FatSecret, as at most one draft carrying the code as
+ * scanned: its id for the barcode, then that food. FatSecret answers "0" for
+ * a barcode it doesn't know.
+ */
+export function findFatSecretBarcode(code: string, options: Options): Promise<Drafts> {
+  return withFatSecret(options, async (get) => {
+    const gtin = gtin13(code);
+    if (!gtin) return [];
+    const found = await get(`${BARCODE_URL}?barcode=${gtin}&format=json`) as { food_id?: { value?: string } };
+    const foodId = String(found?.food_id?.value ?? "0");
+    if (foodId === "0") return [];
+    const payload = await get(`${FOOD_URL}?food_id=${encodeURIComponent(foodId)}&format=json&flag_default_serving=true`) as { food?: FatSecretFood };
+    if (!payload?.food) return [];
+    const result = toDraft(payload.food);
+    result.draft.barcode = code;
+    return [result];
+  });
 }

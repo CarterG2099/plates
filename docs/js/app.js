@@ -3232,6 +3232,12 @@ Alpine.data('logPage', () => ({
     if (r.status === 'found') {
       return { results: [{ draft: r.draft, missing: r.missing, source: 'Open Food Facts' }], error: '' };
     }
+    // Open Food Facts doesn't have it: USDA's labels, then FatSecret, through
+    // the function. Only on a miss, so a scan it does know stays one fast call.
+    if (r.status !== 'offline') {
+      const fallback = await this.barcodeFallback(term);
+      if (fallback.length) return { results: fallback, error: '' };
+    }
     return {
       results: [],
       error: {
@@ -3239,6 +3245,21 @@ Alpine.data('logPage', () => ({
         offline: '',
       }[r.status] ?? r.message ?? 'Lookup failed.',
     };
+  },
+
+  /** USDA's and FatSecret's answer for a barcode, or [] when neither knows it or the function fails. */
+  async barcodeFallback(code) {
+    try {
+      // A failed call has no data, so it is [] like a miss.
+      const { data } = await supabase.functions.invoke('lookup-usda', { body: { barcode: code } });
+      return (data?.results ?? []).map((r) => ({
+        draft: r.draft,
+        missing: r.missing ?? [],
+        source: r.dataType ?? 'USDA',
+      }));
+    } catch {
+      return [];
+    }
   },
 
   /**

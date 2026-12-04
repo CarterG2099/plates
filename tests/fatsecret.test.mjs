@@ -167,10 +167,8 @@ test('a food with no calories is left out: there is nothing to log', async () =>
 
 test('the function asks FatSecret beside the others, for names only, and only fails when all three are empty', async () => {
   const src = await read('../supabase/functions/lookup-usda/index.ts');
-  assert.match(src, /import \{ searchFatSecret \} from "\.\/fatsecret\.ts";/);
   assert.match(src, /const fatsecretPromise = barcode\s*\? Promise\.resolve\(\{ results: \[\], error: "" \}\)\s*: searchFatSecret\(term, \{\s*id: Deno\.env\.get\("FATSECRET_CLIENT_ID"\),\s*secret: Deno\.env\.get\("FATSECRET_CLIENT_SECRET"\),/);
   assert.match(src, /await Promise\.all\(\[Promise\.all\(passes\), offPromise, fatsecretPromise\]\)/);
-  assert.match(src, /if \(usdaDown && !off\.products\.length && !fatsecret\.results\.length\)/);
   assert.match(src, /fatsecret: fatsecret\.results,\s*fatsecretError: fatsecret\.error,/);
 });
 
@@ -240,4 +238,127 @@ test('FatSecret\'s credit shows under either list when it has one of its foods',
   }
   const css = await read('../docs/css/pages.css');
   assert.match(css, /\.fatsecret-credit \{\s*display: block;/);
+});
+
+// ---- barcodes -------------------------------------------------------------------------
+
+test('a barcode is looked up in its 13-digit form; what can\'t be one is not looked up', () => {
+  assert.equal(fs.gtin13('078742016856'), '0078742016856', 'a UPC-A gets its leading zero');
+  assert.equal(fs.gtin13('5000159407236'), '5000159407236', 'an EAN-13 as it is');
+  assert.equal(fs.gtin13('96385074'), '0000096385074', 'an EAN-8 padded');
+  assert.equal(fs.gtin13(' 0787-4201-6856 '), '0078742016856');
+  assert.equal(fs.gtin13('1234567'), null);
+  assert.equal(fs.gtin13('12345678901234'), null);
+  assert.equal(fs.gtin13(''), null);
+});
+
+/** Answers for the barcode and food calls, by URL. */
+const barcodeFetch = (foodId, food = BOWL) => fakeFetch((url) => {
+  if (url.startsWith(fs.TOKEN_URL)) return TOKEN;
+  if (url.startsWith(fs.BARCODE_URL)) return { body: { food_id: { value: foodId } } };
+  if (url.startsWith(fs.FOOD_URL)) return { body: { food } };
+  throw new Error(`unexpected ${url}`);
+});
+
+test('a barcode FatSecret knows is its id, then that food, kept with the code as scanned', async () => {
+  fs.resetToken();
+  const { fn, calls } = barcodeFetch('4242');
+  const out = await fs.findFatSecretBarcode('078742016856', { fetchFn: fn, ...KEYS, now: 0 });
+  assert.equal(out.error, '');
+  assert.equal(out.results.length, 1);
+  assert.deepEqual([out.results[0].draft.name, out.results[0].draft.barcode, out.results[0].draft.source],
+    ['Chicken Burrito Bowl', '078742016856', 'fatsecret']);
+
+  const [, find, get] = calls;
+  assert.deepEqual(Object.fromEntries(new URL(find.url).searchParams), { barcode: '0078742016856', format: 'json' });
+  assert.ok(find.url.startsWith(`${fs.BARCODE_URL}?`));
+  assert.deepEqual(Object.fromEntries(new URL(get.url).searchParams), { food_id: '4242', format: 'json', flag_default_serving: 'true' });
+  assert.ok(get.url.startsWith(`${fs.FOOD_URL}?`));
+  assert.equal(get.init.headers.Authorization, 'Bearer tok-1');
+});
+
+test('a barcode FatSecret doesn\'t know, or a code that isn\'t one, is no result and no error', async () => {
+  fs.resetToken();
+  const unknown = barcodeFetch('0');
+  assert.deepEqual(await fs.findFatSecretBarcode('078742016856', { fetchFn: unknown.fn, ...KEYS, now: 0 }), { results: [], error: '' });
+  assert.equal(unknown.calls.some((c) => c.url.startsWith(fs.FOOD_URL)), false, 'no food asked for');
+
+  const none = fakeFetch(() => { throw new Error('called'); });
+  assert.deepEqual(await fs.findFatSecretBarcode('123', { fetchFn: none.fn, ...KEYS, now: 0 }), { results: [], error: '' });
+  assert.equal(none.calls.length, 0);
+
+  const missing = barcodeFetch(undefined);
+  assert.deepEqual((await fs.findFatSecretBarcode('078742016856', { fetchFn: missing.fn, ...KEYS, now: 0 })).results, []);
+});
+
+test('a barcode lookup reports FatSecret\'s errors rather than throwing, and keeps out a food with no calories', async () => {
+  fs.resetToken();
+  const refused = fakeFetch((url) => (url.startsWith(fs.TOKEN_URL) ? TOKEN : { body: { error: { code: 211, message: 'No food item detected' } } }));
+  assert.deepEqual(await fs.findFatSecretBarcode('078742016856', { fetchFn: refused.fn, ...KEYS, now: 0 }),
+    { results: [], error: '211 No food item detected' });
+  assert.deepEqual(await fs.findFatSecretBarcode('078742016856', { fetchFn: refused.fn }), { results: [], error: 'not configured' });
+
+  const blank = barcodeFetch('9', { food_id: '9', food_name: 'Water', servings: { serving: { serving_description: '1 cup' } } });
+  assert.deepEqual((await fs.findFatSecretBarcode('078742016856', { fetchFn: blank.fn, ...KEYS, now: 0 })).results, []);
+});
+
+test('the function falls back to FatSecret for a barcode only when USDA has none, even with USDA down', async () => {
+  const src = await read('../supabase/functions/lookup-usda/index.ts');
+  assert.match(src, /import \{ findFatSecretBarcode, searchFatSecret \} from "\.\/fatsecret\.ts";/);
+  assert.match(src, /const fallback = exact\.length\s*\? \{ results: \[\], error: "" \}\s*: await findFatSecretBarcode\(barcode, \{/);
+  assert.match(src, /results = \[\.\.\.exact\.map\(\(food\) => \(\{ \.\.\.toDraft\(food\), score: null \}\)\), \.\.\.fallback\.results\]/);
+  assert.match(src, /if \(!barcode && usdaDown && !off\.products\.length && !fatsecret\.results\.length\)/);
+});
+
+/** A scan in the app, with Open Food Facts answering `off` and the function answering `fn`. */
+async function scanInApp(code, { off, fn, online = true }) {
+  const realFetch = globalThis.fetch;
+  const realInvoke = supabase.functions.invoke;
+  const wasOnline = navigator.onLine;
+  const asked = [];
+  globalThis.fetch = async () => (off === 'down'
+    ? { ok: false, status: 500, statusText: 'Server Error' }
+    : { ok: true, status: 200, json: async () => off });
+  supabase.functions.invoke = async (name, opts) => { asked.push([name, opts.body]); return fn(); };
+  navigator.onLine = online;
+  try {
+    const page = Alpine.reactive(components.logPage());
+    return { out: await page.lookupByBarcode(code), asked };
+  } finally {
+    globalThis.fetch = realFetch;
+    supabase.functions.invoke = realInvoke;
+    navigator.onLine = wasOnline;
+  }
+}
+const OFF_FOUND = { status: 1, product: { product_name: 'Greek Plain', brands: 'Great Value', nutriments: { 'energy-kcal_100g': 59, proteins_100g: 10, carbohydrates_100g: 3.6, fat_100g: 0.4 } } };
+const OFF_MISSING = { status: 0 };
+
+test('a scan Open Food Facts knows never asks the function', async () => {
+  const { out, asked } = await scanInApp('078742016856', { off: OFF_FOUND, fn: () => { throw new Error('asked'); } });
+  assert.equal(out.results[0].source, 'Open Food Facts');
+  assert.deepEqual(asked, []);
+});
+
+test('a scan Open Food Facts misses, or fails on, is asked of USDA and FatSecret through the function', async () => {
+  const bowl = { ...fs.toDraft(BOWL) };
+  bowl.draft = { ...bowl.draft, barcode: '078742016856' };
+  for (const off of [OFF_MISSING, 'down']) {
+    const { out, asked } = await scanInApp('078742016856', { off, fn: () => ({ data: { results: [bowl] }, error: null }) });
+    assert.deepEqual(asked, [['lookup-usda', { barcode: '078742016856' }]]);
+    assert.equal(out.error, '');
+    assert.deepEqual(out.results.map((r) => [r.draft.name, r.source]), [['Chicken Burrito Bowl', 'FatSecret brand']]);
+  }
+  const usda = await scanInApp('078742016856', { off: OFF_MISSING, fn: () => ({ data: { results: [{ draft: { name: 'Greek', calories: 1 } }] }, error: null }) });
+  assert.deepEqual(usda.out.results.map((r) => [r.source, r.missing]), [['USDA', []]], 'no data type reads as USDA');
+});
+
+test('when nothing knows the barcode, or the function fails, the scan says so as before; offline asks nothing', async () => {
+  const nobody = await scanInApp('078742016856', { off: OFF_MISSING, fn: () => ({ data: { results: [] }, error: null }) });
+  assert.deepEqual(nobody.out, { results: [], error: 'No product with that barcode. Add it by hand.' });
+  const failed = await scanInApp('078742016856', { off: OFF_MISSING, fn: () => ({ data: null, error: { message: 'non-2xx' } }) });
+  assert.equal(failed.out.error, 'No product with that barcode. Add it by hand.');
+  const thrown = await scanInApp('078742016856', { off: OFF_MISSING, fn: () => { throw new Error('network'); } });
+  assert.equal(thrown.out.error, 'No product with that barcode. Add it by hand.');
+  const offline = await scanInApp('078742016856', { off: OFF_FOUND, online: false, fn: () => { throw new Error('asked'); } });
+  assert.deepEqual([offline.out.error, offline.asked], ['', []]);
 });

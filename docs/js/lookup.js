@@ -5,8 +5,9 @@
  * Once saved, the food lives in IndexedDB and never needs the network again,
  * which is why the logging path can stay offline.
  *
- * OFF is ODbL — results may be stored and snapshotted, which is precisely why
- * FatSecret was rejected. See DESIGN.md.
+ * OFF is ODbL — results may be stored and snapshotted. FatSecret was rejected
+ * for not allowing that until Premier Free, which does; it is now the last
+ * fallback for a barcode OFF doesn't know (lookupByBarcode in app.js).
  *
  * A result is returned as an unsaved draft for review, never written directly.
  * OFF is crowd-sourced and frequently incomplete, so a human confirms before it
