@@ -220,9 +220,16 @@ async function lookUpIngredient(query: string, apiKey: string): Promise<Answer> 
     secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
   });
   if (usdaFailed && !fs.results.length) return { status: 502, body: { error: (passes[0] as { error: string }).error } };
+  // With USDA down, FatSecret answered only for want of USDA: usdaError says so,
+  // and cache.ts doesn't keep that answer, so USDA is asked again next time.
   return {
     status: 200,
-    body: { query, results: fs.results.map((r) => ({ ...r, source: "fatsecret" })), fatsecretError: fs.error },
+    body: {
+      query,
+      results: fs.results.map((r) => ({ ...r, source: "fatsecret" })),
+      fatsecretError: fs.error,
+      ...(usdaFailed ? { usdaError: (passes[0] as { error: string }).error } : {}),
+    },
   };
 }
 

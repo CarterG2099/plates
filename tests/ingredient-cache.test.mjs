@@ -58,6 +58,23 @@ test('a FatSecret answer is kept and given to both apps, saying where it came fr
   assert.equal(r.body.results[0].source, 'fatsecret', 'for the app to show the attribution');
 });
 
+test('FatSecret\'s answer while USDA was down is given but not kept, so USDA is asked next time', async () => {
+  const store = memoryStore();
+  const down = answering({ query: 'black beans', results: [POBLANO], usdaError: 'USDA lookup failed (503).' });
+  const r = await cachedIngredient('black beans', store, down.fresh);
+  assert.deepEqual(r.body.results, [POBLANO], 'still the answer this time');
+  assert.deepEqual(store.log.put, [], 'not kept');
+
+  const up = answering({ query: 'black beans', results: [BEANS] });
+  await cachedIngredient('black beans', store, up.fresh);
+  assert.equal(up.calls.n, 1, 'USDA asked again once it\'s back');
+  assert.equal(store.rows['black beans'].source, 'usda');
+
+  const src = await read('../supabase/functions/lookup-usda/index.ts');
+  assert.match(src, /\.\.\.\(usdaFailed \? \{ usdaError: \(passes\[0\] as \{ error: string \}\)\.error \} : \{\}\)/,
+    'lookup-usda marks a FatSecret answer given with USDA down');
+});
+
 test('nothing found, or a failure, isn\'t kept, so it\'s asked again next time', async () => {
   const store = memoryStore();
   await cachedIngredient('unobtainium', store, answering({ results: [] }).fresh);

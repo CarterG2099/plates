@@ -25,8 +25,9 @@ export function cacheKey(query: string): string {
 /**
  * The kept answer for a search when there's a usable one, else `fresh()`'s,
  * kept when it found something. USDA and FatSecret answers alike go to both
- * apps, which each show FatSecret's attribution where one is used. Nothing
- * found and failures aren't kept, so they're asked again next time. The store
+ * apps, each saying its source. Nothing found and failures aren't kept, so
+ * they're asked again next time, and nor is an answer given while USDA was
+ * down (`usdaError`): kept, it would stand in for USDA's for good. The store
  * failing only costs the saving: the answer is still given.
  */
 export async function cachedIngredient(
@@ -49,7 +50,7 @@ export async function cachedIngredient(
 
   const answer = await fresh();
   const results = answer.body.results;
-  if (answer.status === 200 && Array.isArray(results) && results.length) {
+  if (answer.status === 200 && Array.isArray(results) && results.length && !answer.body.usdaError) {
     const source = (results[0] as { source?: string }).source === "fatsecret" ? "fatsecret" : "usda";
     try {
       await store.put({ query: key, ranking: RANKING, source, results });
