@@ -386,7 +386,8 @@ test('an ingredient from USDA is its figures per 100 g, unscaled, with calories 
 test('the function has an ingredient mode: reference foods only, per 100 g', async () => {
   const src = await read('../supabase/functions/lookup-usda/index.ts');
   assert.match(src, /const INGREDIENT_TYPES = "Foundation,SR Legacy";/);
-  assert.match(src, /if \(mode === "ingredient"\) \{[\s\S]*?const \{ search \} = ingredientTerms\(query\);[\s\S]*?fetchFoods\(search \|\| query, apiKey, false, INGREDIENT_TYPES\)[\s\S]*?rankIngredients\(\[\.\.\.byId\.values\(\)\], query, INGREDIENT_LIMIT\)[\s\S]*?per100g\(food\)/);
+  assert.match(src, /if \(mode === "ingredient"\) \{[\s\S]*?lookUpIngredient\(query, apiKey, askFatSecret\)/);
+  assert.match(src, /async function lookUpIngredient\([\s\S]*?const \{ search \} = ingredientTerms\(query\);[\s\S]*?fetchFoods\(search \|\| query, apiKey, false, INGREDIENT_TYPES\)[\s\S]*?rankIngredients\(\[\.\.\.byId\.values\(\)\], query, INGREDIENT_LIMIT\)[\s\S]*?per100g\(food\)/);
 });
 
 // ---- wiring ---------------------------------------------------------------------------------

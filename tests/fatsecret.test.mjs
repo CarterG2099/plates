@@ -214,7 +214,7 @@ test('the function asks FatSecret for an ingredient only when asked to and USDA 
   assert.match(src, /if \(results\.length \|\| !askFatSecret\) \{/);
   assert.match(src, /searchFatSecretIngredient\(query, INGREDIENT_LIMIT, \{/, "in the name as written");
   assert.match(src, /results: fs\.results\.map\(\(r\) => \(\{ \.\.\.r, source: "fatsecret" \}\)\)/);
-  assert.match(src, /if \(usdaFailed && !fs\.results\.length\) return json/, 'fails only when USDA is down and FatSecret has nothing');
+  assert.match(src, /if \(usdaFailed && !fs\.results\.length\) return \{ status: 502,/, 'fails only when USDA is down and FatSecret has nothing');
 });
 
 test('the recipes app\'s editors may look up ingredients, and nothing else', async () => {

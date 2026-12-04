@@ -24,6 +24,7 @@ import {
   unmatchedTerms,
 } from "./ranking.ts";
 import { findFatSecretBarcode, searchFatSecret, searchFatSecretIngredient } from "./fatsecret.ts";
+import { type Answer, type Store, cachedIngredient } from "./cache.ts";
 
 const SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
@@ -195,6 +196,59 @@ async function enrichServings(hits: Record<string, unknown>[]): Promise<void> {
   }));
 }
 
+/** An ingredient asked of USDA, and of FatSecret when asked for and USDA has nothing. */
+async function lookUpIngredient(query: string, apiKey: string, askFatSecret: boolean): Promise<Answer> {
+  // Asked in USDA's words ("diced green chile" as green chili), both ways
+  // round as the product search is, and ranked as an ingredient.
+  const { search } = ingredientTerms(query);
+  const passes = await Promise.all([
+    fetchFoods(search || query, apiKey, false, INGREDIENT_TYPES),
+    ...(search.includes(" ") ? [fetchFoods(search, apiKey, true, INGREDIENT_TYPES)] : []),
+  ]);
+  const usdaFailed = passes.every((r) => "error" in r);
+  const byId = new Map<number | string, UsdaFood>();
+  for (const result of passes.slice().reverse()) {
+    if ("error" in result) continue;
+    for (const food of result.foods) byId.set(food.fdcId ?? food.description ?? "", food);
+  }
+  const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
+  const results = ranked.map(({ food }) => ({ ...per100g(food), source: "usda" }))
+    .filter((r) => r.per100.calories != null);
+  if (results.length || !askFatSecret) {
+    if (usdaFailed) return { status: 502, body: { error: (passes[0] as { error: string }).error } };
+    return { status: 200, body: { query, results } };
+  }
+  const fs = await searchFatSecretIngredient(query, INGREDIENT_LIMIT, {
+    id: Deno.env.get("FATSECRET_CLIENT_ID"),
+    secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
+  });
+  if (usdaFailed && !fs.results.length) return { status: 502, body: { error: (passes[0] as { error: string }).error } };
+  return {
+    status: 200,
+    body: { query, results: fs.results.map((r) => ({ ...r, source: "fatsecret" })), fatsecretError: fs.error },
+  };
+}
+
+/**
+ * plates.ingredient_lookups with the service role: neither app can read or
+ * write it, only this function, and only after the member/editor check.
+ */
+function lookupStore(): Store {
+  const table = () => createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)
+    .schema("plates").from("ingredient_lookups");
+  return {
+    async get(query) {
+      const { data, error } = await table().select("query, ranking, source, results").eq("query", query).maybeSingle();
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    async put(row) {
+      const { error } = await table().upsert({ ...row, looked_up_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+    },
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
 
@@ -243,37 +297,12 @@ Deno.serve(async (req) => {
   //
   // `fatsecret: true` asks FatSecret, per 100 g, when USDA has nothing (or is
   // down). Each result says which it came from in `source`.
+  //
+  // Answered from the shared lookups (cache.ts) when this search was asked
+  // before, by either app.
   if (mode === "ingredient") {
-    // Asked in USDA's words ("diced green chile" as green chili), both ways
-    // round as the product search is, and ranked as an ingredient.
-    const { search } = ingredientTerms(query);
-    const passes = await Promise.all([
-      fetchFoods(search || query, apiKey, false, INGREDIENT_TYPES),
-      ...(search.includes(" ") ? [fetchFoods(search, apiKey, true, INGREDIENT_TYPES)] : []),
-    ]);
-    const usdaFailed = passes.every((r) => "error" in r);
-    const byId = new Map<number | string, UsdaFood>();
-    for (const result of passes.slice().reverse()) {
-      if ("error" in result) continue;
-      for (const food of result.foods) byId.set(food.fdcId ?? food.description ?? "", food);
-    }
-    const ranked = rankIngredients([...byId.values()], query, INGREDIENT_LIMIT);
-    const results = ranked.map(({ food }) => ({ ...per100g(food), source: "usda" }))
-      .filter((r) => r.per100.calories != null);
-    if (results.length || !askFatSecret) {
-      if (usdaFailed) return json({ error: (passes[0] as { error: string }).error }, 502);
-      return json({ query, results });
-    }
-    const fs = await searchFatSecretIngredient(query, INGREDIENT_LIMIT, {
-      id: Deno.env.get("FATSECRET_CLIENT_ID"),
-      secret: Deno.env.get("FATSECRET_CLIENT_SECRET"),
-    });
-    if (usdaFailed && !fs.results.length) return json({ error: (passes[0] as { error: string }).error }, 502);
-    return json({
-      query,
-      results: fs.results.map((r) => ({ ...r, source: "fatsecret" })),
-      fatsecretError: fs.error,
-    });
+    const answer = await cachedIngredient(query, askFatSecret, lookupStore(), () => lookUpIngredient(query, apiKey, askFatSecret));
+    return json(answer.body, answer.status);
   }
 
   const term = barcode || query;
