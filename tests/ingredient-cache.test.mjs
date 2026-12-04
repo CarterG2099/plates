@@ -35,44 +35,40 @@ const answering = (body, status = 200) => {
 test('a search is kept with its whole ranked list, under its plain form, and answered from there next time', async () => {
   const store = memoryStore();
   const first = answering({ query: 'Black Beans', results: [BEANS, BEANS_2] });
-  const a = await cachedIngredient('  Black   Beans ', false, store, first.fresh);
+  const a = await cachedIngredient('  Black   Beans ', store, first.fresh);
   assert.deepEqual(a.body.results, [BEANS, BEANS_2]);
   assert.equal(first.calls.n, 1);
   assert.deepEqual(store.log.put, [{ query: 'black beans', ranking: RANKING, source: 'usda', results: [BEANS, BEANS_2] }]);
 
   const again = answering({ results: [] });
-  const b = await cachedIngredient('black beans', true, store, again.fresh);
+  const b = await cachedIngredient('black beans', store, again.fresh);
   assert.equal(again.calls.n, 0, 'USDA isn\'t asked a second time');
   assert.deepEqual(b, { status: 200, body: { query: 'black beans', results: [BEANS, BEANS_2], cached: true } }, 'the picker still gets every match');
 });
 
-test('a FatSecret answer is kept, but only given to a caller that asked for FatSecret', async () => {
+test('a FatSecret answer is kept and given to both apps, saying where it came from', async () => {
   const store = memoryStore();
-  await cachedIngredient('poblano pepper', true, store, answering({ results: [POBLANO] }).fresh);
+  await cachedIngredient('poblano pepper', store, answering({ results: [POBLANO] }).fresh);
   assert.equal(store.rows['poblano pepper'].source, 'fatsecret');
 
-  const plates = answering({ query: 'poblano pepper', results: [] });
-  const p = await cachedIngredient('poblano pepper', false, store, plates.fresh);
-  assert.equal(plates.calls.n, 1, 'a caller that didn\'t ask for FatSecret is asked fresh');
-  assert.deepEqual(p.body.results, []);
-
-  const recipes = answering({ results: [] });
-  const r = await cachedIngredient('poblano pepper', true, store, recipes.fresh);
-  assert.equal(recipes.calls.n, 0);
+  const again = answering({ results: [] });
+  const r = await cachedIngredient('poblano pepper', store, again.fresh);
+  assert.equal(again.calls.n, 0, 'FatSecret isn\'t asked a second time, by either app');
   assert.deepEqual(r.body.results, [POBLANO]);
+  assert.equal(r.body.results[0].source, 'fatsecret', 'for the app to show the attribution');
 });
 
 test('nothing found, or a failure, isn\'t kept, so it\'s asked again next time', async () => {
   const store = memoryStore();
-  await cachedIngredient('unobtainium', true, store, answering({ results: [] }).fresh);
-  await cachedIngredient('black beans', true, store, answering({ error: 'USDA responded 429.' }, 502).fresh);
+  await cachedIngredient('unobtainium', store, answering({ results: [] }).fresh);
+  await cachedIngredient('black beans', store, answering({ error: 'USDA responded 429.' }, 502).fresh);
   assert.deepEqual(store.log.put, []);
 });
 
 test('an answer kept by an older ranking is asked again and replaced', async () => {
   const store = memoryStore({ 'black beans': { query: 'black beans', ranking: 'old', source: 'usda', results: [BEANS_2] } });
   const fresh = answering({ results: [BEANS, BEANS_2] });
-  const a = await cachedIngredient('black beans', false, store, fresh.fresh);
+  const a = await cachedIngredient('black beans', store, fresh.fresh);
   assert.equal(fresh.calls.n, 1);
   assert.deepEqual(a.body.results, [BEANS, BEANS_2]);
   assert.equal(store.rows['black beans'].ranking, RANKING);
@@ -84,7 +80,7 @@ test('the store failing never fails the lookup', async () => {
   const was = console.error;
   console.error = (...a) => errors.push(a.join(' '));
   try {
-    const a = await cachedIngredient('black beans', false, broken, answering({ results: [BEANS] }).fresh);
+    const a = await cachedIngredient('black beans', broken, answering({ results: [BEANS] }).fresh);
     assert.deepEqual(a.body.results, [BEANS]);
   } finally {
     console.error = was;
@@ -95,7 +91,7 @@ test('the store failing never fails the lookup', async () => {
 test('an empty search goes straight through', async () => {
   const store = memoryStore();
   const fresh = answering({ error: 'Nothing to search for.' }, 400);
-  await cachedIngredient('   ', false, store, fresh.fresh);
+  await cachedIngredient('   ', store, fresh.fresh);
   assert.equal(fresh.calls.n, 1);
   assert.deepEqual(store.log.get, []);
   assert.equal(cacheKey(' Diced  GREEN chile '), 'diced green chile');

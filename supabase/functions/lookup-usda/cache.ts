@@ -24,14 +24,13 @@ export function cacheKey(query: string): string {
 
 /**
  * The kept answer for a search when there's a usable one, else `fresh()`'s,
- * kept when it found something. A FatSecret answer is only given to a caller
- * that asked for FatSecret, as only those show its attribution. Nothing found
- * and failures aren't kept, so they're asked again next time. The store failing
- * only costs the saving: the answer is still given.
+ * kept when it found something. USDA and FatSecret answers alike go to both
+ * apps, which each show FatSecret's attribution where one is used. Nothing
+ * found and failures aren't kept, so they're asked again next time. The store
+ * failing only costs the saving: the answer is still given.
  */
 export async function cachedIngredient(
   query: string,
-  askFatSecret: boolean,
   store: Store,
   fresh: () => Promise<Answer>,
 ): Promise<Answer> {
@@ -44,7 +43,7 @@ export async function cachedIngredient(
   } catch (e) {
     console.error("ingredient_lookups read:", (e as Error).message);
   }
-  if (kept && kept.ranking === RANKING && (kept.source === "usda" || askFatSecret)) {
+  if (kept && kept.ranking === RANKING) {
     return { status: 200, body: { query, results: kept.results, cached: true } };
   }
 
