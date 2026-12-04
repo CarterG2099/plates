@@ -209,9 +209,9 @@ test('a brand is taken only when no generic food matches; nothing matching is no
 
 test('the function asks FatSecret for an ingredient only when asked to and USDA found nothing, and says where each came from', async () => {
   const src = await read('../supabase/functions/lookup-usda/index.ts');
-  assert.match(src, /fatsecret = body\?\.fatsecret === true;/);
+  assert.match(src, /askFatSecret = body\?\.fatsecret === true;/);
   assert.match(src, /results = ranked\.map\(\(\{ food \}\) => \(\{ \.\.\.per100g\(food\), source: "usda" \}\)\)/);
-  assert.match(src, /if \(results\.length \|\| !fatsecret\) \{/);
+  assert.match(src, /if \(results\.length \|\| !askFatSecret\) \{/);
   assert.match(src, /searchFatSecretIngredient\(query, INGREDIENT_LIMIT, \{/, "in the name as written");
   assert.match(src, /results: fs\.results\.map\(\(r\) => \(\{ \.\.\.r, source: "fatsecret" \}\)\)/);
   assert.match(src, /if \(usdaFailed && !fs\.results\.length\) return json/, 'fails only when USDA is down and FatSecret has nothing');
