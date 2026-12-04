@@ -21,7 +21,8 @@ const ITEMS = [
   { qty: null, unit: null, size: null, name: 'salt', staple: true },
 ];
 const CHILI = { id: 38, title: 'White Chicken Chili', servings_count: 6, ingredient_items: ITEMS,
-  calories: 448, protein_g: 64, carbs_g: 29, fat_g: 7, fiber_g: null, sodium_mg: null, nutrition_source: 'gemini' };
+  calories: 448, protein_g: 64, carbs_g: 29, fat_g: 7, fiber_g: null, sodium_mg: null, nutrition_source: 'gemini',
+  created_by: 'me@example.com' };
 
 const per = (calories, protein_g, carbs_g, fat_g, fiber_g = null, sodium_mg = null) => ({ calories, protein_g, carbs_g, fat_g, fiber_g, sodium_mg });
 const row = (ingredient_key, usda_name, per100) => ({ ingredient_key, usda_name, per100, updated_at: '2026-12-03' });
@@ -202,8 +203,13 @@ test('ingredients USDA has nothing for are remembered, so they aren\'t asked eve
 
 // ---- the app -------------------------------------------------------------------------
 
-function logPage() {
+function signIn() {
   Alpine.store('auth').session = { user: { email: 'me@example.com' } };
+  Alpine.store('auth').members = [{ email: 'me@example.com' }];
+}
+
+function logPage() {
+  signIn();
   const page = Alpine.reactive(components.logPage());
   Object.assign(Alpine.store('recipes'), { list: [{ ...CHILI }], status: 'done', fetchedAt: Date.now() });
   return page;
@@ -320,11 +326,12 @@ test('the sheet: typed-in numbers are replaced only when asked', async () => {
 
 test('the app works recipes out in the background at start, looking up only what it hasn\'t', async () => {
   const store = Alpine.store('data');
-  Alpine.store('auth').session = { user: { email: 'me@example.com' } };
+  signIn();
   Object.assign(Alpine.store('recipes'), { list: [{ ...CHILI, id: 70, ingredient_items: [
     { qty: 1, unit: 'lb', name: 'parsnip' }, { qty: 1, unit: 'lb', name: 'dragon fruit glaze' },
     { qty: 1, unit: 'lb', name: 'kohlrabi paste' }, { qty: 1, unit: 'package', name: 'taco seasoning' },
-  ] }], status: 'done', fetchedAt: Date.now() });
+  ] }, { ...CHILI, id: 71, created_by: 'mom@example.com', ingredient_items: [{ qty: 1, unit: 'lb', name: 'rutabaga' }] },
+  ], status: 'done', fetchedAt: Date.now() });
   const realInvoke = supabase.functions.invoke;
   const asked = [];
   const gemini = [];
@@ -336,7 +343,7 @@ test('the app works recipes out in the background at start, looking up only what
   const rpc = stubRpc();
   try {
     await store.refreshRecipeNutrition();
-    assert.deepEqual(asked, ['parsnip', 'kohlrabi paste'], 'one already known to have no match is not asked again');
+    assert.deepEqual(asked, ['parsnip', 'kohlrabi paste'], "one already known to have no match is not asked again, and Mom's recipe isn't worked out");
     assert.deepEqual(gemini, [], 'a package is not a weight Gemini is asked for');
     assert.ok((await rn.missedKeys()).has('kohlrabi paste'), 'and the new one with no match is remembered');
     assert.equal(rpc.calls.length, 0, 'incomplete, so not written');
@@ -372,4 +379,150 @@ test('the function that writes onto the recipe is members-only, touches only the
     ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg', 'nutrition_source', 'nutrition_updated_at'], 'nothing else');
   assert.match(fn, /revoke all on function plates\.set_recipe_nutrition\(bigint, jsonb, boolean\) from public, anon;/);
   assert.doesNotMatch(fn, /allowed_emails/);
+});
+
+// ---- working one out from the food log -------------------------------------------------
+
+test('a pass started while another is going waits for it, then runs itself', async () => {
+  const rpc = stubRpc();
+  try {
+    const asked = [];
+    const learn = async (need) => { asked.push(need.needNutrition); await new Promise((r) => setTimeout(r, 5)); return { nutrition: NUTRITION, learned: LEARNED }; };
+    const background = rn.keepUp([{ ...CHILI }], { nutrition: [], learned: [], learn });
+    const one = { ...CHILI, id: 61, ingredient_items: [{ qty: 1, unit: 'lb', name: 'turnip' }] };
+    const out = await rn.workOutNow(one, { nutrition: [], learned: [], learn });
+    await background;
+    assert.deepEqual(asked, [['chicken breast', 'canned great northern bean'], ['turnip']], 'its own lookups, after the other pass');
+    assert.deepEqual(out, { written: 0, incomplete: [61] });
+  } finally {
+    rpc.restore();
+  }
+});
+
+const SKYR = { fdc_id: '9', name: 'Yogurt, skyr', per100: per(63, 11, 4, 0.2, 0, 40) };
+
+/** A recipe with no numbers yet, whose skyr nobody has looked up. */
+async function unworked(page, { extra = [], name = 'skyr' } = {}) {
+  for (const r of NUTRITION.slice(0, 2)) await local.save('ingredient_nutrition', { ...r }, 'me@example.com');
+  await Alpine.store('data').refreshCore();
+  const recipe = { ...CHILI, id: 80, ingredient_items: [...ITEMS.slice(0, 3), { qty: 200, unit: 'g', name }, ...extra], ...Object.fromEntries(rn.FIGURES.map((f) => [f, null])), nutrition_source: null };
+  Object.assign(Alpine.store('recipes'), { list: [recipe], status: 'done', fetchedAt: Date.now() });
+  return Alpine.store('recipes').list[0];
+}
+
+function stubUsda(found) {
+  const real = supabase.functions.invoke;
+  const asked = [];
+  supabase.functions.invoke = async (fn, { body }) => {
+    if (fn === 'plan-week') return { data: { measures: [] }, error: null };
+    asked.push(body.query);
+    return { data: { results: found[body.query] ? [found[body.query]] : [] }, error: null };
+  };
+  return { asked, restore: () => { supabase.functions.invoke = real; } };
+}
+
+test('Work it out: looks up what\'s missing, even one the background gave up on, writes it, keeps it, and opens it to log', async () => {
+  const page = logPage();
+  const recipe = await unworked(page);
+  await rn.rememberMissed(['skyr']);
+  const usda = stubUsda({ skyr: SKYR });
+  const rpc = stubRpc();
+  try {
+    page.openBreakdown(recipe);   // from the sheet's button, which closes it
+    const going = page.workOutRecipe(recipe);
+    assert.equal(page.workingOut, 80, 'says it is working');
+    await going;
+    assert.deepEqual(usda.asked, ['skyr'], 'asked again because someone asked');
+    assert.deepEqual(rpc.calls.map((c) => c[2].p_recipe), [80]);
+    assert.equal(page.workingOut, null);
+    const expected = Math.round((907.184 * 1.2 + 850.4855 * 1.14 + 200 * 0.63) / 6);
+    assert.equal(recipe.calories, expected);
+    assert.equal((await local.getMeta('recipes')).find((r) => r.id === 80).calories, expected, 'kept on the phone with its numbers');
+    assert.deepEqual([page.sheet?.food.recipe_id, page.sheet?.food.calories], [80, expected], 'the amount sheet, to log it');
+    assert.equal(page.breakdown, null);
+  } finally {
+    usda.restore();
+    rpc.restore();
+  }
+});
+
+test('Work it out: what can\'t be found opens the line-by-line sheet, and nothing is written', async () => {
+  const page = logPage();
+  const recipe = await unworked(page, { name: 'labneh', extra: [{ qty: 1, unit: 'lb', name: 'unobtainium' }] });
+  const usda = stubUsda({});
+  const rpc = stubRpc();
+  try {
+    await page.workOutRecipe(recipe);
+    assert.deepEqual(usda.asked.sort(), ['labneh', 'unobtainium']);
+    assert.equal(rpc.calls.length, 0);
+    assert.equal(page.breakdown?.recipeId, 80, 'shows what\'s missing');
+    assert.equal(page.sheet, null);
+    assert.equal(recipe.calories, null);
+  } finally {
+    usda.restore();
+    rpc.restore();
+  }
+});
+
+test('Work it out: offline it says so and asks nothing; a failed save says why', async () => {
+  const page = logPage();
+  const recipe = await unworked(page);
+  const usda = stubUsda({});
+  const real = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  try {
+    await page.workOutRecipe(recipe);
+    assert.equal(Alpine.store('ui').toast, 'Working it out needs a connection');
+    assert.deepEqual(usda.asked, []);
+  } finally {
+    if (real) Object.defineProperty(navigator, 'onLine', real); else Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+  }
+  const failing = stubRpc(new Error('Only Plates members'));
+  try {
+    await page.workOutRecipe(recipe);
+    assert.equal(Alpine.store('ui').toast, "Couldn't work it out: Only Plates members");
+    assert.equal(page.workingOut, null);
+    assert.equal(page.sheet, null);
+  } finally {
+    usda.restore();
+    failing.restore();
+  }
+});
+
+test('Work it out: one at a time', async () => {
+  const page = logPage();
+  const recipe = await unworked(page);
+  page.workingOut = 99;
+  const usda = stubUsda({});
+  const rpc = stubRpc();
+  try {
+    await page.workOutRecipe(recipe);
+    assert.deepEqual(usda.asked, []);
+    assert.equal(rpc.calls.length, 0);
+    assert.equal(page.workingOut, 99, 'the other one is still going');
+  } finally {
+    usda.restore();
+    rpc.restore();
+    page.workingOut = null;
+  }
+});
+
+test('a greyed recipe says why it can\'t be logged', () => {
+  const page = logPage();
+  assert.equal(page.recipeWhyNot({ ...CHILI, servings_count: null }), "No nutrition yet: it doesn't say how many servings it makes");
+  assert.equal(page.recipeWhyNot({ ...CHILI, ingredient_items: null }), "No nutrition yet: its ingredients haven't been read");
+  assert.equal(page.recipeWhyNot(CHILI), 'No nutrition yet');
+});
+
+test('Work it out is offered in the search, the Recipes view and the sheet', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const button = /x-show="!recipeHasNutrition\(r\)" @click="workOutRecipe\(r\)"/;
+  const search = html.slice(html.indexOf('x-for="r in recipeMatches"'), html.indexOf('x-for="item in results"'));
+  assert.match(search, button);
+  assert.match(search, /x-text="recipeWhyNot\(r\)"/);
+  const view = html.slice(html.indexOf('x-for="r in recipeRows"'), html.indexOf('<template x-if="breakdown">'));
+  assert.match(view, button);
+  assert.match(view, /x-text="recipeWhyNot\(r\)"/);
+  const sheet = html.slice(html.indexOf('<template x-if="breakdown">'));
+  assert.match(sheet, /@click="workOutRecipe\(breakdownRecipe\)"/);
 });

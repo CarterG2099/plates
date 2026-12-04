@@ -98,6 +98,16 @@ export function mineFirst(recipes, email) {
   return [...recipes.filter(mine), ...recipes.filter((r) => !mine(r))];
 }
 
+/**
+ * The household's recipes: the ones a Plates member saved. Mom's Kitchen has
+ * other people's too; one of theirs is saved into the recipes app first,
+ * which copies it under your email, and then it's here.
+ */
+export function ours(recipes, members) {
+  const emails = new Set((members ?? []).map((m) => (m.email ?? '').toLowerCase()).filter(Boolean));
+  return (recipes ?? []).filter((r) => emails.has((r.created_by ?? '').toLowerCase()));
+}
+
 /** The recipe's page in the other app — where nutrition gets added or fixed. */
 export function recipeUrl(recipe, { edit = false } = {}) {
   return `https://recipes.cartergividen.com/${edit ? 'edit' : 'recipe'}.html?id=${recipe.id}`;
@@ -162,6 +172,11 @@ export function recipeBook({ freshMs = 60_000 } = {}) {
       }
       return this.list;
     },
+    /**
+     * Keep the list as it is now, after a recipe in it was changed here. A
+     * plain copy: the list is Alpine's reactive proxy, which IndexedDB can't store.
+     */
+    async keep() { await local.setMeta(SAVED, JSON.parse(JSON.stringify(this.list))); },
     async load() {
       if (this._loading) return this._loading;
       this._loading = (async () => {

@@ -798,13 +798,19 @@
         <template x-if="recipeMatches.length">
           <div class="rows">
             <template x-for="r in recipeMatches" :key="r.id">
-              <button class="row" @click="logRecipe(r)">
-                <div class="row-text">
+              <div class="row">
+                <button class="row-text" x-show="recipeHasNutrition(r)" @click="logRecipe(r)">
                   <b x-text="r.title"></b>
                   <small><span x-text="Math.round(r.calories ?? 0)"></span> kcal per serving<span x-show="r.servings_count" x-text="` · makes ${r.servings_count}`"></span></small>
-                </div>
-                <span class="pill">recipe</span>
-              </button>
+                </button>
+                <button class="row-text" x-show="!recipeHasNutrition(r)" @click="openBreakdown(r)" style="opacity:.6">
+                  <b x-text="r.title"></b>
+                  <small x-text="recipeWhyNot(r)"></small>
+                </button>
+                <button class="btn" x-show="!recipeHasNutrition(r)" @click="workOutRecipe(r)" :disabled="workingOut"
+                        x-text="workingOut === r.id ? 'Working it out…' : 'Work it out'"></button>
+                <span class="pill" x-show="recipeHasNutrition(r)">recipe</span>
+              </div>
             </template>
           </div>
         </template>
@@ -871,8 +877,10 @@
                   </button>
                   <button class="row-text" x-show="!recipeHasNutrition(r)" @click="openBreakdown(r)" style="opacity:.6">
                     <b x-text="r.title"></b>
-                    <small>No nutrition yet — see what it needs</small>
+                    <small x-text="recipeWhyNot(r)"></small>
                   </button>
+                  <button class="btn" x-show="!recipeHasNutrition(r)" @click="workOutRecipe(r)" :disabled="workingOut"
+                          x-text="workingOut === r.id ? 'Working it out…' : 'Work it out'"></button>
                   <button class="tap" @click="openBreakdown(r)" :aria-label="`How ${r.title} is worked out`"><svg class="icon icon-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
                 </div>
               </template>
@@ -905,6 +913,10 @@
                       </button>
                     </template>
                   </div>
+                  <template x-if="!breakdownResult.complete && breakdownResult.lines.some((l) => l.waiting)">
+                    <button class="btn btn-block" @click="workOutRecipe(breakdownRecipe)" :disabled="workingOut"
+                            x-text="workingOut ? 'Looking them up…' : 'Look up what\'s missing'"></button>
+                  </template>
                   <template x-if="breakdownRecipe?.nutrition_source === 'manual' && breakdownResult.complete">
                     <button class="btn btn-block" @click="useWorkedOut()" :disabled="breakdown.busy">Use these numbers instead of the typed-in ones</button>
                   </template>

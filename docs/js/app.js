@@ -797,22 +797,32 @@ Alpine.store('data', {
     const email = Alpine.store('auth').email;
     if (!email) return;
     try {
-      const list = await Alpine.store('recipes').load();
+      const list = recipes.ours(await Alpine.store('recipes').load(), Alpine.store('auth').members);
       const missed = await recipeNutrition.missedKeys();
-      const { written } = await recipeNutrition.keepUp(list, {
-        nutrition: raw.ingredientNutrition,
-        learned: raw.ingredientMeasures,
-        learn: async ({ needWeights, needNutrition }) => {
-          const weights = needWeights.filter((n) => measures.LEARNABLE.includes(n.unit));
-          if (weights.length) await grocery.learnMeasures(weights, email, raw.ingredientMeasures);
-          const notFound = await cook.learnNutrition(needNutrition.filter((k) => !missed.has(k)), email, raw.ingredientNutrition);
-          await recipeNutrition.rememberMissed(notFound);
-          await this.refreshCore();
-          return { nutrition: raw.ingredientNutrition, learned: raw.ingredientMeasures };
-        },
-      });
+      const { written } = await recipeNutrition.keepUp(list, this.recipeLookups({ skip: missed }));
       if (written) this.version++;
     } catch { /* upkeep; the next start carries on from what was looked up */ }
+  },
+
+  /**
+   * What keepUp needs to look up a recipe's ingredients: what they weigh
+   * (Gemini) and their nutrition (USDA), remembered for the household. `skip`
+   * holds names that found nothing before, left out of the background pass.
+   */
+  recipeLookups({ skip = new Set() } = {}) {
+    const email = Alpine.store('auth').email;
+    return {
+      nutrition: raw.ingredientNutrition,
+      learned: raw.ingredientMeasures,
+      learn: async ({ needWeights, needNutrition }) => {
+        const weights = needWeights.filter((n) => measures.LEARNABLE.includes(n.unit));
+        if (weights.length) await grocery.learnMeasures(weights, email, raw.ingredientMeasures);
+        const notFound = await cook.learnNutrition(needNutrition.filter((k) => !skip.has(k)), email, raw.ingredientNutrition);
+        await recipeNutrition.rememberMissed(notFound);
+        await this.refreshCore();
+        return { nutrition: raw.ingredientNutrition, learned: raw.ingredientMeasures };
+      },
+    };
   },
 
   async refreshApiFoods() {
@@ -2352,13 +2362,14 @@ Alpine.data('logPage', () => ({
   /**
    * Recipes matching the search, shown under meals: no need to open the
    * Recipes view to log one. A recipe already saved as one of your foods is
-   * left to that food's row, and one with no nutrition can't be logged yet.
+   * left to that food's row; one with no nutrition yet shows greyed, with a
+   * button to work it out there and then.
    */
   get recipeMatches() {
     if (!this.term || this.filter === 'recipes') return [];
     const asFoods = new Set(this.results.map((f) => f.recipe_id).filter((id) => id != null));
-    return recipes.mineFirst(recipes.searchRecipes(this.recipeBook.list, this.term), this.email)
-      .filter((r) => recipes.hasNutrition(r) && !asFoods.has(r.id))
+    return recipes.mineFirst(recipes.searchRecipes(this.ourRecipes, this.term), this.email)
+      .filter((r) => !asFoods.has(r.id))
       .slice(0, 5);
   },
 
@@ -2620,8 +2631,45 @@ Alpine.data('logPage', () => ({
     this.loadRecipes();
   },
 
-  get recipeRows() { return recipes.mineFirst(recipes.searchRecipes(this.recipeBook.list, this.term), this.email); },
+  /** Only the recipes you and the others in Plates saved; see recipes.ours. */
+  get ourRecipes() { return recipes.ours(this.recipeBook.list, Alpine.store('auth').members); },
+  get recipeRows() { return recipes.mineFirst(recipes.searchRecipes(this.ourRecipes, this.term), this.email); },
   recipeHasNutrition(r) { return recipes.hasNutrition(r); },
+
+  /** Why a recipe can't be logged yet, in the greyed row. */
+  recipeWhyNot(r) {
+    const data = snapshot();
+    const w = recipeNutrition.workOut(r, data.ingredientNutrition, data.ingredientMeasures);
+    if (!(Number(r.servings_count) > 0)) return 'No nutrition yet: it doesn\'t say how many servings it makes';
+    if (!w.lines.length) return 'No nutrition yet: its ingredients haven\'t been read';
+    return 'No nutrition yet';
+  },
+
+  workingOut: null,   // the id of the recipe being worked out
+
+  /**
+   * Work a recipe's nutrition out from its ingredients now, look up whatever
+   * hasn't been, and write it onto the recipe. Done, it opens to log; not
+   * done, the line-by-line sheet shows what's missing to fix here.
+   */
+  async workOutRecipe(r) {
+    if (this.workingOut) return;
+    if (!navigator.onLine) {
+      Alpine.store('ui').flash('Working it out needs a connection');
+      return;
+    }
+    this.workingOut = r.id;
+    try {
+      await recipeNutrition.workOutNow(r, Alpine.store('data').recipeLookups());
+      await this.recipeBook.keep();
+    } catch (e) {
+      Alpine.store('ui').flash(`Couldn't work it out: ${e.message ?? e}`);
+      return;
+    } finally {
+      this.workingOut = null;
+    }
+    if (recipes.hasNutrition(r)) { this.closeBreakdown(); this.logRecipe(r); } else this.openBreakdown(r);
+  },
   recipeEditUrl(r) { return recipes.recipeUrl(r, { edit: true }); },
   recipeMissing(r) { return recipes.missingMacros(r); },
 
@@ -3208,7 +3256,7 @@ Alpine.data('logPage', () => ({
     // Your own recipes, asked for alongside and kept when USDA is down: they
     // are a different table, and losing them with it hid every recipe.
     const ownRecipes = this.loadRecipes()
-      .then((book) => recipes.toResults(recipes.searchRecipes(book, term)));
+      .then((book) => recipes.toResults(recipes.searchRecipes(recipes.ours(book, Alpine.store('auth').members), term)));
 
     let data;
     try {
@@ -5250,8 +5298,9 @@ Alpine.data('planPage', () => ({
   /** The recipes kept on the phone at once, then the network's when they come. */
   async loadRecipes() {
     const book = Alpine.store('recipes');
-    this.recipeList = recipes.mineFirst(await book.loadSaved(), this.email);
-    this.recipeList = recipes.mineFirst(await book.load(), this.email);
+    const ours = (list) => recipes.mineFirst(recipes.ours(list, Alpine.store('auth').members), this.email);
+    this.recipeList = ours(await book.loadSaved());
+    this.recipeList = ours(await book.load());
   },
 
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },

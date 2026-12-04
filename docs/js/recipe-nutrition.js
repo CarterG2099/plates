@@ -182,8 +182,17 @@ export function keepUp(recipes, { nutrition, learned, learn }) {
       written++;
     }
     return { written, incomplete };
-  })();
-  return running.finally(() => { running = null; });
+  })().finally(() => { running = null; });
+  return running;
+}
+
+/**
+ * Work out one recipe now, because someone asked: after any pass already
+ * going, so the two don't look the same things up at once.
+ */
+export async function workOutNow(recipe, options) {
+  while (running) await running.catch(() => {});
+  return keepUp([recipe], options);
 }
 
 /** Keys looked up and found nothing for, so they aren't asked again every pass. */

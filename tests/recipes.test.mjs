@@ -129,14 +129,24 @@ test('mineFirst leaves the order alone when nobody is signed in', () => {
   assert.deepEqual(recipes.mineFirst(BOOK, null).map((r) => r.id), [1, 2, 3, 4]);
 });
 
-test('the Recipes list on the add screen shows mine first, and a search keeps that order', async () => {
+test('ours is the recipes someone in Plates saved, whatever the case of their email', () => {
+  const members = [{ email: 'CGividen20@gmail.com' }, { email: 'aanabraithwaite@gmail.com' }, { email: null }];
+  const book = [...BOOK, { id: 5, title: 'Pad Thai', created_by: 'AanaBraithwaite@gmail.com' }];
+  assert.deepEqual(recipes.ours(book, members).map((r) => r.id), [2, 4, 5], "not Mom's, and not one with no owner");
+  assert.deepEqual(recipes.ours(book, []), []);
+  assert.deepEqual(recipes.ours(book, null), []);
+  assert.deepEqual(recipes.ours(null, members), []);
+});
+
+test('the Recipes list on the add screen shows only ours, mine first, and a search keeps that order', async () => {
   const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
   Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  Alpine.store('auth').members = [{ email: 'cgividen20@gmail.com' }, { email: 'aanabraithwaite@gmail.com' }];
   const log = Alpine.reactive(components.logPage());
-  log.recipeBook.list = BOOK;
-  assert.deepEqual(log.recipeRows.map((r) => r.id), [2, 4, 1, 3]);
-  log.term = 'a';   // every title but Chili
-  assert.deepEqual(log.recipeRows.map((r) => r.id), [2, 4, 1]);
+  log.recipeBook.list = [{ id: 0, title: 'Aana Bake', created_by: 'aanabraithwaite@gmail.com' }, ...BOOK];
+  assert.deepEqual(log.recipeRows.map((r) => r.id), [2, 4, 0], "Mom's and nobody's left out");
+  log.term = 'an';
+  assert.deepEqual(log.recipeRows.map((r) => r.id), [2, 0]);
 });
 
 test('recipes are fetched with their read ingredient lines, so the Plan tab needs no Gemini for them', () => {
@@ -173,6 +183,7 @@ async function stubBackend(book, { usdaFails = false } = {}) {
 async function logPage() {
   const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
   Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  Alpine.store('auth').members = [{ email: 'cgividen20@gmail.com' }, { email: 'aanabraithwaite@gmail.com' }];
   // The recipe book is shared by the whole app; each test starts it afresh.
   Object.assign(Alpine.store('recipes'), { list: [], status: 'idle', error: '', fetchedAt: 0 });
   return Alpine.reactive(components.logPage());
@@ -218,6 +229,9 @@ test('with USDA down, your recipes still come up and no error shows', async () =
     assert.deepEqual(out.results.map((r) => r.draft.name), ['High-Protein White Chicken Chili']);
     assert.equal(out.error, '');
     assert.match(out.sources.usdaError, /non-2xx/, 'the failure is still recorded');
+
+    const moms = await log.lookupByName('banana bread');
+    assert.deepEqual(moms.results, [], "Mom's recipe isn't ours until it's saved");
 
     const none = await log.lookupByName('lasagna');
     assert.deepEqual(none.results, []);
@@ -306,7 +320,9 @@ test('searching the food log shows matching recipes, without opening the Recipes
   log.term = 'chili';
   assert.deepEqual(log.recipeMatches.map((r) => r.id), [38]);
   log.term = 'soup';
-  assert.deepEqual(log.recipeMatches, [], 'one with no nutrition can\'t be logged yet');
+  assert.deepEqual(log.recipeMatches.map((r) => r.id), [50], 'one with no nutrition shows too, to work out there');
+  log.term = 'banana bread';
+  assert.deepEqual(log.recipeMatches, [], "Mom's isn't ours until it's saved");
   log.term = 'chili';
   log.filter = 'recipes';
   assert.deepEqual(log.recipeMatches, [], 'the Recipes view lists them itself');
@@ -349,13 +365,20 @@ test('a kept list that isn\'t a list counts as none', async () => {
 test('the Plan tab shows the kept recipes, then the network\'s, mine first', async () => {
   const { Alpine, components } = await import('./helpers/app.mjs').then((m) => m.loadApp());
   Alpine.store('auth').session = { user: { email: 'cgividen20@gmail.com' } };
+  Alpine.store('auth').members = [{ email: 'cgividen20@gmail.com' }, { email: 'aanabraithwaite@gmail.com' }];
   Object.assign(Alpine.store('recipes'), { list: [], status: 'idle', error: '', fetchedAt: 0 });
-  await local.setMeta('recipes', [BREAD]);
-  const backend = await stubBackend([BREAD, CHILI]);
+  const AANAS = { ...BREAD, id: 43, title: 'Aana Bread', created_by: 'aanabraithwaite@gmail.com' };
+  await local.setMeta('recipes', [AANAS]);
+  const backend = await stubBackend([BREAD, CHILI, AANAS]);
   try {
     const plan = Alpine.reactive(components.planPage());
-    await plan.loadRecipes();
-    assert.deepEqual(plan.recipeList.map((r) => r.id), [38, 42]);
+    const book = Alpine.store('recipes');
+    const realLoad = book.load;
+    const seen = [];
+    book.load = async function () { seen.push(plan.recipeList.map((r) => r.id)); return realLoad.call(this); };
+    try { await plan.loadRecipes(); } finally { book.load = realLoad; }
+    assert.deepEqual(seen, [[43]], 'the kept one first');
+    assert.deepEqual(plan.recipeList.map((r) => r.id), [38, 43], "mine first, and Mom's left out");
   } finally {
     backend.restore();
   }
