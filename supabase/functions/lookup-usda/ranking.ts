@@ -423,7 +423,8 @@ const MADE_WITH = [
   "sauce", "soup", "dog", "bread", "sandwich", "nugget", "patty", "salad", "cake", "pie",
   "candy", "frankfurter", "babyfood", "flavored", "bun", "cookie", "cracker", "bar", "mix",
   "ready-to-eat", "dessert", "pudding", "drink", "snack", "human", "infant", "formula",
-  "supplement", "extender", "loaf", "meatless", "imitation", "substitute",
+  "supplement", "extender", "loaf", "meatless", "imitation", "substitute", "waffle", "pancake",
+  "muffin",
   // Flavours: fat free milk is not chocolate milk.
   "chocolate", "strawberry", "vanilla",
 ];
@@ -438,7 +439,7 @@ const PARTS = [
 /** Another kind of it, when no kind was asked: milk is whole milk, rice is white. */
 const VARIANTS = [
   "nonfat", "lowfat", "low-fat", "reduced", "skim", "light", "lite", "low-sodium", "free",
-  "diet", "brown", "glutinous", "wild",
+  "diet", "brown", "glutinous", "wild", "clarified",
 ];
 
 /** USDA's groups, filed first: "Spices, cinnamon, ground" is cinnamon. */

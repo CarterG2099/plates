@@ -552,6 +552,8 @@ test('a plain name is the plain food, not another one named after it', () => {
   assert.equal(top('chicken bone broth', ['Fish broth', 'Soup, chicken broth, ready-to-serve']), 'Soup, chicken broth, ready-to-serve');
   assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, refrigerated dough')], 'chocolate chips', 8), [], 'dough is not chips');
   assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, soft-type')], 'chocolate chips', 8), [], 'cookies are not chips');
+  assert.deepEqual(r.rankIngredients([sr('Waffles, chocolate chip, frozen, ready-to-heat')], 'chocolate chips', 8), [], 'nor waffles');
+  assert.equal(top('butter', ['Butter, Clarified butter (ghee)', 'Butter, salted']), 'Butter, salted', 'butter is not ghee');
 });
 
 test('a food missing a word that says what the ingredient is, or far from it, is no match, and FatSecret is asked instead', () => {
