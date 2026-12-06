@@ -199,6 +199,9 @@ export async function rememberNutrition(key, result, email, rows) {
 export async function learnNutrition(keys, email, rows) {
   const missed = [];
   for (const key of keys) {
+    // Asked for before the household's matches had synced, a key may have one
+    // by now: looking it up again would replace someone's pick.
+    if (nutritionOf(key, rows)) continue;
     const [best] = await lookUp(key);
     if (best) await rememberNutrition(key, best, email, rows);
     else missed.push(key);

@@ -201,6 +201,22 @@ test('nutrition is looked up once per ingredient, the best match kept, and repla
   },
 ));
 
+// A device starting with the household's matches not yet synced worked its
+// recipes out without them, so asked for every ingredient; by the time it
+// saved, the matches had arrived, and each was replaced in place by whatever
+// the search said then, picked by hand or not.
+test('an ingredient someone already has a match for is not looked up again or replaced', withLookups(
+  (name, body) => ({ results: RESULTS[body.query] ?? [] }),
+  async (calls) => {
+    const picked = await cook.rememberNutrition('leek', RESULTS.leek[1], ME, await local.all('ingredient_nutrition'));
+    const missed = await cook.learnNutrition(['leek'], ME, await local.all('ingredient_nutrition'));
+    assert.deepEqual(missed, []);
+    assert.deepEqual(calls, [], 'not asked');
+    const rows = (await local.all('ingredient_nutrition')).filter((r) => r.ingredient_key === 'leek');
+    assert.deepEqual(rows.map((r) => [r.id, r.usda_name]), [[picked.id, 'Leeks, cooked']], 'the pick stands');
+  },
+));
+
 test('a failed lookup says why', withLookups(() => new Error('offline'), async () => {
   await assert.rejects(cook.lookUp('leek'), /offline/);
 }));
