@@ -424,7 +424,7 @@ const MADE_WITH = [
   "candy", "frankfurter", "babyfood", "flavored", "bun", "cookie", "cracker", "bar", "mix",
   "ready-to-eat", "dessert", "pudding", "drink", "snack", "human", "infant", "formula",
   "supplement", "extender", "loaf", "meatless", "imitation", "substitute", "waffle", "pancake",
-  "muffin",
+  "muffin", "ice",
   // Flavours: fat free milk is not chocolate milk.
   "chocolate", "strawberry", "vanilla",
 ];

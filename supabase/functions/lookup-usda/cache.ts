@@ -8,7 +8,7 @@
  * searchFatSecretIngredient changes what a search returns, so answers kept from
  * the old ranking are asked again instead of served.
  */
-export const RANKING = "4";
+export const RANKING = "5";
 
 export type Kept = { query: string; ranking: string; source: string; results: unknown[] };
 export type Store = {
