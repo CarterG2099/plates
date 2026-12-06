@@ -3192,9 +3192,16 @@ Alpine.data('logPage', () => ({
   // Tapping a meal asks how much of it, as tapping a food does; the + still
   // logs the whole meal in one tap, and Edit meal opens the builder.
 
-  mealSheet: null,   // { combo, amount }
+  mealSheet: null,   // { combo, amount, items }
 
-  openMealSheet(combo) { this.mealSheet = { combo, amount: 1 }; },
+  /**
+   * The meal at one portion, each food's `amount` its share of that. The
+   * portion scales them all; a food changed here is changed for this log only.
+   */
+  openMealSheet(combo) {
+    const { items } = food.mealEntry(combo, this.foodsById, 1);
+    this.mealSheet = { combo, amount: 1, items: items.map((i) => ({ ...i, amount: i.quantity })) };
+  },
   closeMealSheet() { this.mealSheet = null; },
 
   /** Half a meal at a time. */
@@ -3203,16 +3210,50 @@ Alpine.data('logPage', () => ({
     this.mealSheet.amount = Math.max(0, Math.round(next * 100) / 100);
   },
 
-  /** The entry this would log, for the sheet's numbers and foods. */
-  get mealSheetEntry() {
-    return this.mealSheet ? food.mealEntry(this.mealSheet.combo, this.foodsById, this.mealSheet.amount) : null;
+  get mealSheetPortion() { return Math.max(0, Number(this.mealSheet?.amount) || 0); },
+
+  /** Each food at the amount it would log, with its figures. */
+  get mealSheetItems() {
+    if (!this.mealSheet) return [];
+    const portion = this.mealSheetPortion;
+    return this.mealSheet.items.map((i) => food.scaleMealItem(i, i.amount * portion));
   },
 
+  /** The entry this would log, for the sheet's numbers. */
+  get mealSheetEntry() {
+    if (!this.mealSheet) return null;
+    const items = this.mealSheetItems;
+    return { description: this.mealSheet.combo.name, quantity: this.mealSheetPortion, unit: 'serving', items, ...food.mealTotals(items) };
+  },
+
+  /** A food's amount typed in at the current portion; kept as its share of one portion. */
+  setMealSheetItemAmount(index, value) {
+    const portion = this.mealSheetPortion;
+    if (!(portion > 0)) return;
+    this.mealSheet.items[index].amount = Math.max(0, Number(value) || 0) / portion;
+  },
+
+  /** The builder's steps: half a serving, or ten of anything weighed. */
+  stepMealSheetItem(index, direction) {
+    const shown = this.mealSheetItems[index];
+    const size = shown.unit === 'serving' ? 0.5 : 10;
+    this.setMealSheetItemAmount(index, Math.max(0, Math.round((Number(shown.quantity) + Math.sign(direction) * size) * 10) / 10));
+  },
+
+  removeMealSheetItem(index) { this.mealSheet.items.splice(index, 1); },
+
+  /** The same label, bars and tag a food's amount sheet shows. Empty objects, not null: see sheetMacros. */
+  get mealSheetLabel() { return food.nutritionLabel(this.mealSheetEntry ?? {}); },
+  get mealSheetShare() { return food.calorieShare(this.mealSheetEntry ?? {}); },
+  get mealSheetHighProtein() { return this.mealSheetEntry ? food.isHighProtein(this.mealSheetEntry) : false; },
+
   async logMealSheet() {
-    const { combo, amount } = this.mealSheet;
-    if (!(Number(amount) > 0)) return;
+    const entry = this.mealSheetEntry;
+    if (!(entry.quantity > 0) || !entry.items.length) return;
     this.closeMealSheet();
-    await this.logCombo(combo, Number(amount));
+    await food.logMeal({ description: entry.description, quantity: entry.quantity, items: entry.items, ownerEmail: this.email, date: this.date });
+    await Alpine.store('data').refresh();
+    Alpine.store('ui').flash(`Logged ${entry.description}`);
   },
 
   editMealFromSheet() {

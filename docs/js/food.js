@@ -1294,14 +1294,29 @@ export function mealEntry(combo, foodsById, portion = 1) {
 }
 
 /** Log a saved meal as one entry, `portion` of it. */
-export async function logCombo({ combo, foodsById, ownerEmail, date, portion = 1 }) {
+export function logCombo({ combo, foodsById, ownerEmail, date, portion = 1 }) {
+  const { description, quantity, items } = mealEntry(combo, foodsById, portion);
+  return logMeal({ description, quantity, items, ownerEmail, date });
+}
+
+/**
+ * Log a meal as one entry from its foods as they are now: `quantity` portions,
+ * each food at the amount given, the entry's figures their total. The amount
+ * sheet's way in, where the foods can be changed for this log only.
+ */
+export async function logMeal({ description, quantity, items, ownerEmail, date }) {
+  const kept = (items ?? []).map(({ amount, ...item }) => item);
   const entry = await local.save('food_log', {
     logged_at: timestampFor(date ?? new Date()).toISOString(),
     is_planned: false,
     meal_slot: null,
     food_id: null,
     recipe_id: null,
-    ...mealEntry(combo, foodsById, portion),
+    description,
+    quantity: Number(quantity),
+    unit: 'serving',
+    items: kept,
+    ...mealTotals(kept),
   }, ownerEmail);
 
   sync.nudge();

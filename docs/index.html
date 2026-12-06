@@ -921,44 +921,99 @@
           <div class="sheet-backdrop" @click.self="closeMealSheet()">
             <div class="sheet" x-init="$swipe($el, () =&gt; { closeMealSheet() })">
               <div class="grabber"></div>
-              <div style="font-weight: 600;" x-text="mealSheet.combo.name"></div>
+              <div>
+                <div style="font-weight: 600;" x-text="mealSheet.combo.name"></div>
+                <span class="tag-high-protein" x-show="mealSheetHighProtein">High protein</span>
+              </div>
 
+              <!-- The whole meal: every food scales with it. -->
               <div class="qty">
                 <button class="qty-step" @click="mealSheetStep(-1)" aria-label="Less"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                 <label class="qty-amount">
                   <input type="number" inputmode="decimal" step="any" min="0" x-model.number="mealSheet.amount">
-                  <small x-text="Number(mealSheet.amount) === 1 ? 'meal' : 'meals'"></small>
+                  <small x-text="mealSheetPortion === 1 ? 'meal' : 'meals'"></small>
                 </label>
                 <button class="qty-step" @click="mealSheetStep(1)" aria-label="More"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               </div>
 
               <div class="macros">
-                <div class="macro">
-                  <span class="macro-name">Total</span>
-                  <span class="macro-val" style="margin-left: auto;">
-                    <span x-text="Math.round(mealSheetEntry?.calories ?? 0)"></span> kcal ·
-                    P<span x-text="Math.round(mealSheetEntry?.protein_g ?? 0)"></span>
-                    C<span x-text="Math.round(mealSheetEntry?.carbs_g ?? 0)"></span>
-                    F<span x-text="Math.round(mealSheetEntry?.fat_g ?? 0)"></span>
-                  </span>
-                </div>
+                <template x-for="m in [
+                  { key: 'protein_g', name: 'Protein', color: 'var(--color-protein)' },
+                  { key: 'carbs_g',   name: 'Carbs',   color: 'var(--color-carbs)' },
+                  { key: 'fat_g',     name: 'Fat',     color: 'var(--color-fat)' }
+                ]" :key="m.key">
+                  <div class="macro">
+                    <span class="dot" :style="`background: ${m.color}`"></span>
+                    <span class="macro-name" x-text="m.name"></span>
+                    <span class="macro-bar" :aria-label="`${mealSheetShare[m.key]}% of calories`"><i
+                      :style="`background: ${m.color}; width: ${mealSheetShare[m.key]}%`"></i></span>
+                    <span class="macro-val" x-text="mealSheetEntry?.[m.key] ?? '—'"></span>
+                  </div>
+                </template>
               </div>
 
+              <!-- Each food on its own, for this log only; the saved meal stays as it is. -->
               <div class="rows">
-                <template x-for="(item, i) in mealSheetEntry?.items ?? []" :key="i">
+                <template x-for="(item, i) in mealSheetItems" :key="i">
                   <div class="row">
                     <div class="row-text">
                       <b x-text="item.name"></b>
                       <small x-text="`${amountLabel(item.quantity, item.unit)} · ${Math.round(item.calories ?? 0)} kcal`"></small>
                     </div>
+                    <button class="tap" @click="stepMealSheetItem(i, -1)" :aria-label="`Less ${item.name}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                    <button class="tap" @click="stepMealSheetItem(i, 1)" :aria-label="`More ${item.name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                    <button class="tap" @click="removeMealSheetItem(i)" :aria-label="`Leave ${item.name} out this time`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                   </div>
                 </template>
+                <small class="plan-hint">Changes here are for this log only; Edit meal changes the saved meal.</small>
               </div>
 
-              <button class="btn btn-primary btn-block" @click="logMealSheet()" :disabled="!(Number(mealSheet.amount) &gt; 0)">
+              <button class="btn btn-primary btn-block" @click="logMealSheet()"
+                      :disabled="!(mealSheetPortion &gt; 0) || !mealSheetItems.length">
                 Log <span x-text="Math.round(mealSheetEntry?.calories ?? 0)"></span> kcal
               </button>
               <button class="btn btn-ghost btn-block" @click="editMealFromSheet()">Edit meal</button>
+
+              <!-- The same label a food's amount sheet shows, for the meal as it stands. -->
+              <div class="nutrition" x-show="mealSheetLabel.hasAny" x-cloak>
+                <div class="nf-title">Nutrition Facts</div>
+                <div class="nf-serving">
+                  <span>Serving size</span><span x-text="`${mealSheetPortion} ${mealSheetPortion === 1 ? 'meal' : 'meals'}`"></span>
+                </div>
+
+                <div class="nf-calories">
+                  <span>Calories</span><b x-text="mealSheetLabel.calories ?? '—'"></b>
+                </div>
+
+                <div class="nf-dv">% Daily Value*</div>
+
+                <template x-for="r in mealSheetLabel.printedRows" :key="r.key">
+                  <div class="nf-row" :class="[`nf-in-${r.indent}`, r.bold && 'is-major']">
+                    <span class="nf-name">
+                      <span x-text="r.name"></span>
+                      <span class="nf-amount" x-text="r.amount ?? '—'"></span>
+                    </span>
+                    <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
+                  </div>
+                </template>
+
+                <div class="nf-rule" x-show="mealSheetLabel.printedMicros.length"></div>
+
+                <template x-for="r in mealSheetLabel.printedMicros" :key="r.key">
+                  <div class="nf-row">
+                    <span class="nf-name">
+                      <span x-text="r.name"></span>
+                      <span class="nf-amount" x-text="r.amount ?? '—'"></span>
+                    </span>
+                    <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
+                  </div>
+                </template>
+
+                <p class="nf-note">
+                  * Percent Daily Values are based on a 2,000 calorie diet. Only
+                  the figures the foods published are listed.
+                </p>
+              </div>
             </div>
           </div>
         </template>
