@@ -44,6 +44,13 @@ const logged = async () => (await local.all('food_log'))
   .map((r) => [r.description, r.quantity, r.calories])
   .sort();
 
+/** The one entry a meal logs as, and its foods. */
+const mealLogged = async () => {
+  const rows = (await local.all('food_log')).filter((r) => !r.deleted_at);
+  assert.equal(rows.length, 1, 'one entry for the whole meal');
+  return [[rows[0].description, rows[0].quantity, rows[0].calories], rows[0].items.map((i) => [i.name, i.quantity, i.calories])];
+};
+
 test('Log meal logs the portions as adjusted on the sheet, and closes it', async () => {
   const meal = await oatsMeal();
   const p = await page();
@@ -53,7 +60,7 @@ test('Log meal logs the portions as adjusted on the sheet, and closes it', async
   p.stepIngredient(1, -1);  // milk 1 → 0.5
   await p.logMeal();
 
-  assert.deepEqual(await logged(), [['Milk', 0.5, 50], ['Oats', 1.5, 225]]);
+  assert.deepEqual(await mealLogged(), [['Breakfast', 1, 275], [['Oats', 1.5, 225], ['Milk', 0.5, 50]]]);
   assert.equal(p.meal, null, 'the sheet closes');
 });
 
@@ -68,7 +75,7 @@ test('the saved meal keeps its own portions after a tweaked log', async () => {
 
   const saved = await local.get('meal_combos', meal.id);
   assert.deepEqual(saved.items.map((i) => [i.name, i.quantity]), [['Oats', 1], ['Milk', 1]]);
-  assert.deepEqual(await logged(), [['Oats', 1.5, 225]], 'only what was left on the sheet');
+  assert.deepEqual(await mealLogged(), [['Breakfast', 1, 225], [['Oats', 1.5, 225]]], 'only what was left on the sheet');
 });
 
 test('an untouched meal logs exactly as the row\'s + does', async () => {
@@ -93,4 +100,167 @@ test('Log meal sits under the meal\'s total, for a saved meal, with Save meal st
   const save = sheet.indexOf('@click="saveMeal()"');
   assert.ok(total > 0 && total < log && log < search && search < save, 'total, Log meal, search, Save meal');
   assert.match(sheet, /<button class="btn btn-primary btn-block" x-show="meal\.id && meal\.items\.length"\s*@click="logMeal\(\)">Log meal<\/button>/);
+});
+
+// ---- a meal is one entry ----------------------------------------------------------
+
+test('a meal logs as one entry: its name, the portion, its foods at their share, every figure their total', async () => {
+  await local.wipe();
+  const a = await local.save('foods', { name: 'Rice', brand: 'Kirkland', serving_qty: 100, serving_unit: 'g',
+    calories: 130, protein_g: 2.7, carbs_g: 28, fat_g: 0.3, fiber_g: null, sodium_mg: 1, iron_mg: 0.2 }, ME);
+  const b = await local.save('foods', { name: 'Chicken', serving_qty: 1, serving_unit: 'serving',
+    calories: 165, protein_g: 31, carbs_g: 0, fat_g: 3.6, fiber_g: null, sodium_mg: 74, iron_mg: null }, ME);
+  const meal = await food.saveCombo({ name: 'Bowl', items: [
+    { food_id: a.id, name: 'Rice', quantity: 200, unit: 'g' },
+    { food_id: b.id, name: 'Chicken', quantity: 1, unit: 'serving' },
+    { food_id: null, name: 'Salsa', quantity: 1, unit: 'serving', calories: 20, protein_g: 1, carbs_g: 4, fat_g: 0 },
+  ] }, ME);
+  const byId = new Map((await local.all('foods')).map((f) => [f.id, f]));
+
+  const entry = await food.logCombo({ combo: meal, foodsById: byId, ownerEmail: ME, date: food.toDateOnly(new Date()), portion: 1.5 });
+  assert.deepEqual([entry.description, entry.quantity, entry.unit, entry.food_id], ['Bowl', 1.5, 'serving', null]);
+  assert.deepEqual(entry.items.map((i) => [i.name, i.quantity, i.unit, i.calories]), [
+    ['Rice · Kirkland', 300, 'g', 390], ['Chicken', 1.5, 'serving', 247.5], ['Salsa', 1.5, 'serving', 30],
+  ]);
+  assert.equal(entry.calories, 667.5);
+  assert.equal(entry.protein_g, Math.round((8.1 + 46.5 + 1.5) * 10) / 10);
+  assert.equal(entry.fiber_g, null, 'no food recorded it, so the meal has none on record, not zero');
+  assert.equal(entry.iron_mg, 0.6, 'one food recorded it: the total is what was recorded, as separate entries summed');
+  assert.equal((await local.all('food_log')).length, 1);
+});
+
+test('tapping a meal asks how much of it; Log logs that portion as one entry, Edit meal opens the builder', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  p.openMealSheet(meal);
+  assert.equal(p.mealSheet.amount, 1);
+  assert.equal(p.mealSheetEntry.calories, 250);
+  p.mealSheetStep(1);
+  assert.equal(p.mealSheet.amount, 1.5);
+  assert.deepEqual(p.mealSheetEntry.items.map((i) => [i.name, i.quantity]), [['Oats', 1.5], ['Milk', 1.5]]);
+  p.mealSheetStep(-1); p.mealSheetStep(-1); p.mealSheetStep(-1); p.mealSheetStep(-1);
+  assert.equal(p.mealSheet.amount, 0, 'never below nothing');
+  await p.logMealSheet();
+  assert.deepEqual(await logged(), [], 'nothing logs for no meal');
+  assert.ok(p.mealSheet, 'and the sheet stays open');
+
+  p.mealSheet.amount = 0.5;
+  await p.logMealSheet();
+  assert.deepEqual(await mealLogged(), [['Breakfast', 0.5, 125], [['Oats', 0.5, 75], ['Milk', 0.5, 50]]]);
+  assert.equal(p.mealSheet, null);
+  assert.equal(Alpine.store('ui').toast, 'Logged Breakfast');
+
+  p.openMealSheet(meal);
+  p.editMealFromSheet();
+  assert.equal(p.mealSheet, null);
+  assert.equal(p.meal.id, meal.id, 'the builder, for changing the saved meal');
+  assert.equal(p.mealSheetEntry, null);
+});
+
+/** Today's edit sheet on the meal entry just logged. */
+async function editLoggedMeal(portion = 1) {
+  const meal = await oatsMeal();
+  const p = await page();
+  await p.logCombo(meal, portion);
+  const entry = (await local.all('food_log'))[0];
+  const today = Alpine.reactive(components.todayPage());
+  today.openEdit(entry);
+  return { meal, today, entry };
+}
+
+test('a logged meal opens with its foods; changing the portion changes every food and the total', async () => {
+  const { today } = await editLoggedMeal();
+  assert.equal(today.editIsMeal, true);
+  assert.deepEqual(today.editLenses.map((l) => l.key), ['serving'], 'counted in portions of itself only');
+  assert.equal(today.editUnitLabel, 'serving');
+  assert.deepEqual(today.editMealItems.map((i) => [i.name, i.quantity, i.calories]), [['Oats', 1, 150], ['Milk', 1, 100]]);
+  today.edit.amount = 1.5;
+  assert.equal(today.editQuantity, 1.5);
+  assert.deepEqual(today.editMealItems.map((i) => [i.name, i.quantity, i.calories]), [['Oats', 1.5, 225], ['Milk', 1.5, 150]]);
+  assert.equal(today.editMacros.calories, 375);
+  assert.equal(today.editMacros.protein_g, 19.5);
+});
+
+test('a logged meal\'s foods change for that entry only, and the saved meal stays as it is', async () => {
+  const { meal, today } = await editLoggedMeal(2);
+  assert.deepEqual(today.editMealItems.map((i) => i.quantity), [2, 2]);
+  today.stepMealItem(0, 1);          // oats 2 → 2.5, at the portion logged
+  today.setMealItemAmount(1, 3);     // milk typed in as 3
+  assert.deepEqual(today.editMealItems.map((i) => [i.name, i.quantity, i.calories]), [['Oats', 2.5, 375], ['Milk', 3, 300]]);
+  today.edit.amount = 1;             // then half the portion: each food halves with it
+  assert.deepEqual(today.editMealItems.map((i) => i.quantity), [1.25, 1.5]);
+  today.edit.amount = 2;
+  today.removeMealItem(1);
+  assert.deepEqual(today.editMealItems.map((i) => i.name), ['Oats']);
+  assert.equal(today.editMacros.calories, 375);
+  await today.saveEdit();
+
+  const row = (await local.all('food_log')).find((r) => !r.deleted_at);
+  assert.deepEqual([row.description, row.quantity, row.calories, row.protein_g], ['Breakfast', 2, 375, 12.5]);
+  assert.deepEqual(row.items.map((i) => [i.name, i.quantity, i.calories]), [['Oats', 2.5, 375]]);
+  assert.ok(row.items.every((i) => !('amount' in i)), 'the sheet\'s working figure isn\'t saved');
+  assert.equal(today.edit, null);
+  const saved = await local.get('meal_combos', meal.id);
+  assert.deepEqual(saved.items.map((i) => [i.name, i.quantity]), [['Oats', 1], ['Milk', 1]]);
+});
+
+test('a food typed in while the portion is nothing is ignored, not divided by zero', async () => {
+  const { today } = await editLoggedMeal();
+  today.edit.amount = 0;
+  today.setMealItemAmount(0, 5);
+  today.edit.amount = 1;
+  assert.deepEqual(today.editMealItems.map((i) => i.quantity), [1, 1]);
+});
+
+test('an ordinary entry edits as it always has', async () => {
+  await local.wipe();
+  const oats = await local.save('foods', { name: 'Oats', serving_qty: 1, serving_unit: 'serving', calories: 150, protein_g: 5 }, ME);
+  const entry = await food.logFood({ food: oats, quantity: 1, unit: 'serving', ownerEmail: ME, date: food.toDateOnly(new Date()) });
+  await page();
+  const today = Alpine.reactive(components.todayPage());
+  today.openEdit(entry);
+  assert.equal(today.editIsMeal, false);
+  assert.deepEqual(today.editMealItems, []);
+  today.edit.amount = 1.5;
+  await today.saveEdit();
+  const row = (await local.all('food_log'))[0];
+  assert.deepEqual([row.quantity, row.calories, row.items ?? null], [1.5, 225, null]);
+});
+
+test('copying a day or saving it as a template keeps a meal\'s foods', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  await p.logCombo(meal);
+  const today = new Date();
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  await food.copyDay({ log: await local.all('food_log'), ownerEmail: ME, from: today, targets: [tomorrow] });
+  const rows = await local.all('food_log');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.items.map((i) => i.name)), [['Oats', 'Milk'], ['Oats', 'Milk']]);
+});
+
+test('the meal rows open the amount sheet, which logs, and the edit sheet lists a meal\'s foods', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  assert.equal(html.match(/<button class="row-text" @click="openMealSheet\(combo\)">/g).length, 2, 'the search\'s meals and My meals');
+  assert.doesNotMatch(html, /@click="editMeal\(combo\)"/);
+  const log = html.slice(html.indexOf('x-data="logPage"'), html.indexOf('x-data="trainPage"'));
+  const sheet = log.slice(log.indexOf('<template x-if="mealSheet">'));
+  assert.ok(log.includes('<template x-if="mealSheet">'), 'inside the add food panel, where its methods are');
+  assert.match(sheet, /@click="mealSheetStep\(-1\)"[\s\S]*?x-model\.number="mealSheet\.amount"[\s\S]*?@click="mealSheetStep\(1\)"/);
+  assert.match(sheet, /x-for="\(item, i\) in mealSheetEntry\?\.items \?\? \[\]"/);
+  assert.match(sheet, /@click="logMealSheet\(\)"[\s\S]*?@click="editMealFromSheet\(\)">Edit meal</);
+  const edit = html.slice(html.indexOf('<template x-if="edit">'), html.indexOf('x-data="logPage"'));
+  assert.match(edit, /<template x-if="editIsMeal">[\s\S]*?x-for="\(item, i\) in editMealItems"[\s\S]*?@click="stepMealItem\(i, -1\)"[\s\S]*?@click="stepMealItem\(i, 1\)"[\s\S]*?@click="removeMealItem\(i\)"/);
+  const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  assert.match(schema, /alter table plates\.food_log add column if not exists items jsonb;/);
+});
+
+test('a food taken down to nothing stays at nothing, and a negative amount is nothing', async () => {
+  const gone = food.scaleMealItem({ name: 'Oats', quantity: 0, unit: 'serving', calories: 0, protein_g: 0, fiber_g: null }, 2);
+  assert.deepEqual([gone.quantity, gone.calories, gone.protein_g, gone.fiber_g], [2, 0, 0, null], 'no ratio to scale by, so nothing is invented');
+  assert.equal(food.scaleMealItem({ quantity: 1, calories: 100 }, -1).quantity, 0);
+
+  const { today } = await editLoggedMeal();
+  today.setMealItemAmount(0, -3);
+  assert.deepEqual(today.editMealItems.map((i) => [i.name, i.quantity, i.calories]), [['Oats', 0, 0], ['Milk', 1, 100]]);
 });

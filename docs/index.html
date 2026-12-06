@@ -530,6 +530,24 @@
               </div>
 
 
+              <!-- A logged meal's foods: changed here for this entry only, never the saved meal. -->
+              <template x-if="editIsMeal">
+                <div class="rows">
+                  <template x-for="(item, i) in editMealItems" :key="i">
+                    <div class="row">
+                      <div class="row-text">
+                        <b x-text="item.name"></b>
+                        <small x-text="`${amountLabel(item.quantity, item.unit)} · ${Math.round(item.calories ?? 0)} kcal`"></small>
+                      </div>
+                      <button class="tap" @click="stepMealItem(i, -1)" :aria-label="`Less ${item.name}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                      <button class="tap" @click="stepMealItem(i, 1)" :aria-label="`More ${item.name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                      <button class="tap" @click="removeMealItem(i)" :aria-label="`Take ${item.name} out of this one`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+                    </div>
+                  </template>
+                  <small class="plan-hint">Changes here are for this entry only; your saved meal stays as it is.</small>
+                </div>
+              </template>
+
               <button class="btn btn-primary btn-block" @click="saveEdit()">
                 Save <span x-text="Math.round(editMacros.calories ?? 0)"></span> kcal
               </button>
@@ -781,7 +799,7 @@
                         :aria-label="`Remove ${combo.name}`">Remove</button>
 
                 <div class="row">
-                  <button class="row-text" @click="editMeal(combo)">
+                  <button class="row-text" @click="openMealSheet(combo)">
                     <b x-text="combo.name"></b>
                     <small x-text="comboSummary(combo)"></small>
                   </button>
@@ -893,6 +911,54 @@
                   <button class="tap" @click="openBreakdown(r)" :aria-label="`How ${r.title} is worked out`"><svg class="icon icon-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
                 </div>
               </template>
+            </div>
+          </div>
+        </template>
+
+        <!-- A meal's amount sheet: how much of it, as a food's asks. Logs one
+             entry for the whole meal; Edit meal opens the builder. -->
+        <template x-if="mealSheet">
+          <div class="sheet-backdrop" @click.self="closeMealSheet()">
+            <div class="sheet" x-init="$swipe($el, () =&gt; { closeMealSheet() })">
+              <div class="grabber"></div>
+              <div style="font-weight: 600;" x-text="mealSheet.combo.name"></div>
+
+              <div class="qty">
+                <button class="qty-step" @click="mealSheetStep(-1)" aria-label="Less"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <label class="qty-amount">
+                  <input type="number" inputmode="decimal" step="any" min="0" x-model.number="mealSheet.amount">
+                  <small x-text="Number(mealSheet.amount) === 1 ? 'meal' : 'meals'"></small>
+                </label>
+                <button class="qty-step" @click="mealSheetStep(1)" aria-label="More"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+
+              <div class="macros">
+                <div class="macro">
+                  <span class="macro-name">Total</span>
+                  <span class="macro-val" style="margin-left: auto;">
+                    <span x-text="Math.round(mealSheetEntry?.calories ?? 0)"></span> kcal ·
+                    P<span x-text="Math.round(mealSheetEntry?.protein_g ?? 0)"></span>
+                    C<span x-text="Math.round(mealSheetEntry?.carbs_g ?? 0)"></span>
+                    F<span x-text="Math.round(mealSheetEntry?.fat_g ?? 0)"></span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="rows">
+                <template x-for="(item, i) in mealSheetEntry?.items ?? []" :key="i">
+                  <div class="row">
+                    <div class="row-text">
+                      <b x-text="item.name"></b>
+                      <small x-text="`${amountLabel(item.quantity, item.unit)} · ${Math.round(item.calories ?? 0)} kcal`"></small>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <button class="btn btn-primary btn-block" @click="logMealSheet()" :disabled="!(Number(mealSheet.amount) &gt; 0)">
+                Log <span x-text="Math.round(mealSheetEntry?.calories ?? 0)"></span> kcal
+              </button>
+              <button class="btn btn-ghost btn-block" @click="editMealFromSheet()">Edit meal</button>
             </div>
           </div>
         </template>
@@ -1035,7 +1101,7 @@
                           :aria-label="`Remove ${combo.name}`">Remove</button>
 
                   <div class="row">
-                    <button class="row-text" @click="editMeal(combo)">
+                    <button class="row-text" @click="openMealSheet(combo)">
                       <b x-text="combo.name"></b>
                       <small x-text="comboSummary(combo)"></small>
                     </button>

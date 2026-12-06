@@ -1235,21 +1235,94 @@ export function searchCombos(combos, term) {
 }
 
 /** Log every item of a saved combo in one go. */
-export async function logCombo({ combo, foodsById, ownerEmail, date }) {
-  const logged = [];
-
-  for (const item of combo.items ?? []) {
-    const food = itemFood(item, foodsById);
-    if (!food) continue;
-    logged.push(await logFood({
-      food,
-      quantity: item.quantity,
-      unit: item.unit,
-      ownerEmail,
-      date,
-    }));
+/**
+ * Each figure added up over a meal's foods. Unknown only when none of them
+ * recorded it: a meal used to log as one entry per food, and the day's totals
+ * summed what those had, so a meal entry reads the same as they did.
+ */
+export function mealTotals(items) {
+  const out = {};
+  for (const m of MACROS) {
+    let total = null;
+    for (const item of items ?? []) {
+      const v = item?.[m];
+      if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) continue;
+      total = (total ?? 0) + Number(v);
+    }
+    out[m] = total == null ? null : round(total, 1);
   }
-  return logged;
+  return out;
+}
+
+/**
+ * One food in a logged meal, at another amount. Scaled from what the entry
+ * recorded, never from the food: like any entry, a meal is a snapshot.
+ */
+export function scaleMealItem(item, quantity) {
+  const q = Math.max(0, Number(quantity) || 0);
+  const previous = Number(item.quantity);
+  const out = { ...item, quantity: round(q, 2) };
+  if (!(previous > 0)) return out;
+  for (const m of MACROS) {
+    const v = item[m];
+    out[m] = v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : round(Number(v) * (q / previous), 1);
+  }
+  return out;
+}
+
+/**
+ * A saved meal as one log entry: `portion` of it (1 is the meal as saved),
+ * each food snapshotted at its share in `items` so the entry can show and
+ * change them later, and the entry's figures their total.
+ */
+export function mealEntry(combo, foodsById, portion = 1) {
+  const p = Math.max(0, Number(portion) || 0);
+  const items = [];
+  for (const item of combo.items ?? []) {
+    const f = itemFood(item, foodsById);
+    if (!f) continue;
+    const quantity = round((Number(item.quantity) || 0) * p, 2);
+    items.push({
+      food_id: f.id ?? null,
+      name: f.brand ? `${f.name} · ${f.brand}` : f.name,
+      unit: item.unit ?? f.serving_unit ?? 'serving',
+      quantity,
+      ...scaleMacros(f, quantity),
+    });
+  }
+  return { description: combo.name, quantity: p, unit: 'serving', items, ...mealTotals(items) };
+}
+
+/** Log a saved meal as one entry, `portion` of it. */
+export async function logCombo({ combo, foodsById, ownerEmail, date, portion = 1 }) {
+  const entry = await local.save('food_log', {
+    logged_at: timestampFor(date ?? new Date()).toISOString(),
+    is_planned: false,
+    meal_slot: null,
+    food_id: null,
+    recipe_id: null,
+    ...mealEntry(combo, foodsById, portion),
+  }, ownerEmail);
+
+  sync.nudge();
+  return entry;
+}
+
+/**
+ * Change a logged meal: how much of it, and its foods for this time only.
+ * The saved meal is never touched; the entry's figures are its foods' total.
+ */
+export async function updateMealEntry({ entry, quantity, items }) {
+  const kept = (items ?? []).map(({ amount, ...item }) => item);
+  const row = await local.save('food_log', {
+    ...entry,
+    quantity: Number(quantity),
+    items: kept,
+    ...mealTotals(kept),
+  });
+
+  sync.nudge();
+  return row;
 }
 
 // ---- meal prep -------------------------------------------------------------
@@ -1268,6 +1341,7 @@ function portable(entry) {
     fat_g: entry.fat_g,
     fiber_g: entry.fiber_g,
     sodium_mg: entry.sodium_mg,
+    items: entry.items ?? null,
   };
 }
 

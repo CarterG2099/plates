@@ -1938,6 +1938,9 @@ Alpine.data('todayPage', () => ({
       amount: Number(entry.quantity),
       // Opened on the unit it was logged in, whatever that was.
       lens: food.lensesFor(basis)[0]?.key ?? 'measure',
+      // A logged meal's foods, changeable for this entry only. `amount` is each
+      // one's share of the meal as logged; the portion scales them all.
+      items: Array.isArray(entry.items) ? entry.items.map((i) => ({ ...i, amount: Number(i.quantity) || 0 })) : null,
     };
     this.sizeInput = '';
     this.sizeUnit = item?.serving_size_unit ?? 'g';
@@ -1981,6 +1984,8 @@ Alpine.data('todayPage', () => ({
    * underneath. Every other chip only appears once it can be honoured.
    */
   get editLenses() {
+    // A meal is counted in portions of itself; it has no weight or label to convert to.
+    if (this.editIsMeal) return [{ key: 'serving', label: 'Servings', unit: 'serving' }];
     const lenses = this.editBasis ? food.lensesFor(this.editBasis) : [];
     if (this.canMeasure && !this.servingSize && !lenses.some((l) => l.key === 'measure')) {
       lenses.splice(1, 0, { key: 'measure', label: this.servingSizeUnit, unit: this.servingSizeUnit });
@@ -2107,6 +2112,7 @@ Alpine.data('todayPage', () => ({
     // flushes this sheet's bindings after `edit` is cleared but before the
     // template unmounts, and a null throws on every one of them.
     if (!this.edit) return {};
+    if (this.editIsMeal) return food.mealTotals(this.editMealItems);
     // fillGaps: an entry logged before its food learned its saturated fat should
     // still show it. Only the blanks are filled; recorded figures stay frozen.
     return food.scaleEntry(this.edit.entry, this.editQuantity, this.edit.item, { fillGaps: true });
@@ -2116,8 +2122,48 @@ Alpine.data('todayPage', () => ({
   get editShare() { return food.calorieShare(this.editMacros); },
   get editHighProtein() { return food.isHighProtein(this.editMacros); },
 
+  // ---- a logged meal's foods ---------------------------------------------------
+
+  get editIsMeal() { return Array.isArray(this.edit?.items); },
+
+  /** The portion against what was logged: 2 servings of a meal logged as 1 doubles every food. */
+  get editMealFactor() {
+    const logged = Number(this.edit?.entry.quantity);
+    return logged > 0 ? this.editQuantity / logged : 1;
+  },
+
+  /** Each food at the amount it would save as, with its figures. */
+  get editMealItems() {
+    if (!this.editIsMeal) return [];
+    const factor = this.editMealFactor;
+    return this.edit.items.map((i) => food.scaleMealItem(i, i.amount * factor));
+  },
+
+  /** A food's amount typed in at the current portion; kept as its share of the meal as logged. */
+  setMealItemAmount(index, value) {
+    const factor = this.editMealFactor;
+    if (!(factor > 0)) return;
+    this.edit.items[index].amount = Math.max(0, Number(value) || 0) / factor;
+  },
+
+  /** The builder's steps: half a serving, or ten of anything weighed. */
+  stepMealItem(index, direction) {
+    const shown = this.editMealItems[index];
+    const size = shown.unit === 'serving' ? 0.5 : 10;
+    this.setMealItemAmount(index, Math.max(0, Math.round((Number(shown.quantity) + Math.sign(direction) * size) * 10) / 10));
+  },
+
+  removeMealItem(index) { this.edit.items.splice(index, 1); },
+
   async saveEdit() {
     const { entry, item } = this.edit;
+    if (this.editIsMeal) {
+      await food.updateMealEntry({ entry, quantity: this.editQuantity, items: this.editMealItems });
+      this.closeEdit();
+      await Alpine.store('data').refresh();
+      Alpine.store('ui').flash('Updated');
+      return;
+    }
     await food.updateEntry({ entry, quantity: this.editQuantity, food: item });
 
     this.closeEdit();
@@ -3133,12 +3179,46 @@ Alpine.data('logPage', () => ({
     Alpine.store('ui').flash(`Removed ${combo.name}`);
   },
 
-  async logCombo(combo) {
-    const rows = await food.logCombo({
-      combo, foodsById: this.foodsById, ownerEmail: this.email, date: this.date,
+  /** One entry for the whole meal, `portion` of it; see food.logCombo. */
+  async logCombo(combo, portion = 1) {
+    await food.logCombo({
+      combo, foodsById: this.foodsById, ownerEmail: this.email, date: this.date, portion,
     });
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`${combo.name} · ${rows.length} items`);
+    Alpine.store('ui').flash(`Logged ${combo.name}`);
+  },
+
+  // ---- a meal's amount sheet ------------------------------------------------
+  // Tapping a meal asks how much of it, as tapping a food does; the + still
+  // logs the whole meal in one tap, and Edit meal opens the builder.
+
+  mealSheet: null,   // { combo, amount }
+
+  openMealSheet(combo) { this.mealSheet = { combo, amount: 1 }; },
+  closeMealSheet() { this.mealSheet = null; },
+
+  /** Half a meal at a time. */
+  mealSheetStep(direction) {
+    const next = (Number(this.mealSheet.amount) || 0) + Math.sign(direction) * 0.5;
+    this.mealSheet.amount = Math.max(0, Math.round(next * 100) / 100);
+  },
+
+  /** The entry this would log, for the sheet's numbers and foods. */
+  get mealSheetEntry() {
+    return this.mealSheet ? food.mealEntry(this.mealSheet.combo, this.foodsById, this.mealSheet.amount) : null;
+  },
+
+  async logMealSheet() {
+    const { combo, amount } = this.mealSheet;
+    if (!(Number(amount) > 0)) return;
+    this.closeMealSheet();
+    await this.logCombo(combo, Number(amount));
+  },
+
+  editMealFromSheet() {
+    const { combo } = this.mealSheet;
+    this.closeMealSheet();
+    this.editMeal(combo);
   },
 
   // ---- manual entry --------------------------------------------------------

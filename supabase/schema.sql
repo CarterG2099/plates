@@ -1496,3 +1496,8 @@ end $$;
 alter table plates.ingredient_measures drop constraint if exists ingredient_measures_unit_check;
 alter table plates.ingredient_measures add constraint ingredient_measures_unit_check
   check (unit in ('cup', 'each', 'clove', 'slice', 'bunch', 'can', 'package', 'jar', 'bottle', 'box', 'bag'));
+
+-- A logged meal's foods (added 2026-12-06). A saved meal logs as one entry with
+-- the meal's totals; `items` keeps each food at its share, snapshotted like any
+-- entry, so the entry can show them and change them for that log only.
+alter table plates.food_log add column if not exists items jsonb;
