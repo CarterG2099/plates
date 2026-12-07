@@ -1593,12 +1593,15 @@
               </div>
 
 
-              <button class="btn btn-primary btn-block" @click="confirmSheet()">
+              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="!$store.ui.choosing">
                 Log <span x-text="Math.round(sheetMacros.calories ?? 0)"></span> kcal
               </button>
+              <!-- Opened to choose a food (a batch's ingredient): the same sheet,
+                   for its nutrition, but Log hands the food back instead. -->
+              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="$store.ui.choosing">Use this one</button>
               <!-- The tentative version of Log: stacks against today's targets
                    on Today without counting as eaten, until its ✓ there. -->
-              <button class="btn btn-block" @click="confirmSheet(true)">Plan it</button>
+              <button class="btn btn-block" @click="confirmSheet(true)" x-show="!$store.ui.choosing">Plan it</button>
               <button class="btn btn-ghost btn-block" @click="closeSheet()">Cancel</button>
 
               <!-- A nutrition label for the amount chosen, not for one serving:

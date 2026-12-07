@@ -2561,7 +2561,6 @@ Alpine.data('logPage', () => ({
    * happens on Log, as a consequence of logging, and backing out writes nothing.
    */
   openDraftSheet(draft) {
-    if (Alpine.store('ui').choosing) return this.chooseDraft(draft);
     this.creating = false;
     this.sheet = {
       food: { ...draft },
@@ -2574,7 +2573,6 @@ Alpine.data('logPage', () => ({
   },
 
   openSheet(item) {
-    if (Alpine.store('ui').choosing) { this.choose(item); return; }
     this.sheet = {
       food: item,
       pending: null,
@@ -2678,6 +2676,7 @@ Alpine.data('logPage', () => ({
 
   /** @param planned  true adds it to the day's plan instead of the day. */
   confirmSheet: once(async function (planned = false) {
+    if (Alpine.store('ui').choosing) return this.chooseSheet();
     const { pending, unit } = this.sheet;
     const quantity = this.sheetQuantity;
 
@@ -3855,11 +3854,19 @@ Alpine.data('logPage', () => ({
     Alpine.store('ui').finishChoosing(item);
   },
 
-  /** Saved first, as logging it would have, so it's one of your foods from now on. */
-  async chooseDraft(draft) {
-    const saved = await this.persistDraft({ ...blankDraft(''), ...draft });
-    await Alpine.store('data').refresh();
-    this.choose(saved);
+  /**
+   * The sheet's Log, when the logger was opened to choose: the food goes back
+   * to whoever asked. The amount isn't used (a batch knows how much went in);
+   * the sheet is there to see the food's nutrition before picking it. A food
+   * found online is saved first, as logging it would have, so it's one of your
+   * foods from now on.
+   */
+  async chooseSheet() {
+    const { pending, food: item } = this.sheet;
+    const chosen = pending ? await this.persistDraft({ ...blankDraft(''), ...pending }) : item;
+    if (pending) await Alpine.store('data').refresh();
+    this.closeSheet();
+    this.choose(chosen);
   },
 
   async persistDraft(d) {

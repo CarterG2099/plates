@@ -534,9 +534,16 @@ test('the product you used is chosen in the food logger: a food of yours comes b
 
     const log = logger();
     log.term = 'greek';
+    // Tapping it opens it as the logger always does, to see what's in it.
     log.openSheet(await local.get('foods', 'f-tub'));
+    assert.equal(log.sheet.food.id, 'f-tub', 'its sheet, with its nutrition');
+    assert.equal(log.sheetMacros.calories, 100);
+    log.closeSheet();
+    assert.ok(ui.choosing, 'backing out of the sheet is still choosing');
+    log.openSheet(await local.get('foods', 'f-tub'));
+    await log.confirmSheet();
     await picking;
-    assert.equal(log.sheet, null, 'no amount to log');
+    assert.equal(log.sheet, null, 'its Log hands it back');
     assert.equal(log.term, '', 'the search is left clear');
     assert.deepEqual([ui.choosing, ui.logOpen], [null, wasOpen], 'and it closes again');
     assert.equal((await local.all('food_log')).length, logged, 'nothing was logged');
@@ -585,8 +592,13 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
 
     // Freshness Guaranteed's label: 140 kcal and 25 g protein in 4 oz (112 g).
     let picking = page.openUsed(page.cookLines[0]);
-    await logger().openDraftSheet({ name: 'Boneless, Skinless Chicken Breasts', brand: 'Freshness Guaranteed', serving_qty: 1,
+    const log = logger();
+    log.openDraftSheet({ name: 'Boneless, Skinless Chicken Breasts', brand: 'Freshness Guaranteed', serving_qty: 1,
       serving_unit: 'serving', serving_size: 112, serving_size_unit: 'g', calories: 140, protein_g: 25, carbs_g: 0, fat_g: 3, source: 'usda' });
+    assert.equal(log.sheetMacros.protein_g, 25, 'opened like any food found online');
+    assert.equal((await local.all('foods')).find((f) => f.brand === 'Freshness Guaranteed'), undefined, 'not saved just for looking');
+    await log.confirmSheet();
+    assert.equal(log.sheet, null);
     await picking;
     const saved = (await local.all('foods')).find((f) => f.brand === 'Freshness Guaranteed');
     assert.ok(saved, 'saved as one of your foods, as logging it would have');
@@ -680,6 +692,11 @@ test('the food logger can be opened to choose a food: the batch sheet steps asid
   assert.match(panel, /<template x-if="combos\.length && !term && filter !== 'recipes' && !\$store\.ui\.choosing">/);
   assert.match(panel, /x-show="loggedToday\(item\) && !\$store\.ui\.choosing" @click="undoLast\(item\)"/);
   assert.match(panel, /<template x-if="reviewDay && !\$store\.ui\.choosing">/);
+  // A food's sheet opens as ever; its Log becomes Use this one, and Plan it goes.
+  const sheet = panel.slice(panel.indexOf('<!-- Quantity sheet'));
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="!\$store\.ui\.choosing">\s*Log /);
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="\$store\.ui\.choosing">Use this one</);
+  assert.match(sheet, /@click="confirmSheet\(true\)" x-show="!\$store\.ui\.choosing">Plan it/);
 });
 
 // ---- FatSecret's matches ---------------------------------------------------------------
