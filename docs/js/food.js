@@ -1551,6 +1551,9 @@ export function caloriesFromMacros({ protein_target_g, carbs_target_g, fat_targe
 export async function updateGoal(goal, fields, ownerEmail) {
   const row = await local.save('goals', {
     ...goal,
+    // A first goal has no row to keep the date of. Without one it never counted
+    // as current, so the targets didn't show and a second save made another.
+    starts_on: goal.starts_on ?? toDateOnly(new Date()),
     phase: fields.phase || null,
     calorie_target: numeric(fields.calorie_target),
     protein_target_g: numeric(fields.protein_target_g),
