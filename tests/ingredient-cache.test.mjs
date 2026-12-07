@@ -25,6 +25,7 @@ const RANKED_BY = {
   4: 'a65dba30628c330a',
   5: 'a7aa87333f6e1df2',
   6: '785e8fe0389244cb',
+  7: '66d433c9c0c3d82c',
 };
 
 test('the ingredient ranking can\'t change without its version changing', async () => {

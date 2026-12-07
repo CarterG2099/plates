@@ -394,6 +394,9 @@ const OPTIONAL = new Set([
 
 /** Names USDA doesn't use, as the words it does. */
 const ALIASES: Record<string, string> = {
+  // Full fat is whole milk's, not "2% fat".
+  "full fat": "whole",
+  "full-fat": "whole",
   poblano: "pepper hot chili green",
   anaheim: "pepper hot chili green",
   serrano: "pepper hot chili green",

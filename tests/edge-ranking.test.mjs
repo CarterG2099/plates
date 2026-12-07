@@ -558,6 +558,8 @@ test('a plain name is the plain food, not another one named after it', () => {
     'Yogurt, Greek, fruit, whole milk', 'Yogurt, Greek, plain, whole milk']), 'Yogurt, Greek, plain, whole milk', 'a flavour is not the plain food');
   assert.equal(top('blueberry greek yogurt', ['Yogurt, Greek, plain, whole milk', 'Yogurt, Greek, Blueberry, CHOBANI']),
     'Yogurt, Greek, Blueberry, CHOBANI', 'unless it was asked for');
+  assert.equal(top('full fat cold greek yogurt', ['Yogurt, Greek, 2% fat, plain, CHOBANI', 'Yogurt, Greek, plain, lowfat',
+    'Yogurt, Greek, plain, whole milk']), 'Yogurt, Greek, plain, whole milk', 'full fat is whole milk, not 2% fat');
   assert.equal(top('butter', ['Butter, Clarified butter (ghee)', 'Butter, salted']), 'Butter, salted', 'butter is not ghee');
 });
 
