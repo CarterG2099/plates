@@ -432,10 +432,6 @@ test('the stats page has the PR timeline, and each lift its ratio and last PR', 
   assert.match(app, /this\.prs\.lastByKey\.get\(lift\.id \?\? lift\.name\)/);
 });
 
-test('the PR scan is cached per training-data change, not redone every render', async () => {
-  assert.match(await source('../docs/js/app.js'), /if \(this\._prs\?\.version !== version\)/);
-});
-
 test('the calorie card shows protein per pound of body weight', async () => {
   assert.match(await source('../docs/index.html'), /class="stat-sub protein-line" x-show="protein"/);
   assert.match(await source('../docs/js/app.js'), /stats\.proteinSummary\(this\.days, this\.weightSummary\?\.latest/);

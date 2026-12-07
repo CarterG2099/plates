@@ -742,6 +742,35 @@ function snapshotAll() {
   return raw;
 }
 
+const memos = new WeakMap();
+
+/**
+ * A figure worked out once and kept until something it's made from changes.
+ *
+ * Alpine re-runs a getter every time the page reads it, and Stats reads the
+ * same ones over and over while it draws: the muscle chart read its whole
+ * four-week count once per bar. Opening Stats did about forty passes over the
+ * food log and every set, which on a phone was most of a second.
+ *
+ * `deps` must name everything the figure depends on — the data store's
+ * counters (bumped on every change, including a set patched in place), whose
+ * figures they are, and the date for anything that counts back from today.
+ * Reading them here is also what keeps the page re-rendering when they move.
+ */
+function memo(page, name, deps, compute) {
+  const owner = Alpine.raw(page);
+  let kept = memos.get(owner);
+  if (!kept) memos.set(owner, (kept = new Map()));
+  const hit = kept.get(name);
+  if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => Object.is(d, deps[i]))) return hit.value;
+  const value = compute();
+  kept.set(name, { deps, value });
+  return value;
+}
+
+/** Today, for figures that count back from it, so they move on at midnight. */
+function todayKey() { return food.toDateOnly(new Date(Date.now())); }
+
 Alpine.store('data', {
   ready: false,
   version: 0,        // the food half — see snapshot()
@@ -3951,6 +3980,7 @@ Alpine.data('trainPage', () => ({
   restEndsAt: null,
   restLeft: 0,
   tick: 0,          // bumped by an interval so the timers re-render
+  ticker: null,     // that interval, stopped when Train closes
 
   init() {
     // The drawn figure keys off primary_muscle, and exercises imported from Hevy
@@ -3971,8 +4001,10 @@ Alpine.data('trainPage', () => ({
     });
 
     // One ticker for both clocks. Only runs while the tab is visible, because a
-    // phone in a pocket mid-set doesn't need to repaint a stopwatch.
-    setInterval(() => {
+    // phone in a pocket mid-set doesn't need to repaint a stopwatch. Stopped in
+    // destroy(): Train is rebuilt on every visit, and each visit used to leave
+    // another ticker running for good.
+    this.ticker = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       this.tick++;
       if (this.restEndsAt) {
@@ -3980,6 +4012,14 @@ Alpine.data('trainPage', () => ({
         if (this.restLeft <= 0) this.endRest(true);
       }
     }, 1000);
+  },
+
+  destroy() {
+    clearInterval(this.ticker);
+    // A rest still running buzzes when it's up, even from another tab, as it
+    // did while the ticker was left behind.
+    const left = this.restEndsAt ? this.restEndsAt - Date.now() : 0;
+    if (left > 0) setTimeout(() => { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }, left);
   },
 
   get email() { return Alpine.store('auth').email; },
@@ -6474,8 +6514,12 @@ Alpine.data('statsPage', () => ({
     return progress.photoNear(this.data.progressPhotos, this.email, this.weightFocus.at);
   },
 
-  get weight() { return stats.weightSeries(this.data.weightLog, this.email); },
-  get weightSummary() { return stats.weightSummary(this.weight, this.goal); },
+  /** What the food and training figures are made from; see memo(). */
+  foodDeps() { return [Alpine.store('data').version, this.email, todayKey()]; },
+  trainDeps() { return [Alpine.store('data').trainVersion, this.email, todayKey()]; },
+
+  get weight() { return memo(this, 'weight', this.foodDeps(), () => stats.weightSeries(this.data.weightLog, this.email)); },
+  get weightSummary() { return memo(this, 'weightSummary', [this.weight, this.goal], () => stats.weightSummary(this.weight, this.goal)); },
 
   // ---- weight, in detail ---------------------------------------------------
   //
@@ -6581,7 +6625,7 @@ Alpine.data('statsPage', () => ({
 
   // ---- training ------------------------------------------------------------
 
-  get weeks() { return stats.weeklyTraining(this.data.index); },
+  get weeks() { return memo(this, 'weeks', this.trainDeps(), () => stats.weeklyTraining(this.data.index)); },
 
   get thisWeek() { return this.weeks[this.weeks.length - 1] ?? { volume: 0, sessions: 0 }; },
 
@@ -6589,15 +6633,15 @@ Alpine.data('statsPage', () => ({
   volumeOpen: false,
   volumeHover: null,
 
-  get volumePlot() { return stats.volumePlot(this.weeks, { height: 40 }); },
-  get volumeStats() { return stats.volumeStats(this.weeks); },
-  get sessions() { return stats.sessionSummaries(this.data.index, 12); },
+  get volumePlot() { return memo(this, 'volumePlot', [this.weeks], () => stats.volumePlot(this.weeks, { height: 40 })); },
+  get volumeStats() { return memo(this, 'volumeStats', [this.weeks], () => stats.volumeStats(this.weeks)); },
+  get sessions() { return memo(this, 'sessions', this.trainDeps(), () => stats.sessionSummaries(this.data.index, 12)); },
 
   // ---- consistency ---------------------------------------------------------
 
   gridHover: null,
 
-  get consistency() { return stats.trainingConsistency(this.data.index); },
+  get consistency() { return memo(this, 'consistency', this.trainDeps(), () => stats.trainingConsistency(this.data.index)); },
   get grid() { return stats.trainingGrid(this.data.index, { weeks: 12 }); },
 
   /**
@@ -6663,7 +6707,7 @@ Alpine.data('statsPage', () => ({
   // ---- sets per muscle -----------------------------------------------------
 
   get muscleSets() {
-    return stats.muscleSets(this.data.index, this.data.exercises, { weeks: 4 });
+    return memo(this, 'muscleSets', this.trainDeps(), () => stats.muscleSets(this.data.index, this.data.exercises, { weeks: 4 }));
   },
 
   get muscleInRange() {
@@ -6711,7 +6755,7 @@ Alpine.data('statsPage', () => ({
     return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
   },
 
-  get lifts() { return stats.topLifts(this.data.index); },
+  get lifts() { return memo(this, 'lifts', this.trainDeps(), () => stats.topLifts(this.data.index)); },
 
   // ---- the folded lists on Training, and the Goals tab -----------------------
   //
@@ -6743,7 +6787,9 @@ Alpine.data('statsPage', () => ({
   },
 
   /** Each target's average share over the complete days of the last two weeks. */
-  get goalAverages() {
+  get goalAverages() { return memo(this, 'goalAverages', this.foodDeps(), () => this.workOutGoalAverages()); },
+
+  workOutGoalAverages() {
     const data = { log: this.data.log, goals: this.data.goals, marks: this.data.dayMarks };
     const days = Array.from({ length: 14 }, (_, i) => food.dayAgainstGoal(data, this.email, food.addDays(new Date(), -i)));
     const avg = food.completedAverages(days);
@@ -6755,16 +6801,8 @@ Alpine.data('statsPage', () => ({
 
   // ---- records and strength for your size -----------------------------------
 
-  _prs: null,   // { version, value } — prTimeline walks every lift's history
-
   /** Every record, newest first, worked out once per training-data change. */
-  get prs() {
-    const version = Alpine.store('data').trainVersion;
-    if (this._prs?.version !== version) {
-      this._prs = { version, value: stats.prTimeline(this.data.index, { limit: 15 }) };
-    }
-    return this._prs.value;
-  },
+  get prs() { return memo(this, 'prs', this.trainDeps(), () => stats.prTimeline(this.data.index, { limit: 15 })); },
 
   get prsThisMonth() {
     const since = Date.now() - 30 * 86_400_000;
@@ -6785,7 +6823,7 @@ Alpine.data('statsPage', () => ({
   },
 
   /** A year of body weight, so a ratio from three months back has a weigh-in. */
-  get weightYear() { return stats.weightSeries(this.data.weightLog, this.email, 400); },
+  get weightYear() { return memo(this, 'weightYear', this.foodDeps(), () => stats.weightSeries(this.data.weightLog, this.email, 400)); },
 
   // ---- against other lifters ------------------------------------------------
 
@@ -6796,7 +6834,10 @@ Alpine.data('statsPage', () => ({
     return me?.sex ?? null;
   },
 
-  get standings() { return stats.standings(this.data.index, this.weightYear, this.mySex); },
+  get standings() {
+    return memo(this, 'standings', [...this.trainDeps(), this.weightYear, this.mySex],
+      () => stats.standings(this.data.index, this.weightYear, this.mySex));
+  },
 
   sexSaving: false,
 
@@ -6831,6 +6872,11 @@ Alpine.data('statsPage', () => ({
    * has moved, and how long since its last record.
    */
   liftMeta(lift) {
+    return memo(this, `liftMeta:${lift.id ?? lift.name}`, [...this.trainDeps(), lift, this.weightYear, this.prs],
+      () => this.workOutLiftMeta(lift));
+  },
+
+  workOutLiftMeta(lift) {
     const parts = [stats.count(lift.sessions, 'session')];
 
     const history = workout.historyOf(this.data.index, lift.id, lift.name);
@@ -6875,19 +6921,23 @@ Alpine.data('statsPage', () => ({
 
   // ---- nutrition -----------------------------------------------------------
 
-  get days() { return stats.calorieDays(this.data.log, this.data.goals, this.email, 14, this.data.dayMarks); },
+  get days() {
+    return memo(this, 'days', this.foodDeps(),
+      () => stats.calorieDays(this.data.log, this.data.goals, this.email, 14, this.data.dayMarks));
+  },
 
-  get completeDays() { return food.completeDayStats(this.data.dayMarks, this.email); },
-  get calorieSummary() { return stats.calorieSummary(this.days); },
+  get completeDays() { return memo(this, 'completeDays', this.foodDeps(), () => food.completeDayStats(this.data.dayMarks, this.email)); },
+  get calorieSummary() { return memo(this, 'calorieSummary', [this.days], () => stats.calorieSummary(this.days)); },
   get protein() {
-    return stats.proteinSummary(this.days, this.weightSummary?.latest ?? this.weight.at(-1)?.lb ?? null);
+    return memo(this, 'protein', [this.days, this.weightSummary, this.weight],
+      () => stats.proteinSummary(this.days, this.weightSummary?.latest ?? this.weight.at(-1)?.lb ?? null));
   },
 
   calorieOpen: false,
   calorieHover: null,
 
-  get caloriePlot() { return stats.caloriePlot(this.days, { height: 40 }); },
-  get adherence() { return stats.calorieAdherence(this.days); },
+  get caloriePlot() { return memo(this, 'caloriePlot', [this.days], () => stats.caloriePlot(this.days, { height: 40 })); },
+  get adherence() { return memo(this, 'adherence', [this.days], () => stats.calorieAdherence(this.days)); },
   get loggedDays() { return this.days.filter((d) => d.logged).length; },
   get streak() { return stats.loggingStreak(this.days); },
 
