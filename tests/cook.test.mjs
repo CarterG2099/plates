@@ -625,7 +625,7 @@ test('the cook tables are stored locally, synced, precached, and shared with the
     assert.ok(local.TABLES.includes(t), t);
     assert.match(await read('../docs/js/sync.js'), new RegExp(`'${t}',`));
   }
-  assert.match(await read('../docs/js/sync.js'), /cook_runs: \{ lines: \[\], extras: \[\] \}/);
+  assert.match(await read('../docs/js/sync.js'), /cook_runs: \{ lines: \[\], extras: \[\], started_at: /);
   assert.match(await read('../docs/sw.js'), /'\/js\/cook\.js',/);
   const sql = await read('../supabase/schema.sql');
   const start = sql.indexOf('-- ---- cooking a batch as it actually went');

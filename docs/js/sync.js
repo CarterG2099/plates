@@ -57,6 +57,7 @@ export const state = {
   online: navigator.onLine,
   status: 'idle',        // idle | syncing | offline | error
   pending: 0,
+  rejected: 0,           // changes the database refused, set aside (see push)
   lastSyncedAt: null,
   error: null,
 };
@@ -73,7 +74,7 @@ function emit(patch) {
 }
 
 async function refreshPending() {
-  emit({ pending: await local.pendingCount() });
+  emit({ pending: await local.pendingCount(), rejected: (await local.getMeta(REJECTED, [])).length });
 }
 
 // ---- push ------------------------------------------------------------------
@@ -93,7 +94,9 @@ const NOT_NULL_DEFAULTS = {
   day_templates: { items: [] },
   meal_plans: { meals: [] },
   shopping_items: { recipes: [], have: false },
-  cook_runs: { lines: [], extras: [] },
+  // A new run has no start time until the database gives it one, which a
+  // bulk upsert's explicit NULL prevents.
+  cook_runs: { lines: [], extras: [], started_at: (row) => row.updated_at ?? new Date().toISOString() },
 };
 
 function fillDefaults(table, row) {
@@ -102,9 +105,38 @@ function fillDefaults(table, row) {
 
   const filled = { ...row };
   for (const [key, value] of Object.entries(defaults)) {
-    if (filled[key] == null) filled[key] = value;
+    if (filled[key] == null) filled[key] = typeof value === 'function' ? value(row) : value;
   }
   return filled;
+}
+
+/** Where refused changes are kept, so nothing is lost and they can be looked at. */
+const REJECTED = 'sync-rejected';
+
+/**
+ * Whether the database refused the rows themselves, as opposed to the request
+ * not getting through. Postgres's data (22) and constraint (23) errors: the
+ * same rows will be refused every time, so retrying them only holds up the
+ * rest. Anything else (no signal, an expired sign-in, a server hiccup) is
+ * worth retrying as it is.
+ */
+export function refusesRows(error) {
+  return /^2[23]/.test(String(error?.code ?? ''));
+}
+
+/** Send rows; one the database refuses is set aside rather than holding up the others. */
+async function upsertRows(table, rows) {
+  const { error } = await db(table).upsert(rows, { onConflict: 'id' });
+  if (!error) return;
+  if (!refusesRows(error)) throw error;
+  if (rows.length === 1) {
+    const kept = await local.getMeta(REJECTED, []);
+    kept.push({ table, row: rows[0], error: error.message ?? String(error), at: new Date().toISOString() });
+    await local.setMeta(REJECTED, kept);
+    return;
+  }
+  // Which one? One at a time, so the good ones still go.
+  for (const row of rows) await upsertRows(table, [row]);
 }
 
 /**
@@ -129,12 +161,13 @@ async function push() {
 
     // Chunked because a bulk import (a Hevy export is thousands of sets) would
     // otherwise be one request far past what PostgREST will accept.
+    // A failure that isn't the rows' fault (usually absent signal) leaves
+    // everything queued for the next pass. One the database refuses outright
+    // is set aside instead: it would be refused on every pass, and everything
+    // queued behind it would wait with it. That held up a phone's food for two
+    // days once, over one food the database didn't accept.
     for (let i = 0; i < rows.length; i += PUSH_CHUNK) {
-      const { error } = await db(table).upsert(rows.slice(i, i + PUSH_CHUNK), { onConflict: 'id' });
-
-      // Leave everything queued and try again on the next pass. A failure here
-      // is usually just absent signal.
-      if (error) throw error;
+      await upsertRows(table, rows.slice(i, i + PUSH_CHUNK));
     }
     await local.dequeue(entries.map((e) => e.seq));
   }

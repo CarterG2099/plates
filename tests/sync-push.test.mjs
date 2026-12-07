@@ -1,0 +1,129 @@
+/**
+ * Pushing the outbox against a stand-in for PostgREST: what the database
+ * refuses is set aside and reported, and everything else still goes.
+ *
+ * The phone that couldn't upload a recipe food held two days of food behind
+ * it; a second note for one exercise from another device would do the same.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installBrowser } from './helpers/browser.mjs';
+
+installBrowser();
+navigator.onLine = false;
+
+const server = { tables: new Map(), refuse: null, down: false };
+const rows = (t) => server.tables.get(t) ?? server.tables.set(t, new Map()).get(t);
+
+function from(table) {
+  const q = { op: 'select', payload: null };
+  const api = {
+    select() { return api; }, gte() { return api; }, order() { return api; }, range() { return api; }, eq() { return api; },
+    upsert(r) { q.op = 'upsert'; q.payload = r; return api; },
+    then(res, rej) { return Promise.resolve(run(table, q)).then(res, rej); },
+  };
+  return api;
+}
+
+function run(table, q) {
+  if (server.down) return { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } };
+  if (q.op === 'select') return { data: [...rows(table).values()], error: null };
+  for (const row of q.payload) {
+    const refused = server.refuse?.(table, row);
+    if (refused) return { data: null, error: refused };   // all or nothing, like one statement
+  }
+  const cols = new Set(q.payload.flatMap((r) => Object.keys(r)));
+  for (const row of q.payload) {
+    const next = {};
+    for (const c of cols) next[c] = c in row ? row[c] : null;   // a missing key is an explicit NULL
+    rows(table).set(row.id, next);
+  }
+  return { data: null, error: null };
+}
+
+const { supabase } = await import('../docs/js/supabase.js');
+supabase.schema = () => ({ from, rpc: async () => ({ data: null }) });
+const local = await import('../docs/js/local.js');
+const sync = await import('../docs/js/sync.js');
+
+const ME = 'me@example.com';
+async function syncOnce() {
+  navigator.onLine = true;
+  await sync.sync();
+  navigator.onLine = false;
+  return { ...sync.state };
+}
+
+test('a row the database refuses is set aside, and the rest of the outbox still goes, and the pull still runs', async () => {
+  await local.wipe();
+  server.tables.clear();
+  rows('exercise_notes').set('theirs', { id: 'theirs', owner_email: ME, exercise_id: 'E', updated_at: '2026-12-07T10:00:00.000Z' });
+  rows('food_log').set('partner', { id: 'partner', owner_email: 'her@example.com', description: 'Lunch', updated_at: '2026-12-07T11:00:00.000Z' });
+  server.refuse = (table, row) => {
+    if (table !== 'exercise_notes') return null;
+    const clash = [...rows(table).values()].some((r) => r.id !== row.id && r.exercise_id === row.exercise_id);
+    return clash ? { code: '23505', message: 'duplicate key value violates unique constraint "exercise_notes_owner_exercise"' } : null;
+  };
+
+  const mine = await local.save('exercise_notes', { exercise_id: 'E', notes: 'new cue' }, ME);
+  const other = await local.save('exercise_notes', { exercise_id: 'F', notes: 'fine' }, ME);
+  const eggs = await local.save('food_log', { description: 'Eggs' }, ME);
+
+  const state = await syncOnce();
+  assert.ok(rows('food_log').has(eggs.id), 'the food behind it went up');
+  assert.ok(rows('exercise_notes').has(other.id), 'and the good row in the same request');
+  assert.ok(!rows('exercise_notes').has(mine.id));
+  assert.ok(await local.get('food_log', 'partner'), 'the pull ran');
+  assert.ok(await local.get('exercise_notes', 'theirs'), 'and brought the other device\'s note');
+  assert.equal(state.pending, 0, 'nothing left stuck in the outbox');
+  assert.equal(state.rejected, 1);
+  assert.equal(state.status, 'idle');
+
+  const kept = await local.getMeta('sync-rejected', []);
+  assert.deepEqual([kept[0].table, kept[0].row.id], ['exercise_notes', mine.id], 'kept, not lost');
+  assert.match(kept[0].error, /duplicate key/);
+});
+
+test('no signal is not the rows\' fault: everything stays queued for next time', async () => {
+  await local.wipe();
+  server.tables.clear();
+  server.refuse = null;
+  const eggs = await local.save('food_log', { description: 'Eggs' }, ME);
+  server.down = true;
+  let state;
+  try { state = await syncOnce(); } finally { server.down = false; }
+  assert.equal(state.status, 'error');
+  assert.equal(state.pending, 1);
+  assert.deepEqual(await local.getMeta('sync-rejected', []), [], 'nothing set aside');
+  state = await syncOnce();
+  assert.ok(rows('food_log').has(eggs.id), 'and it goes when the signal comes back');
+  assert.equal(state.pending, 0);
+});
+
+test('only the database\'s data and constraint errors set rows aside', () => {
+  assert.equal(sync.refusesRows({ code: '23505' }), true);
+  assert.equal(sync.refusesRows({ code: '23514' }), true);
+  assert.equal(sync.refusesRows({ code: '22P02' }), true);
+  assert.equal(sync.refusesRows({ code: '42501' }), false, 'a permission refusal may be a sign-in problem: keep it');
+  assert.equal(sync.refusesRows({ code: 'PGRST301' }), false);
+  assert.equal(sync.refusesRows({ message: 'Failed to fetch' }), false);
+  assert.equal(sync.refusesRows(null), false);
+});
+
+test('a new cook run sent with an older one gets a start time rather than a NULL the database refuses', async () => {
+  await local.wipe();
+  server.tables.clear();
+  server.refuse = (table, row) => (table === 'cook_runs' && row.started_at == null
+    ? { code: '23502', message: 'null value in column "started_at" violates not-null constraint' } : null);
+  const old = await local.save('cook_runs', { recipe_id: 1, started_at: '2026-12-06T18:00:00.000Z' }, ME);
+  const fresh = await local.save('cook_runs', { recipe_id: 2 }, ME);
+  const state = await syncOnce();
+  assert.equal(state.rejected, 0);
+  assert.equal(rows('cook_runs').get(old.id).started_at, '2026-12-06T18:00:00.000Z');
+  assert.equal(rows('cook_runs').get(fresh.id).started_at, fresh.updated_at);
+});
+
+test('the sync line says when something couldn\'t be saved', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(this\.rejected\) return `Synced · \$\{this\.rejected\} not saved`;/);
+});

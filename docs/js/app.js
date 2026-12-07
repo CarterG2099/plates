@@ -639,6 +639,7 @@ Alpine.store('sync', {
   online: navigator.onLine,
   status: 'idle',
   pending: 0,
+  rejected: 0,
   lastSyncedAt: null,
   error: null,
 
@@ -659,6 +660,7 @@ Alpine.store('sync', {
     if (this.status === 'syncing') return 'Syncing…';
     if (this.status === 'error') return this.pending ? `Retrying · ${this.pending} queued` : 'Retrying…';
     if (this.pending) return `${this.pending} queued`;
+    if (this.rejected) return `Synced · ${this.rejected} not saved`;
     return 'Synced';
   },
 
