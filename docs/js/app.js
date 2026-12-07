@@ -631,6 +631,15 @@ Alpine.store('auth', {
   signIn() { return signIn().catch((e) => { this.error = e.message; }); },
 
   async signOut() {
+    // Signing out clears the phone, so upload what's waiting first, and ask
+    // before throwing away anything that still couldn't go (no signal).
+    await sync.sync();
+    const left = await local.pendingCount();
+    if (left) {
+      const what = left === 1 ? 'One change hasn’t' : `${left} changes haven’t`;
+      if (!confirm(`${what} uploaded yet. Signing out deletes ${left === 1 ? 'it' : 'them'} from this phone. Sign out anyway?`)) return;
+    }
+    await sync.stop();
     writeMembership(null);
     await local.wipe();
     await signOut();

@@ -20,7 +20,7 @@ function from(table) {
   const api = {
     select() { return api; }, gte() { return api; }, order() { return api; }, range() { return api; }, eq() { return api; },
     upsert(r) { q.op = 'upsert'; q.payload = r; return api; },
-    then(res, rej) { return Promise.resolve(run(table, q)).then(res, rej); },
+    then(res, rej) { return Promise.resolve(server.gate).then(() => run(table, q)).then(res, rej); },
   };
   return api;
 }
@@ -151,4 +151,34 @@ test('every table the app syncs keeps the newer change on the server', async () 
   const guarded = names(block.match(/foreach t in array array\[([\s\S]*?)\] loop/)[1]);
 
   assert.deepEqual(guarded, pulled);
+});
+
+// ---- stopping, for signing out -----------------------------------------------
+// Last in this file: once stopped, this module's sync stays stopped.
+
+test('stop waits for a pull already going, and nothing is pulled after it', async () => {
+  await local.wipe();
+  server.tables.clear();
+  rows('foods').set('f1', { id: 'f1', owner_email: ME, name: 'Theirs', updated_at: '2026-12-07T10:00:00.000Z' });
+
+  let open;
+  server.gate = new Promise((r) => { open = r; });
+  navigator.onLine = true;
+  const going = sync.sync();
+  let stopped = false;
+  const stopping = sync.stop().then(() => { stopped = true; });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(stopped, false, 'still waiting on the pull');
+
+  open();
+  server.gate = null;
+  await stopping;
+  await going;
+  assert.ok(await local.get('foods', 'f1'), 'the pull in flight finished before stop resolved');
+
+  // Signed out and cleared: a sync from a timer or a tab coming back pulls nothing.
+  await local.wipe();
+  await sync.sync();
+  navigator.onLine = false;
+  assert.equal(await local.get('foods', 'f1'), undefined);
 });

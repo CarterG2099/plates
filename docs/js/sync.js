@@ -49,7 +49,10 @@ const POLL_MS = 60_000;
 const WORKOUT_POLL_MS = 15_000;
 
 const listeners = new Set();
-let running = false;
+/** The pass in flight, so a second call waits on it rather than starting another. */
+let running = null;
+/** Set by stop(): signed out, so nothing more is pulled onto the phone. */
+let stopped = false;
 let timer = null;
 let pollMs = POLL_MS;
 
@@ -220,15 +223,19 @@ async function pullTable(table) {
 // ---- the loop --------------------------------------------------------------
 
 /** Push then pull. Safe to call often; overlapping calls collapse into one. */
-export async function sync() {
-  if (running) return;
+export function sync() {
+  if (stopped) return Promise.resolve();
+  if (!running) running = pass().finally(() => { running = null; });
+  return running;
+}
+
+async function pass() {
   if (!navigator.onLine) {
     emit({ online: false, status: 'offline' });
     await refreshPending();
     return;
   }
 
-  running = true;
   emit({ online: true, status: 'syncing', error: null });
 
   try {
@@ -256,7 +263,6 @@ export async function sync() {
     // Queued writes are still on disk, so this is a retry-later, not data loss.
     emit({ status: 'error', error: error.message ?? String(error) });
   } finally {
-    running = false;
     await refreshPending();
   }
 }
@@ -268,6 +274,7 @@ export function nudge() {
 }
 
 export function start() {
+  stopped = false;
   window.addEventListener('online',  () => { emit({ online: true }); sync(); });
   window.addEventListener('offline', () => emit({ online: false, status: 'offline' }));
 
@@ -296,9 +303,16 @@ export function workoutRunning(open) {
   if (timer) schedule();
 }
 
+/**
+ * Stop syncing, and resolve once a pass already going has finished. Signing
+ * out waits on this before clearing the phone: a pull still in flight used to
+ * write the old account's rows back after the wipe.
+ */
 export function stop() {
+  stopped = true;
   if (timer) clearInterval(timer);
   timer = null;
+  return running ?? Promise.resolve();
 }
 
 /** Forget cursors so the next sync refetches everything. Used after sign-in. */
