@@ -64,10 +64,18 @@ test('a code lives minutes, and few guesses are allowed', () => {
 
 test('redeem burns live codes on a miss, and claims a match only once', async () => {
   const src = await source('../supabase/functions/watch-pair/index.ts');
-  assert.match(src, /failed_attempts: p\.failed_attempts \+ 1/, 'a wrong guess counts against live codes');
-  assert.match(src, /\.lt\("failed_attempts", MAX_FAILURES\)/, 'burned codes stop matching');
-  assert.match(src, /\.gt\("expires_at", now\)/, 'expired codes stop matching');
-  assert.match(src, /\.eq\("id", match\.id\)\.is\("used_at", null\)/, 'the claim is guarded against a race');
+  assert.match(src, /rpc\("redeem_watch_code", \{ p_hash: await hashCode\(code\), p_max: MAX_FAILURES \}\)/);
+  assert.doesNotMatch(src, /failed_attempts/, 'the count is never read and written back from here');
+
+  const schema = await source('../supabase/schema.sql');
+  const fn = schema.slice(schema.indexOf('create or replace function plates.redeem_watch_code'));
+  // One guess at a time: a burst sent together used to count as one.
+  assert.match(fn, /perform pg_advisory_xact_lock\(hashtext\('plates\.watch_pairings'\)\);/);
+  assert.match(fn, /set failed_attempts = failed_attempts \+ 1/, 'a wrong guess counts against live codes');
+  assert.match(fn, /failed_attempts < p_max/, 'burned codes stop matching');
+  assert.match(fn, /expires_at > now\(\)/, 'expired codes stop matching');
+  assert.match(fn, /used_at is null/, 'a used code stops matching');
+  assert.match(fn, /revoke execute on function plates\.redeem_watch_code\(text, integer\) from public, anon, authenticated;/);
 });
 
 test('create needs a signed-in member and retires the old code', async () => {

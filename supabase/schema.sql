@@ -1606,3 +1606,37 @@ begin
     execute format('create trigger %1$s_keep_newer before update on plates.%1$I for each row execute function plates.keep_newer()', t);
   end loop;
 end $$;
+
+-- One guess at a pairing code at a time (added 2026-12-07). watch-pair read the
+-- live codes, then wrote each one's count back as what it read plus one, so a
+-- burst of guesses sent together all read the same count and counted as one:
+-- far more than MAX_FAILURES guesses could be had before the codes burned.
+-- Checked and counted here under one lock instead, so each guess is counted
+-- before the next is judged. Returns the code's owner on a match, else null.
+create or replace function plates.redeem_watch_code(p_hash text, p_max integer)
+returns text
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  owner text;
+begin
+  perform pg_advisory_xact_lock(hashtext('plates.watch_pairings'));
+
+  update plates.watch_pairings set used_at = now()
+   where id = (
+     select id from plates.watch_pairings
+      where code_hash = p_hash and used_at is null and expires_at > now() and failed_attempts < p_max
+      limit 1
+   )
+   returning owner_email into owner;
+
+  if owner is null then
+    update plates.watch_pairings set failed_attempts = failed_attempts + 1
+     where used_at is null and expires_at > now();
+  end if;
+  return owner;
+end;
+$$;
+
+revoke execute on function plates.redeem_watch_code(text, integer) from public, anon, authenticated;
+grant execute on function plates.redeem_watch_code(text, integer) to service_role;

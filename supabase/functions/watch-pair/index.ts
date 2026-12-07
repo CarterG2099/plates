@@ -73,27 +73,17 @@ async function redeem(raw: unknown): Promise<Response> {
   const code = normaliseCode(raw);
   if (!code) return json({ error: "The code is 8 digits." });
 
-  const now = new Date().toISOString();
-  const { data: live } = await pairings()
-    .select("id, owner_email, code_hash, failed_attempts")
-    .is("used_at", null).gt("expires_at", now).lt("failed_attempts", MAX_FAILURES);
-
-  const hash = await hashCode(code);
-  const match = (live ?? []).find((p) => p.code_hash === hash);
-
-  if (!match) {
-    // Every wrong guess counts against every live code, so guessing burns the
-    // codes out long before it could find one.
-    for (const p of live ?? []) {
-      await pairings().update({ failed_attempts: p.failed_attempts + 1 }).eq("id", p.id);
-    }
-    return json({ error: "That code didn't match. Make a new one on the phone." });
-  }
-
-  // Claimed with a guard on used_at, so two watches racing one code can't both win.
-  const { data: claimed } = await pairings().update({ used_at: now })
-    .eq("id", match.id).is("used_at", null).select("id");
-  if (!claimed?.length) return json({ error: "That code was already used." });
+  // Checked and counted in the database, one guess at a time
+  // (plates.redeem_watch_code). Every wrong guess counts against every live
+  // code, so guessing burns them out long before it could find one; a match is
+  // claimed there too, so two watches racing one code can't both win. This
+  // used to read the counts and write them back plus one, and a burst of
+  // guesses sent together counted as one.
+  const { data: owner, error } = await admin.schema("plates")
+    .rpc("redeem_watch_code", { p_hash: await hashCode(code), p_max: MAX_FAILURES });
+  if (error) return json({ error: "Couldn't check the code. Try again." });
+  if (!owner) return json({ error: "That code didn't match. Make a new one on the phone." });
+  const match = { owner_email: owner as string };
 
   const { data: link, error: linkError } = await admin.auth.admin.generateLink({
     type: "magiclink",
