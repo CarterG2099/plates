@@ -43,8 +43,8 @@ async function offline(fn) {
  * by name, and `sent` what this side broadcast.
  */
 function fakeChannel() {
-  const channel = { handler: null, handlers: {}, sent: [], removed: false };
-  supabase.channel = () => ({
+  const channel = { handler: null, handlers: {}, sent: [], removed: false, opened: [] };
+  supabase.channel = (topic, options) => (channel.opened.push({ topic, options }), {
     on(_kind, filter, fn) {
       const name = filter?.table ?? filter?.event;
       channel.handlers[name] = fn;
@@ -1012,4 +1012,16 @@ test('the list follows its end, and the chat fills what the keyboard leaves, not
   assert.match(chat, /bottom: var\(--keyboard-inset, 0px\);/);
   assert.doesNotMatch(chat, /100dvh|inset: 0/);
   assert.match(css, /\.keyboard-up \.chat \{ padding-bottom: 0; \}/);
+});
+
+test('typing goes over a private channel that only members can join', async () => {
+  const channel = fakeChannel();
+  const typing = messages.typingChannel({ myEmail: ME, partnerEmail: AANA, onChange() {} });
+  assert.deepEqual(channel.opened, [{ topic: 'plates-typing', options: { config: { private: true, broadcast: { self: false } } } }]);
+  typing.close();
+
+  const sql = await read('../supabase/schema.sql');
+  for (const verb of ['select', 'insert']) {
+    assert.match(sql, new RegExp(`on realtime\\.messages for ${verb} to authenticated\\s+(using|with check) \\(realtime\\.topic\\(\\) = 'plates-typing' and extension = 'broadcast' and plates\\.is_member\\(\\)\\)`), verb);
+  }
 });

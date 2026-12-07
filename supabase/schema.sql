@@ -1640,3 +1640,15 @@ $$;
 
 revoke execute on function plates.redeem_watch_code(text, integer) from public, anon, authenticated;
 grant execute on function plates.redeem_watch_code(text, integer) to service_role;
+
+-- "Typing…" on a private channel (added 2026-12-07). It was a public Realtime
+-- broadcast, which anyone holding the anon key (it ships in the page) could
+-- join: watch when either of you was typing, or send typing of their own.
+-- Private channels are checked against realtime.messages; these let members
+-- in to this one topic only, so nothing else on the project changes.
+drop policy if exists plates_typing_read on realtime.messages;
+drop policy if exists plates_typing_send on realtime.messages;
+create policy plates_typing_read on realtime.messages for select to authenticated
+  using (realtime.topic() = 'plates-typing' and extension = 'broadcast' and plates.is_member());
+create policy plates_typing_send on realtime.messages for insert to authenticated
+  with check (realtime.topic() = 'plates-typing' and extension = 'broadcast' and plates.is_member());

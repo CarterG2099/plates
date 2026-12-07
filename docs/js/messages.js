@@ -193,7 +193,9 @@ export function typingChannel({ myEmail, partnerEmail, onChange }) {
     onChange(on);
   };
 
-  const channel = supabase.channel('plates-typing', { config: { broadcast: { self: false } } })
+  // Private: only members get in (realtime.messages policies in schema.sql).
+  // It was public, so anyone with the page's anon key could watch or fake it.
+  const channel = supabase.channel('plates-typing', { config: { private: true, broadcast: { self: false } } })
     .on('broadcast', { event: 'typing' }, ({ payload } = {}) => {
       if (theirs && payload?.from === theirs) set(Boolean(payload.on));
     })
