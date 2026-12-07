@@ -1043,10 +1043,15 @@ create table if not exists plates.cook_runs (
   lines       jsonb not null default '[]'::jsonb,
   extras      jsonb not null default '[]'::jsonb,
   food_id     uuid,
+  -- How the finished batch was weighed: {container_id, loads, full, portions,
+  -- servings}. Kept so a past batch can be opened again and corrected.
+  weigh       jsonb,
   started_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz
 );
+-- Added 2026-12-07, for the Plan screen's past batches.
+alter table plates.cook_runs add column if not exists weigh jsonb;
 create table if not exists plates.ingredient_nutrition (
   id             uuid primary key,
   owner_email    text not null default auth.email(),

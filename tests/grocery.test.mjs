@@ -496,14 +496,20 @@ test('a failed list says why and leaves the recipes chosen', withPlanWeek({ ingr
   assert.equal(page.busy, '');
 }));
 
-test('a new list keeps the current one on hand until it is made', async () => {
+test('Plan opens on the batches, not the shopping list; the list and a new one are a tap away', async () => {
   const page = planPage();
   await Alpine.store('data').refreshCore();
+  assert.ok(page.plan, 'there is a list');
+  assert.equal(page.mode, 'home', 'and Plan still opens on the batches');
+  page.openShopping();
   assert.equal(page.mode, 'list');
+  page.closeShopping();
+  assert.equal(page.mode, 'home');
   page.planNext();
   assert.equal(page.mode, 'prep');
   page.cancelPlanning();
-  assert.equal(page.mode, 'list');
+  assert.equal(page.mode, 'home', 'and the current list is kept until a new one is made');
+  assert.ok(page.plan);
 });
 
 /** A plan on screen with these lines, and these products in the catalog. */

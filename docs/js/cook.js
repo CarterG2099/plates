@@ -183,9 +183,38 @@ export function openRunFor(recipeId, runs, now = Date.now()) {
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0] ?? null;
 }
 
+/**
+ * Every unfinished cook from the last two days, newest first, one per recipe:
+ * the Plan screen's "Cooking now". The same rule as openRunFor, so a cook shown
+ * here is the one the sheet picks up.
+ */
+export function cookingNow(runs, now = Date.now()) {
+  const seen = new Set();
+  return (runs ?? [])
+    .filter((r) => !r.deleted_at && !r.food_id && now - Date.parse(r.updated_at) < RESUME_MS)
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
+    .filter((r) => !seen.has(Number(r.recipe_id)) && seen.add(Number(r.recipe_id)));
+}
+
+/**
+ * Finished cooks and the batch each became, newest cooked first. A batch whose
+ * food was removed isn't one any more.
+ */
+export function pastBatches(runs, foods, limit = 10) {
+  const byId = new Map((foods ?? []).filter((f) => !f.deleted_at).map((f) => [f.id, f]));
+  return (runs ?? [])
+    .filter((r) => !r.deleted_at && r.food_id && byId.has(r.food_id))
+    .sort((a, b) => String(b.started_at).localeCompare(String(a.started_at)))
+    .slice(0, limit)
+    .map((run) => ({ run, food: byId.get(run.food_id) }));
+}
+
 export async function saveRun(run, email) {
   const row = await local.save('cook_runs', {
     ...run,
+    // Stamped here, not left to the server's default: past batches sort by
+    // it, and a batch saved offline is listed before it has ever synced.
+    started_at: run.started_at ?? new Date().toISOString(),
     times: Number(run.times) || 1,
     lines: run.lines ?? [],
     extras: run.extras ?? [],

@@ -2726,11 +2726,50 @@
       </main>
       </template>
 
-      <!-- Plan: meal prep — the recipes you're cooking and their portions, then
-           one shopping list with a Walmart product and count on each line.
-           x-if like Stats, so its getters only run while it is open. -->
+      <!-- Plan: meal prep. Opens on the batches — start one, carry on with one,
+           or open one already made to correct it — with the shopping list a
+           row below. x-if like Stats, so its getters only run while it is open. -->
       <template x-if="$store.ui.view === 'plan'">
       <main class="app-main" x-data="planPage">
+
+        <template x-if="mode === 'home'">
+          <div class="plan-stack plan-home">
+            <button class="btn btn-primary btn-block plan-weigh" @click="openWeigh()">Start a batch</button>
+
+            <template x-if="cooking.length">
+              <section class="plan-section">
+                <span class="card-label">Cooking now</span>
+                <template x-for="c in cooking" :key="c.run.id">
+                  <button class="setting setting-text plan-row is-live" @click="continueCooking(c)">
+                    <b x-text="c.recipe.title"></b>
+                    <small x-text="cookingLine(c)"></small>
+                  </button>
+                </template>
+              </section>
+            </template>
+
+            <section class="plan-section">
+              <span class="card-label">Past batches</span>
+              <template x-for="b in pastBatches" :key="b.run.id">
+                <button class="setting setting-text plan-row" @click="openBatch(b)" :disabled="!b.recipe"
+                        :aria-label="`Open ${b.food.name} to change it`">
+                  <b x-text="b.food.name"></b>
+                  <small x-text="batchLine(b)"></small>
+                </button>
+              </template>
+              <p class="empty" x-show="!pastBatches.length">Batches you weigh and save show up here.</p>
+            </section>
+
+            <section class="plan-section">
+              <button class="setting setting-text plan-row" x-show="plan" @click="openShopping()">
+                <b>Shopping list</b>
+                <small x-text="plan ? `${toBuyCount} to buy · Add to Walmart cart from here` : ''"></small>
+              </button>
+              <button class="btn btn-block" @click="planNext()" x-text="plan ? 'New shopping list' : 'Make a shopping list'"></button>
+              <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
+            </section>
+          </div>
+        </template>
 
         <!-- Choosing: search a recipe, add it, set its portions; as many as you're cooking. -->
         <template x-if="mode === 'prep'">
@@ -2769,7 +2808,7 @@
             <p class="notice notice-error" x-show="error" x-text="error"></p>
             <button class="btn btn-primary btn-block" @click="makeList()" :disabled="busy || !batches.length"
                     x-text="busy === 'saving' ? 'Making the list…' : batches.length ? `Make the list · ${$store.ui.count(batches.length, 'recipe')}` : 'Add a recipe to start'"></button>
-            <button class="btn btn-block" x-show="planning" @click="cancelPlanning()" :disabled="busy">Back to the list</button>
+            <button class="btn btn-block" @click="cancelPlanning()" :disabled="busy">Back</button>
           </div>
         </template>
 
@@ -2777,6 +2816,7 @@
         <template x-if="mode === 'list'">
           <div class="plan-stack">
             <div class="plan-bar">
+              <button class="tap" @click="closeShopping()" aria-label="Back to Plan"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
               <span class="card-label">Shopping list</span>
             </div>
             <section class="card">
@@ -2817,16 +2857,12 @@
           </div>
         </template>
 
-        <!-- After cooking: weigh the pot and save the batch as a food to log. -->
-        <button class="btn btn-block plan-weigh" @click="openWeigh()">Weigh a cooked batch</button>
-        <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
-
         <template x-if="weighing && !$store.ui.choosing">
           <div class="sheet-backdrop" @click.self="closeWeigh()">
             <div class="sheet weigh-sheet" x-init="$swipe($el, () => { closeWeigh() })">
               <div class="grabber"></div>
               <div class="sheet-head">
-                <h2>Weigh a cooked batch</h2>
+                <h2 x-text="weighing.foodId ? 'Change this batch' : 'Weigh a cooked batch'"></h2>
                 <button class="tap" @click="closeWeigh()" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
               </div>
 
@@ -2853,7 +2889,7 @@
                 <div class="weigh-step">
                   <div class="weigh-recipe">
                     <b x-text="weighRecipe.title"></b>
-                    <button class="btn btn-ghost" @click="weighing.recipeId = null">Change</button>
+                    <button class="btn btn-ghost" x-show="!weighing.foodId" @click="weighing.recipeId = null">Change</button>
                   </div>
                   <div class="weigh-row">
                     <div class="field">
@@ -3085,7 +3121,7 @@
                   </section>
                   <p class="notice notice-error" x-show="weighing.error" x-text="weighing.error"></p>
                   <button class="btn btn-primary btn-block" @click="saveWeighed()" :disabled="weighing.saving || weighResult.missing.length > 0"
-                          x-text="weighResult.missing.length ? `Needs ${weighResult.missing[0]}` : 'Save the batch'"></button>
+                          x-text="weighResult.missing.length ? `Needs ${weighResult.missing[0]}` : weighing.foodId ? 'Save changes' : 'Save the batch'"></button>
                 </div>
               </template>
             </div>

@@ -5626,7 +5626,8 @@ Alpine.data('planPage', () => ({
 
   term: '',             // the recipe search
   picks: [],            // [{recipe_id, portions}] — unsaved
-  planning: false,      // making a new list while the current one still shows
+  planning: false,      // choosing recipes for a new shopping list
+  shopping: false,      // the shopping list open, over the batches
   busy: '',             // '' | 'saving'
   learning: false,      // asking what some ingredients weigh
   error: '',
@@ -5651,9 +5652,78 @@ Alpine.data('planPage', () => ({
 
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },
 
-  /** Which screen: choosing recipes, or the shopping list for the ones chosen. */
+  /**
+   * Which screen. Plan opens on the batches (home); the shopping list and
+   * choosing recipes for a new one are each a tap away. It used to open on the
+   * list every time, which is the least used of the three.
+   */
   get mode() {
-    return this.planning || !this.plan ? 'prep' : 'list';
+    if (this.planning) return 'prep';
+    return this.shopping && this.plan ? 'list' : 'home';
+  },
+
+  openShopping() { this.shopping = true; },
+  closeShopping() { this.shopping = false; },
+
+  // ---- the batches: cooking now, and the ones already made ----------------------
+
+  /** Unfinished cooks whose recipe is known, with how far along each is. */
+  get cooking() {
+    const data = snapshot();
+    return cook.cookingNow(data.cookRuns).flatMap((run) => {
+      const recipe = this.recipesById.get(Number(run.recipe_id));
+      if (!recipe) return [];
+      const lines = cook.linesOf(recipe, run.times, run, data.ingredientProducts);
+      return [{ run, recipe, done: lines.filter((l) => l.done).length, total: lines.length }];
+    });
+  },
+
+  cookingLine(c) {
+    return c.total ? `${c.done} of ${c.total} in · tap to carry on` : 'Tap to carry on';
+  },
+
+  get pastBatches() {
+    const data = snapshot();
+    return cook.pastBatches(data.cookRuns, data.foods)
+      .map((b) => ({ ...b, recipe: this.recipesById.get(Number(b.run.recipe_id)) ?? null }));
+  },
+
+  /** "Dec 3 · 8 portions · 412 g · 520 kcal each" */
+  batchLine(b) {
+    const date = new Date(b.run.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const portions = b.run.weigh?.portions;
+    return [
+      date,
+      portions ? Alpine.store('ui').count(portions, 'portion') : '',
+      b.food.serving_size ? `${b.food.serving_size} g` : '',
+      b.food.calories != null ? `${Math.round(b.food.calories)} kcal each` : '',
+    ].filter(Boolean).join(' · ');
+  },
+
+  continueCooking(c) {
+    this.openWeigh();
+    this.pickWeighRecipe(c.recipe);
+  },
+
+  /**
+   * A batch already made, open again as it was weighed, to correct anything:
+   * what went in, the pot, the weight, the portions. Saving puts the changes
+   * on the same batch.
+   */
+  openBatch(b) {
+    if (!b.recipe) return;
+    this.openWeigh();
+    const w = this.weighing;
+    const weigh = b.run.weigh ?? {};
+    w.recipeId = b.recipe.id;
+    w.runId = b.run.id;
+    w.foodId = b.food.id;
+    w.times = Number(b.run.times) || 1;
+    w.servings = weigh.servings ?? grocery.recipeYield(b.recipe);
+    w.portions = weigh.portions ?? (w.servings ? Math.round(w.servings * w.times) : null);
+    w.containerId = weigh.container_id ?? null;
+    w.loads = [...(weigh.loads ?? [])];
+    w.full = weigh.full ?? '';
   },
 
   // ---- choosing recipes --------------------------------------------------------
@@ -5698,6 +5768,7 @@ Alpine.data('planPage', () => ({
       await Alpine.store('data').refreshCore();
       this.planning = false;
       this.picks = [];
+      this.shopping = true;
     } catch (e) {
       this.error = e.message ?? String(e);
     } finally {
@@ -5725,6 +5796,7 @@ Alpine.data('planPage', () => ({
       recipeId: null, term: '', servings: null, times: 1,
       containerId: null, full: '', loads: [], portions: null, error: '', saving: false,
       runId: null, edit: null, extra: null, matching: null, weightFor: null, looking: false, lookupError: '',
+      foodId: null,   // a batch already made, being corrected
     };
   },
 
@@ -6008,12 +6080,24 @@ Alpine.data('planPage', () => ({
         w.saving = false;
         return;
       }
-      const saved = await batch.saveBatch({ recipe, result, email: this.email, changed: changes.changes.length > 0 });
-      // The cook is finished: it has its batch, and isn't picked up again.
-      if (w.runId) await cook.saveRun({ ...this.cookRun, food_id: saved.id }, this.email);
+      const run = this.cookRun;
+      // Corrected: the same food, still dated the day it was cooked, still its maker's.
+      const made = w.foodId ? snapshot().foods.find((f) => f.id === w.foodId) : null;
+      const saved = await batch.saveBatch({
+        recipe, result, email: made?.owner_email ?? this.email, changed: changes.changes.length > 0,
+        ...(made ? { id: made.id, date: new Date(run.started_at ?? Date.now()) } : {}),
+      });
+      // The cook is finished: it has its batch, and isn't picked up again. It
+      // keeps how it was weighed, so the batch can be opened and corrected.
+      await cook.saveRun({
+        ...run, recipe_id: w.recipeId, times: w.times, food_id: saved.id,
+        weigh: { container_id: w.containerId, loads: [...w.loads], full: w.full, portions: w.portions, servings: w.servings },
+      }, this.email);
       await Alpine.store('data').refreshCore();
       this.closeWeigh();
-      Alpine.store('ui').flash(`${recipe.title}: ${result.portionGrams} g a portion. Log it from food search.`);
+      Alpine.store('ui').flash(made
+        ? `${recipe.title}: updated, ${result.portionGrams} g a portion.`
+        : `${recipe.title}: ${result.portionGrams} g a portion. Log it from food search.`);
     } catch (e) {
       w.error = e.message ?? String(e);
       w.saving = false;

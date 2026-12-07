@@ -207,7 +207,7 @@ test('containers are shared with the household through can_read, never world-rea
 
 test('the Plan tab opens the sheet, and its steps are wired', async () => {
   const html = await read('../docs/index.html');
-  assert.match(html, /<button class="btn btn-block plan-weigh" @click="openWeigh\(\)">Weigh a cooked batch<\/button>/);
+  assert.match(html, /<template x-if="mode === 'home'">\s*<div class="plan-stack plan-home">\s*<button class="btn btn-primary btn-block plan-weigh" @click="openWeigh\(\)">Start a batch<\/button>/);
   const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'), html.indexOf('<!-- A shared product that came without its name'));
   assert.match(sheet, /x-for="r in weighRows"[\s\S]*?@click="pickWeighRecipe\(r\)"/);
   assert.match(sheet, /@click="stepTimes\(-0\.5\)"[\s\S]*?@click="stepTimes\(0\.5\)"/);
@@ -349,7 +349,8 @@ test('a pot\'s photo is drawn from the phone once seen, and only asked for once'
 
 test('the pots open from Plan and Profile, with each pot\'s photo, and the loads are wired', async () => {
   const html = await read('../docs/index.html');
-  assert.match(html, /@click="openWeigh\(\)">Weigh a cooked batch<\/button>\s*<button class="btn btn-ghost btn-block" @click="\$store\.pots\.show\(\)">Your pots<\/button>/);
+  const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'prep\'">'));
+  assert.match(home, /<button class="btn btn-ghost btn-block" @click="\$store\.pots\.show\(\)">Your pots<\/button>/);
   const profile = html.slice(html.indexOf('<template x-if="$store.ui.profileOpen">'));
   assert.match(profile.slice(0, profile.indexOf('Sign out')), /\$store\.ui\.profileOpen = false; \$store\.pots\.show\(\)/);
   const sheet = html.slice(html.indexOf('<template x-if="$store.pots.open">'), html.indexOf('<template x-if="$store.ui.profileOpen">'));
@@ -384,4 +385,149 @@ test('a batch kept as one portion says so in the singular', async () => {
   const result = batch.workOut({ recipe: CHILI, servings: 6, times: 1, full: 2700, container: null, portions: 1 });
   const saved = await batch.saveBatch({ recipe: CHILI, result, email: ME, date: new Date(2026, 11, 2) });
   assert.equal(saved.serving_text, '1 of 1 portion, 2700 g');
+});
+
+// ---- Plan's first screen: cooking now, and the batches already made ----------------
+
+const cook = await import('../docs/js/cook.js');
+const HOUR = 3_600_000;
+const at = (ms) => new Date(ms).toISOString();
+
+test('cooking now is each recipe\'s latest unfinished cook from the last two days', () => {
+  const now = Date.parse('2026-12-07T18:00:00Z');
+  const runs = [
+    { id: 'a', recipe_id: 38, updated_at: at(now - 3 * HOUR) },
+    { id: 'b', recipe_id: 38, updated_at: at(now - 1 * HOUR) },
+    { id: 'c', recipe_id: 39, updated_at: at(now - 2 * HOUR) },
+    { id: 'old', recipe_id: 40, updated_at: at(now - 49 * HOUR) },
+    { id: 'done', recipe_id: 41, food_id: 'f', updated_at: at(now - HOUR) },
+    { id: 'gone', recipe_id: 42, deleted_at: at(now), updated_at: at(now - HOUR) },
+  ];
+  assert.deepEqual(cook.cookingNow(runs, now).map((r) => r.id), ['b', 'c'],
+    'newest first, one per recipe; past two days, finished and removed ones are not cooking');
+  assert.equal(cook.cookingNow(runs, now)[0].id, cook.openRunFor(38, runs, now).id, 'the one the sheet picks up');
+});
+
+test('past batches are finished cooks with their food, newest cooked first', () => {
+  const runs = [
+    { id: 'r1', food_id: 'f1', started_at: '2026-12-01T10:00:00Z' },
+    { id: 'r2', food_id: 'f2', started_at: '2026-12-05T10:00:00Z' },
+    { id: 'r3', food_id: 'f3', started_at: '2026-12-06T10:00:00Z' },
+    { id: 'r4', started_at: '2026-12-07T10:00:00Z' },
+    { id: 'r5', food_id: 'f1', deleted_at: '2026-12-07', started_at: '2026-12-07T10:00:00Z' },
+  ];
+  const foods = [{ id: 'f1' }, { id: 'f2' }, { id: 'f3', deleted_at: '2026-12-07' }];
+  assert.deepEqual(cook.pastBatches(runs, foods).map((b) => [b.run.id, b.food.id]), [['r2', 'f2'], ['r1', 'f1']],
+    'an unfinished cook, a removed one, and one whose food was removed are left out');
+  assert.equal(cook.pastBatches(runs, foods, 1).length, 1);
+});
+
+test('a saved batch is listed, opens as it was weighed, and saving it changes the same batch', async () => {
+  const page = planPage();
+  const STEW = { id: 60, title: 'Beef Stew 60', servings_count: 4, calories: 500, protein_g: 40, carbs_g: 30, fat_g: 20 };
+  page.recipeList = [...page.recipeList, STEW];
+  await local.save('containers', { id: 'pot-60', name: 'Dutch oven', grams: 1000 }, ME);
+  await Alpine.store('data').refreshCore();
+
+  page.openWeigh();
+  page.pickWeighRecipe(STEW);
+  page.weighing.containerId = 'pot-60';
+  page.weighing.full = '3000';
+  await page.saveWeighed();
+  const foods = () => local.all('foods').then((all) => all.filter((f) => f.name === STEW.title && !f.deleted_at));
+  const [made] = await foods();
+  assert.equal(made.serving_size, 500, '2000 g in 4 portions');
+
+  const listed = page.pastBatches.find((b) => b.food.id === made.id);
+  assert.ok(listed, 'listed under past batches');
+  assert.ok(listed.run.started_at, 'dated before it ever syncs');
+  assert.deepEqual(listed.run.weigh, { container_id: 'pot-60', loads: [], full: '3000', portions: 4, servings: 4 });
+  assert.match(page.batchLine(listed), /^[A-Z][a-z]{2} \d{1,2} · 4 portions · 500 g · 500 kcal each$/);
+
+  page.openBatch(listed);
+  const w = page.weighing;
+  assert.deepEqual([w.recipeId, w.foodId, w.runId, w.containerId, w.full, w.portions, w.times],
+    [60, made.id, listed.run.id, 'pot-60', '3000', 4, 1], 'opened as it was weighed');
+  assert.equal(page.weighResult.portionGrams, 500);
+
+  page.weighing.portions = 5;
+  await page.saveWeighed();
+  const after = await foods();
+  assert.equal(after.length, 1, 'still one batch, not a second');
+  assert.equal(after[0].id, made.id);
+  assert.equal(after[0].serving_size, 400, 'now 5 portions of 400 g');
+  assert.equal(after[0].brand, made.brand, 'still dated the day it was cooked');
+  const runs = (await local.all('cook_runs')).filter((r) => r.food_id === made.id && !r.deleted_at);
+  assert.equal(runs.length, 1, 'and one cook record');
+  assert.equal(runs[0].weigh.portions, 5);
+  assert.equal(page.pastBatches.filter((b) => b.food.id === made.id).length, 1);
+});
+
+test('a batch someone else in the household made stays theirs when you correct it', async () => {
+  const page = planPage();
+  const SOUP = { id: 61, title: 'Lentil Soup 61', servings_count: 4, calories: 300 };
+  page.recipeList = [...page.recipeList, SOUP];
+  const PARTNER = 'partner@example.com';
+  const food = await local.save('foods', { name: SOUP.title, brand: 'Batch · Dec 1', serving_size: 300 }, PARTNER);
+  await local.save('cook_runs', { id: 'run-61', recipe_id: 61, times: 1, lines: [], extras: [], food_id: food.id,
+    started_at: '2026-12-01T18:00:00Z', weigh: { container_id: null, loads: [600, 600], full: '', portions: 4, servings: 4 } }, PARTNER);
+  await Alpine.store('data').refreshCore();
+
+  page.openBatch(page.pastBatches.find((b) => b.food.id === food.id));
+  assert.deepEqual(page.weighing.loads, [600, 600], 'its loads come back');
+  assert.equal(page.weighResult.cooked, 1200);
+  await page.saveWeighed();
+  const saved = await local.get('foods', food.id);
+  assert.equal(saved.owner_email, PARTNER);
+  assert.equal(saved.brand, 'Batch · Dec 1');
+  assert.equal((await local.get('cook_runs', 'run-61')).owner_email, PARTNER);
+});
+
+test('a batch whose recipe is gone is listed but can\'t be opened', async () => {
+  const page = planPage();
+  const food = await local.save('foods', { name: 'Old thing', brand: 'Batch · Nov 1' }, ME);
+  await local.save('cook_runs', { id: 'run-gone', recipe_id: 999, times: 1, food_id: food.id, started_at: '2026-11-01T00:00:00Z' }, ME);
+  await Alpine.store('data').refreshCore();
+  const b = page.pastBatches.find((x) => x.food.id === food.id);
+  assert.equal(b.recipe, null);
+  page.openBatch(b);
+  assert.equal(page.weighing, null);
+});
+
+test('a cook under way is listed with how far along it is, and tapping it carries on with it', async () => {
+  const page = planPage();
+  const TACOS = { id: 62, title: 'Tacos 62', servings_count: 4, calories: 400,
+    ingredient_items: [{ qty: 1, unit: 'lb', name: 'ground beef' }, { qty: 8, unit: 'each', name: 'tortilla' }] };
+  page.recipeList = [...page.recipeList, TACOS];
+  page.openWeigh();
+  page.pickWeighRecipe(TACOS);
+  await page.toggleCookLine(page.cookLines[0]);
+  const runId = page.weighing.runId;
+  page.closeWeigh();
+
+  const c = page.cooking.find((x) => x.recipe.id === 62);
+  assert.deepEqual([c.run.id, c.done, c.total], [runId, 1, 2]);
+  assert.equal(page.cookingLine(c), '1 of 2 in · tap to carry on');
+  assert.equal(page.cookingLine({ done: 0, total: 0 }), 'Tap to carry on');
+  page.continueCooking(c);
+  assert.deepEqual([page.weighing.recipeId, page.weighing.runId, page.weighing.foodId], [62, runId, null]);
+});
+
+test('Plan\'s first screen is wired: start, carry on, open a past batch, the list, and the sheet says when it is changing one', async () => {
+  const html = await read('../docs/index.html');
+  const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'prep\'">'));
+  assert.match(home, /x-for="c in cooking"[\s\S]*?@click="continueCooking\(c\)"[\s\S]*?x-text="cookingLine\(c\)"/);
+  assert.match(home, /x-for="b in pastBatches"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="batchLine\(b\)"/);
+  assert.match(home, /x-show="plan" @click="openShopping\(\)"/);
+  assert.match(home, /@click="planNext\(\)"/);
+  const list = html.slice(html.indexOf('<template x-if="mode === \'list\'">'));
+  assert.match(list.slice(0, 600), /@click="closeShopping\(\)" aria-label="Back to Plan"/);
+  const prep = html.slice(html.indexOf('<template x-if="mode === \'prep\'">'), html.indexOf('<template x-if="mode === \'list\'">'));
+  assert.match(prep, /@click="cancelPlanning\(\)" :disabled="busy">Back<\/button>/);
+  const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
+  assert.match(sheet, /x-text="weighing\.foodId \? 'Change this batch' : 'Weigh a cooked batch'"/);
+  assert.match(sheet, /x-show="!weighing\.foodId" @click="weighing\.recipeId = null">Change/);
+  assert.match(sheet, /weighing\.foodId \? 'Save changes' : 'Save the batch'/);
+  const sql = await read('../supabase/schema.sql');
+  assert.match(sql, /alter table plates\.cook_runs add column if not exists weigh jsonb;/);
 });

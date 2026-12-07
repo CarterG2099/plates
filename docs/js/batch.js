@@ -155,9 +155,13 @@ export function batchLabel(date) {
 /**
  * Save the batch as a food. One serving is one portion, and the portion's
  * grams are its size, so the logger offers servings, grams and ounces alike.
+ * `id` saves over a batch already made (corrected from Plan): the same food,
+ * so it stays one batch in search. Portions already logged keep the figures
+ * they were logged with, as every log entry does.
  */
-export async function saveBatch({ recipe, result, email, date = new Date(), changed = false }) {
+export async function saveBatch({ recipe, result, email, date = new Date(), changed = false, id }) {
   const food = await local.save('foods', {
+    ...(id ? { id } : {}),
     name: String(recipe.title ?? '').trim() || 'Batch',
     brand: batchLabel(date),
     barcode: null,
