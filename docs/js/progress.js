@@ -195,9 +195,9 @@ export async function removePhoto(photo) {
   return row;
 }
 
-export async function downscale(file) {
+export async function downscale(file, maxEdge = MAX_EDGE) {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
 
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);

@@ -16,6 +16,8 @@ import * as local from './local.js';
 import * as sync from './sync.js';
 import { recipeYield } from './grocery.js';
 import { MACROS } from './food.js';
+import { supabase } from './supabase.js';
+import { downscale } from './progress.js';
 
 const round = (n, dp = 0) => Math.round(n * 10 ** dp) / 10 ** dp;
 
@@ -31,7 +33,9 @@ export async function saveContainer({ id, name, grams }, email) {
   const g = Number(grams);
   if (!clean) throw new Error('Give it a name.');
   if (!(g > 0)) throw new Error('Weigh it empty and type the grams.');
-  const row = await local.save('containers', { ...(id ? { id } : {}), name: clean.slice(0, 60), grams: round(g, 1) }, email);
+  // Kept, not replaced: a pot's photo stays when its name or weight changes.
+  const existing = id ? await local.get('containers', id) : null;
+  const row = await local.save('containers', { ...existing, ...(id ? { id } : {}), name: clean.slice(0, 60), grams: round(g, 1) }, email);
   sync.nudge();
   return row;
 }
@@ -40,6 +44,63 @@ export async function removeContainer(id) {
   const row = await local.remove('containers', id);
   sync.nudge();
   return row;
+}
+
+// ---- a photo of each pot ------------------------------------------------------
+//
+// So a pot can be told from the others at a glance. Kept in a private bucket and
+// cached on the phone after the first look, like progress photos; only taking
+// one needs a connection.
+
+export const POT_BUCKET = 'plates-pots';
+
+// Big enough to recognise a pot in a list, a fraction of a camera photo.
+const POT_EDGE = 800;
+
+/** Give a pot a photo, or a new one in place of its old. */
+export async function savePotPhoto(container, file, email) {
+  if (!file) throw new Error('No photo picked.');
+  if (!navigator.onLine) throw new Error('Adding a photo needs a connection.');
+  const blob = await downscale(file, POT_EDGE);
+  const path = `${crypto.randomUUID()}.jpg`;
+  const { error } = await supabase.storage.from(POT_BUCKET).upload(path, blob, { contentType: 'image/jpeg' });
+  if (error) throw new Error(error.message ?? String(error));
+  // Only after the upload, so a pot never points at a photo that isn't there.
+  const row = await local.save('containers', { ...container, photo_path: path }, email);
+  await local.putBlob(path, blob);
+  sync.nudge();
+  if (container.photo_path) forgetPotPhoto(container.photo_path);
+  return row;
+}
+
+/** Take a pot's photo off it. */
+export async function removePotPhoto(container, email) {
+  const row = await local.save('containers', { ...container, photo_path: null }, email);
+  sync.nudge();
+  if (container.photo_path) forgetPotPhoto(container.photo_path);
+  return row;
+}
+
+/** The photo, from the phone if it has been seen here, the bucket if not. */
+export async function potPhotoBlob(path) {
+  const cached = await local.getBlob(path);
+  if (cached) return cached;
+  const { data, error } = await supabase.storage.from(POT_BUCKET).download(path);
+  if (error) throw new Error(error.message ?? String(error));
+  await local.putBlob(path, data);
+  return data;
+}
+
+// Best effort: a photo left in the bucket costs nothing and nobody can see it.
+function forgetPotPhoto(path) {
+  Promise.resolve(local.deleteBlob(path)).catch(() => {});
+  Promise.resolve(supabase.storage.from(POT_BUCKET).remove([path])).catch(() => {});
+}
+
+/** The weight of food weighed in loads: each load added up, and the one on the scale now. */
+export function weighedTotal(loads, current) {
+  const all = [...(loads ?? []), current].map(Number).filter((n) => n > 0);
+  return all.length ? round(all.reduce((a, b) => a + b, 0), 1) : '';
 }
 
 /**

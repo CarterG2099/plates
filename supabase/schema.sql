@@ -1508,3 +1508,22 @@ alter table plates.food_log add column if not exists items jsonb;
 alter table plates.foods drop constraint if exists foods_source_check;
 alter table plates.foods add constraint foods_source_check
   check (source in ('off','usda','fatsecret','manual','label_photo','recipe'));
+
+-- ---- a photo of each pot (added 2026-12-07) ---------------------------------------
+-- So the two of you can tell the pots apart in the list. Private: an object is
+-- readable only while a pot you can read points at it, like progress photos.
+-- Any member may upload or remove one, as either of you may change a pot.
+alter table plates.containers add column if not exists photo_path text;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('plates-pots', 'plates-pots', false, 2097152, array['image/jpeg'])
+on conflict (id) do nothing;
+drop policy if exists plates_pots_read on storage.objects;
+drop policy if exists plates_pots_insert on storage.objects;
+drop policy if exists plates_pots_delete on storage.objects;
+create policy plates_pots_read on storage.objects for select to authenticated
+  using (bucket_id = 'plates-pots' and exists (
+    select 1 from plates.containers c where c.photo_path = storage.objects.name and plates.can_read(c.owner_email)));
+create policy plates_pots_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'plates-pots' and plates.is_member());
+create policy plates_pots_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'plates-pots' and plates.is_member());

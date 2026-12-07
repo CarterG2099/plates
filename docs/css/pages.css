@@ -2436,6 +2436,41 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .weigh-pots { flex-wrap: wrap; }
 .weigh-edit { align-self: flex-start; }
 
+/* Weighed in loads: each load a chip, the total under them. */
+.weigh-loads { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+
+/* The pots: a photo to tell them apart. */
+.pot-chip { display: inline-flex; align-items: center; gap: var(--space-2); }
+.pot-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) 2px;
+  text-align: left;
+  border-bottom: 1px solid var(--color-surface-raised);
+}
+.pot-row:last-child { border-bottom: 0; }
+.pot-thumb {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  overflow: hidden;
+}
+.pot-thumb img, .pot-thumb.pot-thumb-sm { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pot-thumb.pot-thumb-sm { width: 22px; height: 22px; border-radius: 6px; }
+.pot-photo {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  overflow: hidden;
+}
+.pot-photo img { width: 100%; height: 100%; object-fit: cover; }
+
 /* What went in: one row per recipe line, ticked as it goes in. */
 .cook-lines { display: flex; flex-direction: column; }
 .cook-line {

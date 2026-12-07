@@ -2805,6 +2805,7 @@
 
         <!-- After cooking: weigh the pot and save the batch as a food to log. -->
         <button class="btn btn-block plan-weigh" @click="openWeigh()">Weigh a cooked batch</button>
+        <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
 
         <template x-if="weighing">
           <div class="sheet-backdrop" @click.self="closeWeigh()">
@@ -2964,21 +2965,38 @@
                 <span class="card-label">Weighed in</span>
                 <div class="chips weigh-pots">
                   <template x-for="c in containers" :key="c.id">
-                    <button class="chip" :class="weighing.containerId === c.id && 'is-active'"
-                            @click="weighing.containerId = weighing.containerId === c.id ? null : c.id"
-                            x-text="`${c.name} · ${Number(c.grams).toLocaleString()} g`"></button>
+                    <button class="chip pot-chip" :class="weighing.containerId === c.id && 'is-active'"
+                            @click="weighing.containerId = weighing.containerId === c.id ? null : c.id">
+                      <img class="pot-thumb pot-thumb-sm" alt="" x-show="$store.pots.urls[c.photo_path]"
+                           :src="$store.pots.urls[c.photo_path]" x-init="$store.pots.load(c.photo_path)">
+                      <span x-text="`${c.name} · ${Number(c.grams).toLocaleString()} g`"></span>
+                    </button>
                   </template>
                   <button class="chip" @click="newPot()">Add a pot</button>
                 </div>
                 <small class="plan-hint" x-text="weighContainer
                   ? `${Number(weighContainer.grams).toLocaleString()} g comes off the weight.`
-                  : 'No pot picked: type the food\'s weight alone, with the scale zeroed on the pot.'"></small>
+                  : 'No pot picked: type the food\'s weight alone, with the scale zeroed. Too much for the scale? Weigh it in loads and add each one.'"></small>
                 <button class="btn btn-ghost weigh-edit" x-show="weighContainer" @click="editPot(weighContainer)"
                         x-text="`Change ${weighContainer?.name}`"></button>
                 <div class="field">
-                  <label for="weigh-full" x-text="weighContainer ? 'Pot and food, weighed together (g)' : 'Cooked food (g)'"></label>
+                  <label for="weigh-full" x-text="weighContainer ? 'Pot and food, weighed together (g)' : weighing.loads.length ? 'This load (g)' : 'Cooked food (g)'"></label>
                   <input id="weigh-full" type="number" inputmode="decimal" step="any" min="0" x-model="weighing.full" placeholder="0">
                 </div>
+                <!-- More than the scale takes: weighed in loads, added up here. -->
+                <template x-if="!weighContainer">
+                  <div class="weigh-loads">
+                    <div class="chips" x-show="weighing.loads.length">
+                      <template x-for="(g, i) in weighing.loads" :key="i">
+                        <button class="chip" @click="removeLoad(i)" :aria-label="`Remove the ${g} g load`"
+                                x-text="`${Number(g).toLocaleString()} g ✕`"></button>
+                      </template>
+                    </div>
+                    <button class="btn" @click="addLoad()" :disabled="!(Number(weighing.full) > 0)">Add another load</button>
+                    <small class="plan-hint" x-show="weighing.loads.length"
+                           x-text="`${Number(weighFull || 0).toLocaleString()} g in all`"></small>
+                  </div>
+                </template>
                 <div class="field">
                   <span class="weigh-label">Portions</span>
                   <div class="qty">
@@ -4786,6 +4804,72 @@
         </div>
       </template>
       <!-- Profile: who is signed in, the watch, and signing out. -->
+      <!-- The household's pots: photo, name and empty weight. From Plan and Profile. -->
+      <template x-if="$store.pots.open">
+        <div class="sheet-backdrop" @click.self="$store.pots.close()">
+          <div class="sheet sheet-tall" x-init="$swipe($el, () => { $store.pots.close() })">
+            <div class="grabber"></div>
+            <div class="sheet-head">
+              <h2 x-text="$store.pots.form ? ($store.pots.form.id ? $store.pots.form.name || 'Pot' : 'New pot') : 'Your pots'"></h2>
+              <button class="tap" @click="$store.pots.form ? $store.pots.form = null : $store.pots.close()"
+                      :aria-label="$store.pots.form ? 'Back to your pots' : 'Close'"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
+
+            <template x-if="!$store.pots.form">
+              <div class="weigh-step">
+                <div class="card list-card" x-show="$store.pots.list.length">
+                  <template x-for="c in $store.pots.list" :key="c.id">
+                    <button class="pot-row" @click="$store.pots.edit(c)">
+                      <span class="pot-thumb">
+                        <img alt="" x-show="$store.pots.urls[c.photo_path]" :src="$store.pots.urls[c.photo_path]"
+                             x-init="$store.pots.load(c.photo_path)">
+                      </span>
+                      <span class="setting-text">
+                        <b x-text="c.name"></b>
+                        <small x-text="`${Number(c.grams).toLocaleString()} g empty`"></small>
+                      </span>
+                    </button>
+                  </template>
+                </div>
+                <p class="empty" x-show="!$store.pots.list.length">No pots yet. Weigh one empty and add it.</p>
+                <button class="btn btn-primary btn-block" @click="$store.pots.add()">Add a pot</button>
+              </div>
+            </template>
+
+            <template x-if="$store.pots.form">
+              <div class="weigh-step">
+                <div class="pot-photo" x-show="$store.pots.form.id">
+                  <img alt="" x-show="$store.pots.urls[$store.pots.form.photo_path]"
+                       :src="$store.pots.urls[$store.pots.form.photo_path]"
+                       x-effect="$store.pots.load($store.pots.form?.photo_path)">
+                  <span class="plan-hint" x-show="!$store.pots.form.photo_path">No photo yet</span>
+                </div>
+                <div class="chips" x-show="$store.pots.form.id">
+                  <label class="btn" :class="$store.pots.form.busy && 'is-busy'">
+                    <span x-text="$store.pots.form.busy ? 'Saving…' : $store.pots.form.photo_path ? 'New photo' : 'Add a photo'"></span>
+                    <input type="file" accept="image/*" hidden :disabled="$store.pots.form.busy" @change="$store.pots.takePhoto($event)">
+                  </label>
+                  <button class="btn btn-ghost" x-show="$store.pots.form.photo_path" @click="$store.pots.dropPhoto()">Remove photo</button>
+                </div>
+                <div class="field">
+                  <label for="pots-name">Name</label>
+                  <input id="pots-name" type="text" maxlength="60" x-model="$store.pots.form.name" placeholder="Crockpot insert" autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="pots-grams">Empty weight (g)</label>
+                  <input id="pots-grams" type="number" inputmode="decimal" step="any" min="0" x-model="$store.pots.form.grams" placeholder="0">
+                </div>
+                <small class="plan-hint" x-show="!$store.pots.form.id">Save it, then add a photo.</small>
+                <p class="notice notice-error" x-show="$store.pots.form.error" x-text="$store.pots.form.error"></p>
+                <button class="btn btn-primary btn-block" @click="$store.pots.save()">Save pot</button>
+                <button class="btn btn-block" x-show="$store.pots.form.id" @click="$store.pots.remove()">Remove pot</button>
+                <button class="btn btn-ghost btn-block" @click="$store.pots.form = null">Back</button>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
       <template x-if="$store.ui.profileOpen">
         <div class="sheet-backdrop" @click.self="$store.ui.profileOpen = false">
           <div class="sheet" x-init="$swipe($el, () => { $store.ui.profileOpen = false })">
@@ -4818,6 +4902,17 @@
             </div>
             <p class="watch-code" x-show="$store.ui.watchCode" x-cloak
                x-text="$store.ui.watchCodeText"></p>
+
+            <div class="card-label">Kitchen</div>
+            <div class="setting">
+              <span class="setting-text">
+                <b>Your pots</b>
+                <small x-text="$store.pots.list.length
+                  ? `${$store.ui.count($store.pots.list.length, 'pot')}, with what each weighs empty`
+                  : 'What each pot weighs empty, for weighing a batch'"></small>
+              </span>
+              <button class="btn" @click="$store.ui.profileOpen = false; $store.pots.show()">Open</button>
+            </div>
 
             <button class="btn btn-block" style="margin-top: var(--space-4)" @click="$store.auth.signOut()">Sign out</button>
             <p class="setting-meta app-version" x-show="$store.ui.appVersion" x-text="`Version ${$store.ui.appVersion}`"></p>

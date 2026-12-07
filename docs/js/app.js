@@ -5449,6 +5449,82 @@ const tracksPointer = (event) =>
 /** Weights already asked of Gemini this session, so a failed or empty answer isn't asked again in a loop. */
 const askedMeasures = new Set();
 
+/**
+ * The household's pots: each with its empty weight and a photo, so the two of
+ * you can tell them apart. Opened from Plan (under Weigh a cooked batch) and
+ * from Profile, so it's a store rather than either page's.
+ */
+Alpine.store('pots', {
+  open: false,
+  form: null,      // {id, name, grams, photo_path, error, busy}
+  urls: {},        // photo_path → an object URL, once loaded
+
+  get list() { return batch.containersOf(snapshot().containers); },
+
+  show() { this.open = true; this.form = null; },
+  close() { this.open = false; this.form = null; },
+
+  add() { this.form = { id: null, name: '', grams: '', photo_path: null, error: '', busy: false }; },
+
+  edit(c) { this.form = { id: c.id, name: c.name, grams: c.grams, photo_path: c.photo_path ?? null, error: '', busy: false }; },
+
+  async save() {
+    const f = this.form;
+    try {
+      const row = await batch.saveContainer(f, Alpine.store('auth').email);
+      await Alpine.store('data').refreshCore();
+      if (f.id) this.form = null;
+      else Object.assign(f, { id: row.id, error: '' });   // a new pot stays open, for its photo
+    } catch (e) {
+      f.error = e.message ?? String(e);
+    }
+  },
+
+  async remove() {
+    await batch.removeContainer(this.form.id);
+    await Alpine.store('data').refreshCore();
+    this.form = null;
+  },
+
+  /** A photo for the pot being changed: taken or picked, then saved at once. */
+  async takePhoto(event) {
+    const f = this.form;
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !f?.id) return;
+    const pot = snapshot().containers.find((c) => c.id === f.id);
+    f.busy = true;
+    f.error = '';
+    try {
+      const row = await batch.savePotPhoto(pot, file, Alpine.store('auth').email);
+      await Alpine.store('data').refreshCore();
+      f.photo_path = row.photo_path;
+    } catch (e) {
+      f.error = e.message ?? String(e);
+    }
+    f.busy = false;
+  },
+
+  async dropPhoto() {
+    const f = this.form;
+    const pot = snapshot().containers.find((c) => c.id === f.id);
+    await batch.removePotPhoto(pot, Alpine.store('auth').email);
+    await Alpine.store('data').refreshCore();
+    f.photo_path = null;
+  },
+
+  /** Loads a photo once; the markup asks for it as it draws each pot. */
+  async load(path) {
+    if (!path || path in this.urls) return;
+    this.urls[path] = '';
+    try {
+      this.urls[path] = URL.createObjectURL(await batch.potPhotoBlob(path));
+    } catch {
+      delete this.urls[path];   // offline and never seen here: try again next time
+    }
+  },
+});
+
 Alpine.data('planPage', () => ({
   get email() { return Alpine.store('auth').email; },
 
@@ -5551,7 +5627,7 @@ Alpine.data('planPage', () => ({
     this.potForm = null;
     this.weighing = {
       recipeId: null, term: '', servings: null, times: 1,
-      containerId: null, full: '', portions: null, error: '', saving: false,
+      containerId: null, full: '', loads: [], portions: null, error: '', saving: false,
       runId: null, edit: null, extra: null, matching: null, looking: false, lookupError: '',
     };
   },
@@ -5742,6 +5818,22 @@ Alpine.data('planPage', () => ({
 
   get containers() { return batch.containersOf(snapshot().containers); },
 
+  // A full pot can be more than the scale takes: the food is weighed in loads,
+  // each one added here, and the one on the scale now counts too.
+  addLoad() {
+    const w = this.weighing;
+    if (!(Number(w.full) > 0)) return;
+    w.loads.push(Number(w.full));
+    w.full = '';
+  },
+
+  removeLoad(index) { this.weighing.loads.splice(index, 1); },
+
+  get weighFull() {
+    const w = this.weighing;
+    return w ? batch.weighedTotal(w.loads, w.full) : '';
+  },
+
   get weighContainer() {
     return this.containers.find((c) => c.id === this.weighing?.containerId) ?? null;
   },
@@ -5751,7 +5843,7 @@ Alpine.data('planPage', () => ({
     if (!w) return null;
     return batch.workOut({
       recipe: this.weighRecipe, servings: w.servings, times: w.times,
-      full: w.full, container: this.weighContainer, portions: w.portions,
+      full: this.weighFull, container: this.weighContainer, portions: w.portions,
       adjust: this.weighRecipe ? this.cookChanges.adjust : {},
     });
   },

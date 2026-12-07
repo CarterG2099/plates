@@ -221,3 +221,153 @@ test('the Plan tab opens the sheet, and its steps are wired', async () => {
   // attribute only for false, null or undefined.
   assert.match(sheet, /@click="saveWeighed\(\)" :disabled="weighing\.saving \|\| weighResult\.missing\.length > 0"/);
 });
+
+// ---- weighed in loads ----------------------------------------------------------------
+
+test('the food weighed in loads is each load added up, and the one on the scale counts too', () => {
+  assert.equal(batch.weighedTotal([2000, 2100.5], '1400'), 5500.5);
+  assert.equal(batch.weighedTotal([], '6360'), 6360);
+  assert.equal(batch.weighedTotal([], ''), '', 'nothing weighed is still nothing, not zero');
+  assert.equal(batch.weighedTotal(undefined, '0'), '');
+});
+
+test('more than the scale takes: add a load, weigh the next, and the batch works out from the total', () => {
+  const page = planPage();
+  page.openWeigh();
+  page.pickWeighRecipe(page.weighRows.find((r) => r.id === 38) ?? page.recipeList[0]);
+  page.stepTimes(0.5);                       // 9 servings of 448
+  page.addLoad();
+  assert.deepEqual(page.weighing.loads, [], 'an empty scale adds nothing');
+  page.weighing.full = '2000';
+  page.addLoad();
+  page.weighing.full = '1500';
+  page.addLoad();
+  assert.deepEqual([page.weighing.loads, page.weighing.full], [[2000, 1500], '']);
+  page.weighing.full = '550';
+  assert.equal(page.weighFull, 4050);
+  assert.equal(page.weighResult.cooked, 4050);
+  assert.equal(page.weighResult.portionGrams, 450);
+  page.removeLoad(0);
+  assert.equal(page.weighResult.cooked, 2050);
+});
+
+// ---- the pots, with their photos -------------------------------------------------------
+
+const { supabase } = await import('../docs/js/supabase.js');
+
+/** A photo as the file picker gives it, read through the real downscale. */
+function withCamera(run) {
+  return async () => {
+    const make = document.createElement;
+    globalThis.createImageBitmap = async () => ({ width: 3000, height: 2000, close() {} });
+    document.createElement = () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {} }),
+      toBlob: (done) => done(new Blob(['jpeg'], { type: 'image/jpeg' })) });
+    try { await run(); } finally { document.createElement = make; delete globalThis.createImageBitmap; }
+  };
+}
+
+test('a pot\'s photo is uploaded before the pot points at it, and a new one replaces the old', withCamera(async () => {
+  const pots = Alpine.store('pots');
+  Alpine.store('auth').session = { user: { email: ME } };
+  pots.show();
+  pots.add();
+  pots.form.name = 'Big glass bowl';
+  pots.form.grams = '1240';
+  await pots.save();
+  assert.ok(pots.form?.id, 'a new pot stays open, so it can have its photo');
+
+  const uploads = supabase.storage._uploads;
+  const before = uploads.length;
+  await pots.takePhoto({ target: { files: [new Blob(['raw'])], value: 'x' } });
+  assert.equal(pots.form.error, '');
+  assert.equal(uploads.length, before + 1);
+  assert.equal(uploads.at(-1).bucket, 'plates-pots');
+  const first = uploads.at(-1).path;
+  assert.equal(pots.form.photo_path, first);
+  assert.equal((await local.get('containers', pots.form.id)).photo_path, first);
+  assert.ok(await local.getBlob(first), 'kept on the phone, so the list shows it offline');
+
+  await pots.takePhoto({ target: { files: [new Blob(['raw'])], value: 'x' } });
+  const second = uploads.at(-1).path;
+  assert.notEqual(second, first);
+  assert.ok(supabase.storage._removed.includes(first), 'the old photo goes');
+  assert.ok(!(await local.getBlob(first)), 'and leaves the phone');
+
+  // Changing the name or weight keeps the photo.
+  pots.form.grams = '1250';
+  await pots.save();
+  const kept = await local.get('containers', pots.list.find((c) => c.name === 'Big glass bowl').id);
+  assert.deepEqual([kept.grams, kept.photo_path], [1250, second]);
+
+  pots.edit(kept);
+  await pots.dropPhoto();
+  assert.equal(pots.form.photo_path, null);
+  assert.equal((await local.get('containers', kept.id)).photo_path, null);
+  assert.ok(supabase.storage._removed.includes(second));
+  pots.close();
+  assert.deepEqual([pots.open, pots.form], [false, null]);
+}));
+
+test('a photo needs a connection and a saved pot; a picked file is cleared so the same one can be picked again', withCamera(async () => {
+  const pots = Alpine.store('pots');
+  pots.show();
+  pots.add();
+  const input = { files: [new Blob(['raw'])], value: 'IMG_1.jpg' };
+  await pots.takePhoto({ target: input });
+  assert.equal(input.value, '');
+  assert.equal(pots.form.photo_path, null, 'nothing to attach it to until the pot is saved');
+
+  pots.form.name = 'Dutch oven';
+  pots.form.grams = 5200;
+  await pots.save();
+  navigator.onLine = false;
+  try {
+    await pots.takePhoto({ target: { files: [new Blob(['raw'])], value: '' } });
+  } finally { navigator.onLine = true; }
+  assert.match(pots.form.error, /connection/);
+  assert.equal(pots.form.busy, false);
+
+  const id = pots.form.id;
+  await pots.remove();
+  assert.ok(!pots.list.some((c) => c.id === id));
+  assert.equal(pots.form, null);
+}));
+
+test('a pot\'s photo is drawn from the phone once seen, and only asked for once', async () => {
+  const pots = Alpine.store('pots');
+  await local.putBlob('seen.jpg', new Blob(['jpeg'], { type: 'image/jpeg' }));
+  await pots.load('seen.jpg');
+  assert.match(pots.urls['seen.jpg'], /^blob:/);
+  const url = pots.urls['seen.jpg'];
+  await pots.load('seen.jpg');
+  assert.equal(pots.urls['seen.jpg'], url);
+  await pots.load(null);
+  assert.ok(!('null' in pots.urls));
+  await pots.load('never-seen.jpg');      // the stub bucket has nothing: tried again next time
+  assert.ok(!('never-seen.jpg' in pots.urls));
+});
+
+test('the pots open from Plan and Profile, with each pot\'s photo, and the loads are wired', async () => {
+  const html = await read('../docs/index.html');
+  assert.match(html, /@click="openWeigh\(\)">Weigh a cooked batch<\/button>\s*<button class="btn btn-ghost btn-block" @click="\$store\.pots\.show\(\)">Your pots<\/button>/);
+  const profile = html.slice(html.indexOf('<template x-if="$store.ui.profileOpen">'));
+  assert.match(profile.slice(0, profile.indexOf('Sign out')), /\$store\.ui\.profileOpen = false; \$store\.pots\.show\(\)/);
+  const sheet = html.slice(html.indexOf('<template x-if="$store.pots.open">'), html.indexOf('<template x-if="$store.ui.profileOpen">'));
+  assert.match(sheet, /x-for="c in \$store\.pots\.list"[\s\S]*?@click="\$store\.pots\.edit\(c\)"[\s\S]*?x-init="\$store\.pots\.load\(c\.photo_path\)"/);
+  assert.match(sheet, /<input type="file" accept="image\/\*" hidden[^>]*@change="\$store\.pots\.takePhoto\(\$event\)"/);
+  assert.match(sheet, /@click="\$store\.pots\.save\(\)"[\s\S]*?@click="\$store\.pots\.remove\(\)"/);
+  assert.match(sheet, /@click="\$store\.pots\.dropPhoto\(\)"/);
+  const weigh = html.slice(html.indexOf('<template x-if="weighing">'));
+  assert.match(weigh, /x-for="c in containers"[\s\S]*?x-init="\$store\.pots\.load\(c\.photo_path\)"/);
+  assert.match(weigh, /x-for="\(g, i\) in weighing\.loads"[\s\S]*?@click="removeLoad\(i\)"[\s\S]*?@click="addLoad\(\)"/);
+});
+
+test('pot photos are private: readable only through a pot you can read, uploaded only by a member', async () => {
+  const sql = await read('../supabase/schema.sql');
+  const block = sql.slice(sql.indexOf('-- ---- a photo of each pot'));
+  assert.match(block, /add column if not exists photo_path text/);
+  assert.match(block, /values \('plates-pots', 'plates-pots', false,/);
+  assert.match(block, /plates_pots_read[\s\S]*?c\.photo_path = storage\.objects\.name and plates\.can_read\(c\.owner_email\)/);
+  assert.match(block, /plates_pots_insert[\s\S]*?plates\.is_member\(\)/);
+  assert.doesNotMatch(block, /allowed_emails|using \(true\)/);
+});
