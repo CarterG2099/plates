@@ -179,15 +179,26 @@ async function push() {
 // ---- pull ------------------------------------------------------------------
 
 /**
+ * How far back each pull starts from the newest stamp already seen. A row is
+ * stamped as it is written, but only shows once its transaction commits, so
+ * one that took a moment can land behind a stamp already pulled past.
+ */
+const LOOKBACK_MS = 10_000;
+
+/**
  * Fetch everything changed since the last cursor for a table.
  *
- * The cursor is inclusive (`gte`) so a row written in the same millisecond as
- * the boundary cannot be skipped; re-applying a row we already have is harmless
- * because the local write is an idempotent put.
+ * By synced_at, the time the server took the row, not updated_at, which each
+ * phone stamps from its own clock: a phone running fast pushed every other
+ * device's cursor ahead of real time, and later changes stamped with the right
+ * time were never fetched. Which copy of a row wins is still updated_at's call
+ * (putManyLocalIfNewer). Starting a little before the cursor means a row comes
+ * down twice now and then, which is harmless: the local write is a put.
  */
 async function pullTable(table) {
   const cursorKey = `cursor:${table}`;
   const cursor = await local.getMeta(cursorKey, '1970-01-01T00:00:00.000Z');
+  const since = new Date(Math.max(0, Date.parse(cursor) - LOOKBACK_MS)).toISOString();
 
   let newest = cursor;
   let last = null;
@@ -199,9 +210,9 @@ async function pullTable(table) {
     // everything behind it shifted back a place, and the row that slid across
     // the page boundary was never fetched, with the cursor then moving past it.
     const query = (last
-      ? db(table).select('*').or(`updated_at.gt."${last.updated_at}",and(updated_at.eq."${last.updated_at}",id.gt."${last.id}")`)
-      : db(table).select('*').gte('updated_at', cursor))
-      .order('updated_at', { ascending: true })
+      ? db(table).select('*').or(`synced_at.gt."${last.synced_at}",and(synced_at.eq."${last.synced_at}",id.gt."${last.id}")`)
+      : db(table).select('*').gte('synced_at', since))
+      .order('synced_at', { ascending: true })
       .order('id', { ascending: true })
       .limit(PAGE_SIZE);
 
@@ -214,7 +225,7 @@ async function pullTable(table) {
     // first to compare stamps — thousands of sets, on every pull, which during
     // a workout is every 15 seconds — and that copy was stale by the time the
     // response came back anyway.
-    for (const remote of data) if (remote.updated_at > newest) newest = remote.updated_at;
+    for (const remote of data) if (Date.parse(remote.synced_at) > Date.parse(newest)) newest = remote.synced_at;
     applied += await local.putManyLocalIfNewer(table, data);
 
     if (data.length < PAGE_SIZE) break;

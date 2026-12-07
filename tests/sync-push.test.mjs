@@ -12,7 +12,10 @@ import { installBrowser } from './helpers/browser.mjs';
 installBrowser();
 navigator.onLine = false;
 
-const server = { tables: new Map(), refuse: null, down: false };
+const server = { tables: new Map(), refuse: null, down: false, clock: () => new Date().toISOString() };
+// When the server took a row. Rows seeded straight into a table take their
+// updated_at, as the backfill did.
+const stamp = (r) => r.synced_at ?? r.updated_at;
 const rows = (t) => server.tables.get(t) ?? server.tables.set(t, new Map()).get(t);
 
 function from(table) {
@@ -21,7 +24,7 @@ function from(table) {
     select() { return api; }, order() { return api; }, eq() { return api; },
     gte(_, v) { q.since = v; return api; },
     // Only the shape sync.js sends: after (stamp, id).
-    or(f) { const [, at, id] = f.match(/^updated_at\.gt\."([^"]+)",and\(updated_at\.eq\."[^"]+",id\.gt\."([^"]+)"\)$/); q.after = { at, id }; return api; },
+    or(f) { const [, at, id] = f.match(/^synced_at\.gt\."([^"]+)",and\(synced_at\.eq\."[^"]+",id\.gt\."([^"]+)"\)$/); q.after = { at, id }; return api; },
     limit(n) { q.limit = n; return api; },
     upsert(r) { q.op = 'upsert'; q.payload = r; return api; },
     then(res, rej) { return Promise.resolve(server.gate).then(() => run(table, q)).then(res, rej); },
@@ -33,9 +36,10 @@ function run(table, q) {
   if (server.down) return { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } };
   if (q.op === 'select') {
     const page = [...rows(table).values()]
-      .filter((r) => (q.since == null || r.updated_at >= q.since)
-        && (!q.after || r.updated_at > q.after.at || (r.updated_at === q.after.at && r.id > q.after.id)))
-      .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id))
+      .filter((r) => (q.since == null || stamp(r) >= q.since)
+        && (!q.after || stamp(r) > q.after.at || (stamp(r) === q.after.at && r.id > q.after.id)))
+      .sort((a, b) => stamp(a).localeCompare(stamp(b)) || a.id.localeCompare(b.id))
+      .map((r) => ({ ...r, synced_at: stamp(r) }))
       .slice(0, q.limit ?? Infinity);
     server.onPage?.(table, page);
     return { data: page, error: null };
@@ -48,6 +52,7 @@ function run(table, q) {
   for (const row of q.payload) {
     const next = {};
     for (const c of cols) next[c] = c in row ? row[c] : null;   // a missing key is an explicit NULL
+    next.synced_at = server.clock();                            // the server's time, as the trigger sets it
     rows(table).set(row.id, next);
   }
   return { data: null, error: null };
@@ -199,6 +204,35 @@ test('rows sharing one stamp across a page boundary all arrive', async () => {
   }
   await syncOnce();
   assert.equal((await local.all('foods')).length, 1200);
+});
+
+// ---- a phone whose clock runs fast -----------------------------------------------
+
+test('a phone with its clock ahead does not hide later changes from the others', async () => {
+  await local.wipe();
+  server.tables.clear();
+  server.clock = () => '2026-12-07T12:00:00.000Z';
+  // The fast phone's row says next week; the server took it at noon.
+  rows('foods').set('fast', { id: 'fast', owner_email: ME, name: 'From the fast phone', updated_at: '2026-12-14T12:00:00.000Z', synced_at: '2026-12-07T12:00:00.000Z' });
+  await syncOnce();
+  assert.ok(await local.get('foods', 'fast'));
+
+  // A minute later the laptop, clock right, adds a food.
+  rows('foods').set('later', { id: 'later', owner_email: ME, name: 'From the laptop', updated_at: '2026-12-07T12:01:00.000Z', synced_at: '2026-12-07T12:01:00.000Z' });
+  await syncOnce();
+  assert.ok(await local.get('foods', 'later'), 'pulled, though its stamp is behind the fast phone\'s');
+  server.clock = () => new Date().toISOString();
+});
+
+test('a row that lands a moment behind the cursor is still fetched', async () => {
+  await local.wipe();
+  server.tables.clear();
+  rows('foods').set('a', { id: 'a', owner_email: ME, name: 'A', updated_at: '2026-12-07T12:00:05.000Z', synced_at: '2026-12-07T12:00:05.000Z' });
+  await syncOnce();
+  // Stamped before A, but its transaction committed after the pull above.
+  rows('foods').set('b', { id: 'b', owner_email: ME, name: 'B', updated_at: '2026-12-07T12:00:01.000Z', synced_at: '2026-12-07T12:00:01.000Z' });
+  await syncOnce();
+  assert.ok(await local.get('foods', 'b'));
 });
 
 // ---- stopping, for signing out -----------------------------------------------

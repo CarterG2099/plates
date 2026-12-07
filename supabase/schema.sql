@@ -1652,3 +1652,46 @@ create policy plates_typing_read on realtime.messages for select to authenticate
   using (realtime.topic() = 'plates-typing' and extension = 'broadcast' and plates.is_member());
 create policy plates_typing_send on realtime.messages for insert to authenticated
   with check (realtime.topic() = 'plates-typing' and extension = 'broadcast' and plates.is_member());
+
+-- When the server took each row (added 2026-12-07), which is what sync pulls
+-- by. It pulled by updated_at, which the phone stamps from its own clock: a
+-- phone running fast put the stamps ahead, every other device's cursor jumped
+-- ahead with them, and changes made after that with the right time sat behind
+-- the cursor and never came down. updated_at still decides which of two edits
+-- wins (keep_newer); synced_at only says what's new to fetch. Backfilled from
+-- updated_at so the cursors devices already hold carry straight over, and set
+-- by trigger after keep_newer (triggers run in name order), so a skipped stale
+-- write doesn't count as news.
+create or replace function plates.stamp_synced() returns trigger
+  language plpgsql set search_path = ''
+as $$
+begin
+  new.synced_at := clock_timestamp();
+  return new;
+end;
+$$;
+
+revoke execute on function plates.stamp_synced() from public, anon, authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'goals', 'day_templates', 'foods', 'food_log', 'weight_log', 'meal_combos',
+    'exercises', 'routines', 'routine_exercises', 'sessions', 'session_sets',
+    'exercise_notes', 'progress_photos', 'day_marks', 'meal_plans',
+    'shopping_items', 'walmart_items', 'walmart_products', 'ingredient_measures',
+    'containers', 'cook_runs', 'ingredient_nutrition', 'ingredient_products',
+    'messages', 'message_reactions'
+  ] loop
+    if not exists (select 1 from information_schema.columns
+                    where table_schema = 'plates' and table_name = t and column_name = 'synced_at') then
+      execute format('alter table plates.%I add column synced_at timestamptz', t);
+      execute format('update plates.%I set synced_at = updated_at', t);
+      execute format('alter table plates.%I alter column synced_at set default now(), alter column synced_at set not null', t);
+    end if;
+    execute format('create index if not exists %1$s_synced_idx on plates.%1$I (synced_at, id)', t);
+    execute format('drop trigger if exists %1$s_synced_at on plates.%1$I', t);
+    execute format('create trigger %1$s_synced_at before insert or update on plates.%1$I for each row execute function plates.stamp_synced()', t);
+  end loop;
+end $$;
