@@ -16,6 +16,7 @@ import * as local from './local.js';
 import * as sync from './sync.js';
 import { recipeYield } from './grocery.js';
 import { MACROS } from './food.js';
+import { count } from './stats.js';
 import { supabase } from './supabase.js';
 import { downscale } from './progress.js';
 
@@ -165,7 +166,7 @@ export async function saveBatch({ recipe, result, email, date = new Date(), chan
     serving_unit: 'serving',
     serving_size: result.portionGrams,
     serving_size_unit: 'g',
-    serving_text: `1 of ${result.portions} portions, ${result.portionGrams} g${changed ? ', as cooked' : ''}`,
+    serving_text: `1 of ${count(result.portions, 'portion')}, ${result.portionGrams} g${changed ? ', as cooked' : ''}`,
     ...result.perPortion,
   }, email);
   sync.nudge();

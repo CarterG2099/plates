@@ -379,3 +379,9 @@ test('a small portion keeps its tenth of a gram, so logging it by grams comes ou
   assert.equal(r.portionGrams, 2.5);
   assert.equal(r.perPortion.calories, 12);
 });
+
+test('a batch kept as one portion says so in the singular', async () => {
+  const result = batch.workOut({ recipe: CHILI, servings: 6, times: 1, full: 2700, container: null, portions: 1 });
+  const saved = await batch.saveBatch({ recipe: CHILI, result, email: ME, date: new Date(2026, 11, 2) });
+  assert.equal(saved.serving_text, '1 of 1 portion, 2700 g');
+});

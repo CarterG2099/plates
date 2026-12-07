@@ -2250,7 +2250,10 @@ Alpine.data('todayPage', () => ({
 
   /** Cook once, eat for the next N days. */
   copyForward: once(async function () {
-    const targets = Array.from({ length: this.copyCount }, (_, i) => food.addDays(this.date, i + 1));
+    // The box takes typing too: blank, 0, 2.5 or 500 all meant something odd.
+    const days = Math.min(14, Math.max(1, Math.round(Number(this.copyCount)) || 1));
+    this.copyCount = days;
+    const targets = Array.from({ length: days }, (_, i) => food.addDays(this.date, i + 1));
     const rows = await food.copyDay({
       log: this.data.log,
       ownerEmail: this.email,
@@ -2260,7 +2263,7 @@ Alpine.data('todayPage', () => ({
 
     this.closePrep();
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`Copied ${rows.length} entries to ${this.copyCount} days`);
+    Alpine.store('ui').flash(`Copied ${stats.count(rows.length, 'entry', 'entries')} to ${stats.count(days, 'day')}`);
   }),
 
   async saveAsTemplate() {
@@ -2288,7 +2291,7 @@ Alpine.data('todayPage', () => ({
 
     this.closePrep();
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`Added ${rows.length} entries`);
+    Alpine.store('ui').flash(`Added ${stats.count(rows.length, 'entry', 'entries')}`);
   }),
 
   async removeTemplate(template) {
@@ -3129,7 +3132,7 @@ Alpine.data('logPage', () => ({
     const kcal = this.estimateTotals.calories;
     this.closeEstimate();
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`Logged ${logged} items · ~${kcal} kcal`);
+    Alpine.store('ui').flash(`Logged ${stats.count(logged, 'item')} · ~${kcal} kcal`);
   },
 
   // ---- meals ---------------------------------------------------------------
@@ -4784,7 +4787,7 @@ Alpine.data('trainPage', () => ({
 
     const count = await workout.removeExercise(group);
     await Alpine.store('data').refreshTraining();
-    Alpine.store('ui').flash(`Removed ${group.name} · ${count} sets`);
+    Alpine.store('ui').flash(`Removed ${group.name} · ${stats.count(count, 'set')}`);
   },
 
   count(n, singular, plural) { return stats.count(n, singular, plural); },
@@ -5016,7 +5019,7 @@ Alpine.data('trainPage', () => ({
   sessionSummary(session) {
     const sets = workout.setsOf(this.data.index, session.id);
     const groups = workout.groupByExercise(sets);
-    return `${groups.length} exercises · ${Math.round(workout.volume(sets)).toLocaleString()} lb`;
+    return `${stats.count(groups.length, 'exercise')} · ${Math.round(workout.volume(sets)).toLocaleString()} lb`;
   },
 
   // ---- past sessions -------------------------------------------------------
@@ -5470,7 +5473,7 @@ Alpine.data('trainPage', () => ({
 
       await Alpine.store('data').refreshTraining();
       Alpine.store('ui').flash(
-        `Imported ${this.hevy.sessions} workouts · ${this.hevy.routines} routines`);
+        `Imported ${stats.count(this.hevy.sessions, 'workout')} · ${stats.count(this.hevy.routines, 'routine')}`);
     } catch (e) {
       this.hevy = { phase: 'error', message: e.message };
     } finally {
@@ -5484,8 +5487,8 @@ Alpine.data('trainPage', () => ({
       case 'reading':   return 'Reading file…';
       case 'parsing':   return 'Parsing…';
       case 'exercises': return `Exercises: ${this.hevy.created} new of ${this.hevy.total}`;
-      case 'sessions':  return `Workouts ${this.hevy.done}/${this.hevy.total} · ${this.hevy.sets} sets`;
-      case 'done':      return `Done · ${this.hevy.sessions} workouts, ${this.hevy.sets} sets, ${this.hevy.routines} routines`;
+      case 'sessions':  return `Workouts ${this.hevy.done}/${this.hevy.total} · ${stats.count(this.hevy.sets, 'set')}`;
+      case 'done':      return `Done · ${stats.count(this.hevy.sessions, 'workout')}, ${stats.count(this.hevy.sets, 'set')}, ${stats.count(this.hevy.routines, 'routine')}`;
       default:          return '';
     }
   },
@@ -6389,8 +6392,8 @@ Alpine.data('statsPage', () => ({
         ? 'Every reading is from the same day — weigh in across a few days to see a trend.'
         : `${t.points} of ${t.needed} readings needed before a trend means anything.`;
     }
-    if (t.noisy) return `Scattered — ${t.points} readings over ${t.spanDays} days, but they jump around.`;
-    return `${t.points} readings over ${t.spanDays} days, closely fitted.`;
+    if (t.noisy) return `Scattered — ${t.points} readings over ${stats.count(t.spanDays, 'day')}, but they jump around.`;
+    return `${t.points} readings over ${stats.count(t.spanDays, 'day')}, closely fitted.`;
   },
 
   async saveWeight() {

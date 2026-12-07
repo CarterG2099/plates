@@ -661,7 +661,7 @@
                   <div class="row">
                     <button class="row-text" @click="applyTemplate(t)">
                       <b x-text="t.name"></b>
-                      <small x-text="`${(t.items || []).length} entries`"></small>
+                      <small x-text="$store.ui.count((t.items || []).length, 'entry', 'entries')"></small>
                     </button>
                     <button class="tap" @click="removeTemplate(t)" :aria-label="`Delete ${t.name}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                   </div>
@@ -1849,7 +1849,7 @@
                           <div style="min-width:0">
                             <div class="routine-name" x-text="r.name"></div>
                             <div class="routine-meta">
-                              <span x-text="`${c.exercises} exercises`"></span>
+                              <span x-text="$store.ui.count(c.exercises, 'exercise')"></span>
                               <span x-show="c.lastLabel"> · <span x-text="c.lastLabel"></span></span>
                             </div>
                           </div>
@@ -2534,7 +2534,7 @@
                   <div class="plot-readout">
                     <b x-text="progressFocus?.weight
                          ? `${progressFocus.weight} lb × ${progressFocus.reps}`
-                         : `${progressFocus?.reps} reps`"></b>
+                         : count(progressFocus?.reps, 'rep')"></b>
                     <span x-text="progressFocus?.volume
                          ? `${progressFocus.volume.toLocaleString()} lb volume · ${progressDate(progressFocus.at)}`
                          : progressDate(progressFocus?.at)"></span>
@@ -3404,7 +3404,7 @@
 
             <button class="btn btn-ghost btn-block" x-show="weightReadings.length" x-cloak
                     @click="weightOpen = !weightOpen"
-                    x-text="weightOpen ? 'Hide every reading' : `All ${weightReadings.length} readings`"></button>
+                    x-text="weightOpen ? 'Hide every reading' : `All ${count(weightReadings.length, 'reading')}`"></button>
 
             <!-- The table view. Also what makes the low-contrast stroke acceptable:
                  every plotted value is readable without hovering anything. -->
@@ -3657,8 +3657,8 @@
               </div>
               <div class="stat-cell" x-show="volumeStats && volumeStats.best">
                 <small>Best week</small>
-                <b x-text="volumeStats && thousands(volumeStats.best.volume) + ' lb'"></b>
-                <span x-text="volumeStats && weekOf(volumeStats.best.start)"></span>
+                <b x-text="volumeStats?.best && thousands(volumeStats.best.volume) + ' lb'"></b>
+                <span x-text="volumeStats?.best && weekOf(volumeStats.best.start)"></span>
               </div>
               <div class="stat-cell">
                 <small>Sessions / wk</small>
@@ -3674,7 +3674,7 @@
 
             <button class="btn btn-ghost btn-block" x-show="sessions.length" x-cloak
                     @click="volumeOpen = !volumeOpen"
-                    x-text="volumeOpen ? 'Hide sessions' : `Last ${sessions.length} sessions`"></button>
+                    x-text="volumeOpen ? 'Hide sessions' : `Last ${count(sessions.length, 'session')}`"></button>
 
             <div class="rows" x-show="volumeOpen" x-cloak>
               <template x-for="s in sessions" :key="s.id">
