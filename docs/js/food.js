@@ -567,11 +567,31 @@ export function rankFoods(foods, log, ownerEmail) {
         count: s?.count ?? 0,
         frecency: s?.frecency ?? 0,
         lastLoggedAt: s?.last ?? null,
-        lastQuantity: s?.quantity ?? null,
-        lastUnit: s?.unit ?? null,
+        ...lastAmount(f, s?.quantity ?? null, s?.unit ?? null),
       };
     })
     .sort((a, b) => (b.frecency - a.frecency) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The last amount logged, in the food's units as they are now.
+ *
+ * A food's basis can change after it was logged (a rescan, or the background
+ * refresh, turns per 100 g into a 40 g serving), and the last amount is in the
+ * old one. Read in the new one, 50 g of oats became 50 servings, 7600 kcal on
+ * the + button. Grams carry over by the food's serving size; anything that
+ * can't be converted is dropped, so the food's own default is offered instead.
+ */
+export function lastAmount(food, quantity, unit) {
+  if (quantity == null) return { lastQuantity: null, lastUnit: null };
+  const now = String(food?.serving_unit ?? '').trim().toLowerCase();
+  const then = String(unit ?? '').trim().toLowerCase();
+  if (!then || !now || then === now) return { lastQuantity: quantity, lastUnit: unit };
+  const m = measure(food);
+  if (now === 'serving' && m && m.unit === then) {
+    return { lastQuantity: round(Number(quantity) / m.size, 2), lastUnit: food.serving_unit };
+  }
+  return { lastQuantity: null, lastUnit: null };
 }
 
 /**

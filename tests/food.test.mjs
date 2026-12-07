@@ -365,6 +365,33 @@ test('rankFoods drops deleted foods', async () => {
   });
 });
 
+// The agent's case: oats logged as 50 g when the food was per 100 g, then the
+// food was refreshed to 1 serving = 40 g. Quick + reused 50 as servings: 7600 kcal.
+test('quick log converts the last amount when the food changed basis', async () => {
+  const oats = { id: 'oats2', name: 'Oats', serving_qty: 1, serving_unit: 'serving', serving_size: 40, serving_size_unit: 'g', calories: 152 };
+  const log = [{ food_id: 'oats2', owner_email: ME, logged_at: daysAgo(1), quantity: 50, unit: 'g' }];
+  await atTime(NOW, () => {
+    const [ranked] = food.rankFoods([oats], log, ME);
+    assert.equal(ranked.lastQuantity, 1.25);
+    assert.equal(ranked.lastUnit, 'serving');
+    assert.equal(food.scaleMacros(oats, ranked.lastQuantity).calories, 190);
+  });
+});
+
+test('a last amount that cannot be converted is dropped, not reused', () => {
+  const perGram = { serving_qty: 100, serving_unit: 'g', calories: 380 };
+  assert.deepEqual(food.lastAmount(perGram, 2, 'serving'), { lastQuantity: null, lastUnit: null });
+  const noMeasure = { serving_qty: 1, serving_unit: 'serving', calories: 152 };
+  assert.deepEqual(food.lastAmount(noMeasure, 50, 'g'), { lastQuantity: null, lastUnit: null });
+});
+
+test('a last amount in the same unit is kept as it was', () => {
+  const perGram = { serving_qty: 100, serving_unit: 'g', calories: 380 };
+  assert.deepEqual(food.lastAmount(perGram, 40, 'G'), { lastQuantity: 40, lastUnit: 'G' });
+  assert.deepEqual(food.lastAmount(perGram, 40, null), { lastQuantity: 40, lastUnit: null });
+  assert.deepEqual(food.lastAmount(perGram, null, 'g'), { lastQuantity: null, lastUnit: null });
+});
+
 test('recent beats more-but-older — frecency, not raw count', async () => {
   await atTime(NOW, () => {
     const ranked = food.rankFoods(foods, history, ME);
