@@ -117,7 +117,10 @@ async function fetchFoods(
     const payload = await res.json();
     return { foods: Array.isArray(payload.foods) ? payload.foods : [] };
   } catch (e) {
-    return { error: `Could not reach USDA: ${(e as Error).message}` };
+    // Never the error's own text: Deno's names the URL it failed to reach, and
+    // this URL carries the API key, which would go back to the phone with it.
+    console.error("usda fetch:", (e as Error).name);
+    return { error: "Could not reach USDA." };
   }
 }
 
