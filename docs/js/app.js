@@ -1818,22 +1818,20 @@ Alpine.data('todayPage', () => ({
         of: target ? `/ ${target.toLocaleString()}${row.unit} · ${pct}%` : 'no target',
         over: pct !== null && pct > 100,
         overText: pct !== null && pct > 100 ? `+${pct - 100}% over` : '',
-        planned: this.plannedLine(row, target),
+        planned: this.plannedLine(row),
       };
     });
   },
 
   /**
-   * What's planned for one number, and where it lands with the plan eaten:
-   * "+30 g planned → 148 g · 82%". Empty when nothing is planned. The one
+   * Where one number lands with the plan eaten: "→ 148 g", on the row's own
+   * line so the card doesn't grow. Empty when nothing is planned. The one
    * calorie line under the rings didn't say what the plan did to protein.
    */
-  plannedLine(row, target) {
+  plannedLine(row) {
     if (!this.plannedEntries.length) return '';
-    const add = this.round(this.plannedTotals[row.key]);
     const total = this.round(this.totals[row.key] + this.plannedTotals[row.key]);
-    const pct = target ? ` · ${Math.round((total / target) * 100)}%` : '';
-    return `+${add.toLocaleString()}${row.unit} planned → ${total.toLocaleString()}${row.unit}${pct}`;
+    return `→ ${total.toLocaleString()}${row.unit}`;
   },
 
   /** The line under the rings: what is left today, or how a past day landed. */

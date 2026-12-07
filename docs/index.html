@@ -234,10 +234,10 @@
                   <span class="ring-line">
                     <b :class="`is-${r.key}`" x-text="r.value"></b>
                     <span class="ring-of" x-text="r.of"></span>
+                    <!-- With a plan: where this number lands once it's eaten. -->
+                    <span class="ring-planned" x-show="r.planned" x-text="r.planned"></span>
                     <span class="over-tag" :class="`is-${r.key}`" x-show="r.over" x-text="r.overText"></span>
                   </span>
-                  <!-- With a plan: what it adds to this number, and where that lands. -->
-                  <small class="ring-planned" x-show="r.planned" x-text="r.planned"></small>
                 </button>
               </template>
             </div>

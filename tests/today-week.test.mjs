@@ -324,7 +324,7 @@ test('planned food shows on the rings and in their spoken label', async () => {
   assert.match(page.ringsSvg, /plus 500 kcal planned/);
 });
 
-test('each number beside the rings says what the plan adds and where it lands', async () => {
+test('each number beside the rings says where it lands with the plan eaten', async () => {
   const day = D(40);
   await eat(day, { calories: 1000, protein_g: 90, carbs_g: 100, fat_g: 30 });
   let page = await today(day);
@@ -333,18 +333,14 @@ test('each number beside the rings says what the plan adds and where it lands', 
   await local.save('food_log', { logged_at: at(day), description: 'Shake', quantity: 1, unit: 'serving',
     calories: 300, protein_g: 30.4, carbs_g: 20, fat_g: 6, is_planned: true }, ME);
   page = await today(day);
-  assert.deepEqual(page.ringRows.map((r) => r.planned), [
-    '+300 planned → 1,300 · 62%',
-    '+30 g planned → 120 g · 67%',
-    '+20 g planned → 120 g · 57%',
-    '+6 g planned → 36 g · 60%',
-  ]);
+  assert.deepEqual(page.ringRows.map((r) => r.planned), ['→ 1,300', '→ 120 g', '→ 120 g', '→ 36 g']);
   assert.equal(page.ringRows[0].value, '1,000', 'the number itself is still what was eaten');
 });
 
-test('the planned line sits under each ring row', async () => {
+test('the planned total sits on the row\'s own line, after the target, so the card doesn\'t grow', async () => {
   const { readFile } = await import('node:fs/promises');
   const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
   const rows = html.slice(html.indexOf('x-for="r in ringRows"'), html.indexOf('<p class="ring-note"'));
-  assert.match(rows, /<small class="ring-planned" x-show="r\.planned" x-text="r\.planned"><\/small>/);
+  assert.match(rows, /<span class="ring-line">[\s\S]*?x-text="r\.of"><\/span>[\s\S]*?<span class="ring-planned" x-show="r\.planned" x-text="r\.planned"><\/span>[\s\S]*?<\/span>\s*<\/button>/);
+  assert.doesNotMatch(rows, /<small class="ring-planned"/);
 });
