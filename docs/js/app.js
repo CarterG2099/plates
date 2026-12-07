@@ -2125,7 +2125,10 @@ Alpine.data('todayPage', () => ({
     // Nothing to convert against yet — the notice below the chips is about to
     // ask, and applyServingSize picks the amount back up.
     const basis = this.editBasis;
-    if (basis) this.edit.amount = food.fromQuantity(basis, quantity, lens);
+    if (basis) {
+      this.edit.amount = food.fromQuantity(basis, quantity, lens);
+      this.edit.held = { amount: this.edit.amount, quantity };
+    }
   },
 
   /**
@@ -2152,6 +2155,10 @@ Alpine.data('todayPage', () => ({
   get editQuantity() {
     const basis = this.editBasis;
     if (!basis) return this.editAmount;
+    // Unchanged since a chip was tapped: the amount it came from, not the
+    // rounded number shown (37 g is 6 kcal, and 6 kcal back is 39.6 g).
+    const held = this.edit.held;
+    if (held && held.amount === this.edit.amount) return held.quantity;
     return food.toQuantity(basis, this.editAmount, this.edit.lens);
   },
 
@@ -2617,6 +2624,10 @@ Alpine.data('logPage', () => ({
   /** What the amount comes to in the food's own unit — the only thing stored. */
   get sheetQuantity() {
     if (!this.sheet) return 0;
+    // Unchanged since a chip was tapped: the amount it came from, not the
+    // rounded number shown (37 g is 6 kcal, and 6 kcal back is 39.6 g).
+    const held = this.sheet.held;
+    if (held && held.amount === this.sheet.amount) return held.quantity;
     return food.toQuantity(this.sheet.food, this.sheetAmount, this.sheet.lens);
   },
 
@@ -2630,6 +2641,7 @@ Alpine.data('logPage', () => ({
     const quantity = this.sheetQuantity;
     this.sheet.lens = lens;
     this.sheet.amount = food.fromQuantity(this.sheet.food, quantity, lens);
+    this.sheet.held = { amount: this.sheet.amount, quantity };
   },
 
   /** The panel, for the amount currently chosen rather than for one serving. */

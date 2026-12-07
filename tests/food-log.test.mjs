@@ -123,7 +123,14 @@ test('a zero-quantity entry leaves no ratio, so the food is the only basis left'
   const backing = { serving_qty: 1, calories: 100, protein_g: 0, carbs_g: 0, fat_g: 0, fiber_g: 0, sodium_mg: 0 };
 
   assert.equal(food.scaleEntry(zeroed, 2, backing).calories, 200);
-  assert.deepEqual(food.scaleEntry(zeroed, 2), food.emptyTotals(), 'and zeros when the food is gone too');
+  // And unknown when the food is gone too: 0 kcal would be a figure nobody
+  // recorded. At zero it is still zero, for whatever the entry did record.
+  const gone = food.scaleEntry({ ...zeroed, sodium_mg: null }, 2);
+  assert.equal(gone.calories, null);
+  assert.equal(gone.sodium_mg, null);
+  const stillZero = food.scaleEntry({ ...zeroed, calories: 0, sodium_mg: null }, 0);
+  assert.equal(stillZero.calories, 0);
+  assert.equal(stillZero.sodium_mg, null, 'unrecorded stays unrecorded');
 });
 
 // ---- logging, editing, deleting -------------------------------------------------

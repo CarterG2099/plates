@@ -906,11 +906,17 @@ function round(n, dp) {
  * an amount you mis-tapped must not quietly pull in a food that has been
  * edited or rescanned since. The one case the snapshot cannot serve is an
  * amount of zero, which leaves no ratio to scale by — then the food is the
- * only basis left, and if it is gone too the macros go with it.
+ * only basis left, and if it is gone too the figures are unknown.
  */
 export function scaleEntry(entry, quantity, food, { fillGaps = false } = {}) {
   const previous = Number(entry.quantity);
-  if (!(previous > 0)) return food ? scaleMacros(food, quantity) : emptyTotals();
+  if (!(previous > 0)) {
+    if (food) return scaleMacros(food, quantity);
+    // Nothing left to scale from. Still nothing at zero; at any other amount
+    // unknown, not 0 kcal, and a figure never recorded stays unrecorded.
+    const zero = !(Number(quantity) > 0);
+    return Object.fromEntries(MACROS.map((m) => [m, zero && entry[m] != null ? 0 : null]));
+  }
 
   const factor = (Number(quantity) || 0) / previous;
   // Only consulted for figures the entry never recorded — see below, and only
@@ -1280,13 +1286,19 @@ export function mealTotals(items) {
  */
 export function scaleMealItem(item, quantity) {
   const q = Math.max(0, Number(quantity) || 0);
-  const previous = Number(item.quantity);
-  const out = { ...item, quantity: round(q, 2) };
+  // At zero there is no ratio left to scale back up by, so a food taken to 0
+  // keeps what it was (`per`) and comes back from that; it used to stay at
+  // 0 kcal whatever amount was typed in after.
+  const from = Number(item.quantity) > 0 ? item : item.per;
+  const previous = Number(from?.quantity);
+  const { per: _, ...rest } = item;
+  const out = { ...rest, quantity: round(q, 2) };
   if (!(previous > 0)) return out;
   for (const m of MACROS) {
-    const v = item[m];
+    const v = from[m];
     out[m] = v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : round(Number(v) * (q / previous), 1);
   }
+  if (q === 0) out.per = { quantity: previous, ...Object.fromEntries(MACROS.map((m) => [m, from[m] ?? null])) };
   return out;
 }
 
@@ -1370,12 +1382,9 @@ function portable(entry) {
     description: entry.description,
     quantity: entry.quantity,
     unit: entry.unit,
-    calories: entry.calories,
-    protein_g: entry.protein_g,
-    carbs_g: entry.carbs_g,
-    fat_g: entry.fat_g,
-    fiber_g: entry.fiber_g,
-    sodium_mg: entry.sodium_mg,
+    // Every figure, not the six Today shows: a copied day printed a label with
+    // no saturated fat, sugars, cholesterol or minerals.
+    ...Object.fromEntries(MACROS.map((m) => [m, entry[m] ?? null])),
     items: entry.items ?? null,
   };
 }
@@ -1663,6 +1672,18 @@ export function mergeRefresh(existing, draft) {
 
     fields[key] = next;
     changes.push({ key, from: before ?? null, to: next });
+  }
+
+  // A new basis (per 100 g became per 30 g serving) makes every old figure the
+  // draft didn't bring wrong by the same factor: saturated fat per 100 g sat
+  // beside fat per serving, more than the fat it's part of. Blank, not wrong.
+  const basisMoved = ['serving_qty', 'serving_unit'].some((k) => k in fields);
+  if (basisMoved) {
+    for (const m of MACROS) {
+      if (m in fields || existing?.[m] == null) continue;
+      fields[m] = null;
+      changes.push({ key: m, from: existing[m], to: null });
+    }
   }
 
   return { changed: changes.length > 0, changes, fields };
