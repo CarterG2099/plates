@@ -18,7 +18,11 @@ const rows = (t) => server.tables.get(t) ?? server.tables.set(t, new Map()).get(
 function from(table) {
   const q = { op: 'select', payload: null };
   const api = {
-    select() { return api; }, gte() { return api; }, order() { return api; }, range() { return api; }, eq() { return api; },
+    select() { return api; }, order() { return api; }, eq() { return api; },
+    gte(_, v) { q.since = v; return api; },
+    // Only the shape sync.js sends: after (stamp, id).
+    or(f) { const [, at, id] = f.match(/^updated_at\.gt\."([^"]+)",and\(updated_at\.eq\."[^"]+",id\.gt\."([^"]+)"\)$/); q.after = { at, id }; return api; },
+    limit(n) { q.limit = n; return api; },
     upsert(r) { q.op = 'upsert'; q.payload = r; return api; },
     then(res, rej) { return Promise.resolve(server.gate).then(() => run(table, q)).then(res, rej); },
   };
@@ -27,7 +31,15 @@ function from(table) {
 
 function run(table, q) {
   if (server.down) return { data: null, error: { message: 'TypeError: Failed to fetch', code: '' } };
-  if (q.op === 'select') return { data: [...rows(table).values()], error: null };
+  if (q.op === 'select') {
+    const page = [...rows(table).values()]
+      .filter((r) => (q.since == null || r.updated_at >= q.since)
+        && (!q.after || r.updated_at > q.after.at || (r.updated_at === q.after.at && r.id > q.after.id)))
+      .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id))
+      .slice(0, q.limit ?? Infinity);
+    server.onPage?.(table, page);
+    return { data: page, error: null };
+  }
   for (const row of q.payload) {
     const refused = server.refuse?.(table, row);
     if (refused) return { data: null, error: refused };   // all or nothing, like one statement
@@ -151,6 +163,42 @@ test('every table the app syncs keeps the newer change on the server', async () 
   const guarded = names(block.match(/foreach t in array array\[([\s\S]*?)\] loop/)[1]);
 
   assert.deepEqual(guarded, pulled);
+});
+
+// ---- pulling in pages ---------------------------------------------------------
+
+test('a row edited while a big pull is under way does not push another out of it', async () => {
+  await local.wipe();
+  server.tables.clear();
+  const stamp = (i) => new Date(Date.UTC(2026, 11, 1) + i * 1000).toISOString();
+  for (let i = 0; i < 1500; i++) {
+    const id = `s${String(i).padStart(4, '0')}`;
+    rows('session_sets').set(id, { id, owner_email: ME, reps: i, updated_at: stamp(i) });
+  }
+  // A tick on the watch lands between the first page and the second.
+  server.onPage = (table, page) => {
+    if (table !== 'session_sets' || page[0]?.id !== 's0000') return;
+    server.onPage = null;
+    rows('session_sets').set('s0000', { ...rows('session_sets').get('s0000'), reps: 99, updated_at: stamp(5000) });
+  };
+
+  await syncOnce();
+  for (let i = 0; i < 1500; i++) {
+    const id = `s${String(i).padStart(4, '0')}`;
+    assert.ok(await local.get('session_sets', id), `${id} was pulled`);
+  }
+  assert.equal((await local.get('session_sets', 's0000')).reps, 99, 'and the edit itself arrived');
+});
+
+test('rows sharing one stamp across a page boundary all arrive', async () => {
+  await local.wipe();
+  server.tables.clear();
+  for (let i = 0; i < 1200; i++) {
+    const id = `f${String(i).padStart(4, '0')}`;
+    rows('foods').set(id, { id, owner_email: ME, name: id, updated_at: '2026-12-01T00:00:00.000Z' });
+  }
+  await syncOnce();
+  assert.equal((await local.all('foods')).length, 1200);
 });
 
 // ---- stopping, for signing out -----------------------------------------------

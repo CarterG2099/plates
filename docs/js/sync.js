@@ -190,15 +190,20 @@ async function pullTable(table) {
   const cursor = await local.getMeta(cursorKey, '1970-01-01T00:00:00.000Z');
 
   let newest = cursor;
-  let from = 0;
+  let last = null;
   let applied = 0;
 
   for (;;) {
-    let query = db(table)
-      .select('*')
-      .gte('updated_at', cursor)
+    // Each page starts after the last row of the one before, by stamp then id.
+    // Paging by position skipped rows: one edited mid-pull moved to the end,
+    // everything behind it shifted back a place, and the row that slid across
+    // the page boundary was never fetched, with the cursor then moving past it.
+    const query = (last
+      ? db(table).select('*').or(`updated_at.gt."${last.updated_at}",and(updated_at.eq."${last.updated_at}",id.gt."${last.id}")`)
+      : db(table).select('*').gte('updated_at', cursor))
       .order('updated_at', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
+      .order('id', { ascending: true })
+      .limit(PAGE_SIZE);
 
     const { data, error } = await query;
     if (error) throw error;
@@ -213,7 +218,7 @@ async function pullTable(table) {
     applied += await local.putManyLocalIfNewer(table, data);
 
     if (data.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
+    last = data.at(-1);
   }
 
   if (newest !== cursor) await local.setMeta(cursorKey, newest);

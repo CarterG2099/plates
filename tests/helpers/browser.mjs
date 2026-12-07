@@ -105,6 +105,8 @@ function stubQuery() {
     gte() { return q; },
     order() { return q; },
     range() { return q; },
+    or() { return q; },
+    limit() { return q; },
     upsert() { return q; },
     eq() { return q; },
     then(resolve) { return Promise.resolve({ data: [], error: null }).then(resolve); },
