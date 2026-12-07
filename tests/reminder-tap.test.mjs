@@ -20,7 +20,7 @@ const swSource = await source('../docs/sw.js');
 const TAKEN = { url: 'https://x.supabase.co/functions/v1/reminder-taken', token: 't'.repeat(40) };
 
 /** Fire one notification click at a fresh copy of sw.js; report what it did. */
-async function click({ data, action = '', open = [], status = 500 }) {
+async function click({ data, action = '', open = [], status = 500, answer = { taken: true } }) {
   const listeners = {};
   const did = { opened: [], focused: [], messages: [], fetched: [] };
   const windows = open.map((url) => ({
@@ -38,7 +38,7 @@ async function click({ data, action = '', open = [], status = 500 }) {
   };
   vm.runInNewContext(swSource, {
     self, URL, console,
-    fetch: async (url) => { did.fetched.push(url); return { ok: status < 300, status }; },
+    fetch: async (url) => { did.fetched.push(url); return { ok: status < 300, status, json: async () => answer }; },
     caches: {},
   });
   let work;
@@ -76,6 +76,17 @@ test('Taken that fails to record opens the reminders, where the button is', asyn
   const did = await click({ data: { url: '/#today', taken: TAKEN }, action: 'taken' });
   assert.deepEqual(did.fetched, [TAKEN.url]);
   assert.deepEqual(did.opened, ['/#reminders']);
+});
+
+test('Taken the server answers OK but marks nothing opens the reminders too, rather than saying nothing', async () => {
+  // The bug: a phone showing an earlier ask sent a code the server no longer
+  // knew; it answered 200 {taken: false}, and the tap looked done but wasn't.
+  const did = await click({
+    data: { url: '/#today', taken: TAKEN }, action: 'taken', status: 200, answer: { taken: false },
+    open: ['https://plates.cartergividen.com/'],
+  });
+  assert.deepEqual(did.opened, ['/#reminders']);
+  assert.deepEqual(did.messages, [], 'no tick to show');
 });
 
 // ---- the app's side -----------------------------------------------------------

@@ -37,9 +37,12 @@ Deno.serve(async (req) => {
 
   // Already-taken rows are left with their first time: a second tap is not a
   // second dose.
+  // Any ask sent that day counts, not only the latest: the phone may be
+  // showing an earlier one. The hash is hex, so it is safe in the filter.
+  const hash = await sha256(token);
   const { data, error } = await db.from("reminder_sends")
     .update({ taken_at: new Date().toISOString() })
-    .eq("token_hash", await sha256(token))
+    .or(`token_hash.eq.${hash},token_hashes.cs.{${hash}}`)
     .is("taken_at", null)
     .select("reminder_id");
   if (error) return json({ error: error.message }, 500);

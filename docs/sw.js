@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v289';
+const CACHE_VERSION = 'plates-v290';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -279,6 +279,10 @@ self.addEventListener('notificationclick', (event) => {
       body: JSON.stringify({ token: taken.token }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(String(r.status));
+      // A 200 that marked nothing (a code it didn't know) is not taken either:
+      // open the app, where the button works, rather than say nothing.
+      const answer = await r.json().catch(() => ({}));
+      if (answer?.taken !== true) throw new Error('not recorded');
       // An open app shows the tick now rather than at its next start.
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) client.postMessage('reminder-taken');

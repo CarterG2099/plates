@@ -288,12 +288,23 @@ test('only eaten food keeps a food reminder quiet, and only that member\'s', asy
 test('a meds push carries a Taken button and the token for it, and keeps only the hash', async () => {
   const src = await source('../supabase/functions/notify-reminders/index.ts');
   assert.match(src, /actions: \[\{ action: "taken", title: checkOff\(r\) \}\], taken: \{ url: takenUrl, token \}/);
-  assert.match(src, /token_hash: token \? await sha256\(token\) : null/);
+  assert.match(src, /const tokenHash = token \? await sha256\(token\) : null;/);
+  assert.match(src, /token_hash: tokenHash,/);
+});
+
+test('every ask sent that day keeps its code, so Taken on an earlier one still counts', async () => {
+  const src = await source('../supabase/functions/notify-reminders/index.ts');
+  assert.match(src, /\.select\("reminder_id, sends, last_sent_at, skipped, taken_at, token_hashes"\)/);
+  assert.match(src, /token_hashes: tokenHash \? \[\.\.\.\(send\?\.token_hashes \?\? \[\]\), tokenHash\] : \(send\?\.token_hashes \?\? \[\]\),/);
+  assert.match(src, /\.update\(\{ sends, last_sent_at, skipped, token_hash, token_hashes,/);
+  const sql = await source('../supabase/schema.sql');
+  assert.match(sql, /alter table plates\.reminder_sends add column if not exists token_hashes text\[\] not null default '\{\}';/);
 });
 
 test('reminder-taken marks only the dose whose token it was given, once', async () => {
   const src = await source('../supabase/functions/reminder-taken/index.ts');
-  assert.match(src, /\.eq\("token_hash", await sha256\(token\)\)/);
+  assert.match(src, /const hash = await sha256\(token\);/);
+  assert.match(src, /\.or\(`token_hash\.eq\.\$\{hash\},token_hashes\.cs\.\{\$\{hash\}\}`\)/);
   assert.match(src, /\.is\("taken_at", null\)/);
   assert.match(src, /if \(token\.length < 32\)/);
 });

@@ -193,10 +193,12 @@ Deno.serve(async (req) => {
 
   const { data: sendRows } = await db
     .from("reminder_sends")
-    .select("reminder_id, sends, last_sent_at, skipped, taken_at")
+    .select("reminder_id, sends, last_sent_at, skipped, taken_at, token_hashes")
     .eq("local_date", today)
     .in("reminder_id", reminders.map((r: Row) => r.id));
-  const sends = new Map<string, Send>((sendRows ?? []).map((s: Send & { reminder_id: string }) => [s.reminder_id, s]));
+  const sends = new Map<string, Send & { token_hashes?: string[] }>(
+    (sendRows ?? []).map((s: Send & { reminder_id: string; token_hashes?: string[] }) => [s.reminder_id, s]),
+  );
 
   const vapid = {
     publicKey: config.vapid_public_key,
@@ -272,9 +274,12 @@ Deno.serve(async (req) => {
       continue;
     }
 
-    // A new token per send, so only the latest notification's button counts;
-    // only its hash is kept. Anything that can be checked off carries one.
+    // A new token per send, and only its hash is kept. Every one sent today
+    // still counts: a phone can be showing an earlier ask when a later one
+    // didn't reach it, and its Taken must not quietly do nothing. Anything that
+    // can be checked off carries one.
     const token = r.kind === "meds" || r.persistent ? crypto.randomUUID() + crypto.randomUUID() : null;
+    const tokenHash = token ? await sha256(token) : null;
     const stamp = now.toISOString();
     const row = {
       reminder_id: r.id,
@@ -284,7 +289,8 @@ Deno.serve(async (req) => {
       first_sent_at: body ? (send?.sends ? undefined : stamp) : null,
       last_sent_at: body ? stamp : null,
       skipped: !body,
-      token_hash: token ? await sha256(token) : null,
+      token_hash: tokenHash,
+      token_hashes: tokenHash ? [...(send?.token_hashes ?? []), tokenHash] : (send?.token_hashes ?? []),
     };
 
     // Claim the send before making it, so two overlapping calls can't both
@@ -299,9 +305,9 @@ Deno.serve(async (req) => {
       ({ data: claimed } = await db.from("reminder_sends")
         .upsert(row, { onConflict: "reminder_id,local_date", ignoreDuplicates: true }).select("reminder_id"));
     } else {
-      const { sends, first_sent_at, last_sent_at, skipped, token_hash } = row;
+      const { sends, first_sent_at, last_sent_at, skipped, token_hash, token_hashes } = row;
       ({ data: claimed } = await db.from("reminder_sends")
-        .update({ sends, last_sent_at, skipped, token_hash, ...(first_sent_at ? { first_sent_at } : {}) })
+        .update({ sends, last_sent_at, skipped, token_hash, token_hashes, ...(first_sent_at ? { first_sent_at } : {}) })
         .eq("reminder_id", r.id).eq("local_date", today).eq("sends", send.sends)
         .select("reminder_id"));
     }

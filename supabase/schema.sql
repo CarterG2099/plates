@@ -1561,3 +1561,8 @@ begin
     execute format('create index if not exists %1$s_sync_idx on plates.%1$I (updated_at)', t);
   end loop;
 end $$;
+
+-- Every Taken code sent for a dose that day (added 2026-12-07). Each ask had a
+-- new code and only the latest was kept, so Taken on a phone still showing an
+-- earlier ask marked nothing, and looked as if it had.
+alter table plates.reminder_sends add column if not exists token_hashes text[] not null default '{}';
