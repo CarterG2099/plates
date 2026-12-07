@@ -3231,10 +3231,10 @@ Alpine.data('logPage', () => ({
    * today's bowl was bigger, not the meal. The row's + still logs it as saved
    * in one tap.
    */
-  async logMeal() {
+  async logMeal(planned = false) {
     const meal = this.meal;
     this.closeMeal();
-    await this.logCombo(meal);
+    await this.logCombo(meal, 1, planned);
   },
 
   async saveMeal() {
@@ -3255,12 +3255,12 @@ Alpine.data('logPage', () => ({
   },
 
   /** One entry for the whole meal, `portion` of it; see food.logCombo. */
-  async logCombo(combo, portion = 1) {
+  async logCombo(combo, portion = 1, planned = false) {
     await food.logCombo({
-      combo, foodsById: this.foodsById, ownerEmail: this.email, date: this.date, portion,
+      combo, foodsById: this.foodsById, ownerEmail: this.email, date: this.date, portion, planned,
     });
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`Logged ${combo.name}`);
+    Alpine.store('ui').flash(`${planned ? 'Planned' : 'Logged'} ${combo.name}`);
   },
 
   // ---- a meal's amount sheet ------------------------------------------------
@@ -3322,13 +3322,14 @@ Alpine.data('logPage', () => ({
   get mealSheetShare() { return food.calorieShare(this.mealSheetEntry ?? {}); },
   get mealSheetHighProtein() { return this.mealSheetEntry ? food.isHighProtein(this.mealSheetEntry) : false; },
 
-  async logMealSheet() {
+  /** @param planned  true adds it to the day's plan instead of the day, as a food's Plan it does. */
+  async logMealSheet(planned = false) {
     const entry = this.mealSheetEntry;
     if (!(entry.quantity > 0) || !entry.items.length) return;
     this.closeMealSheet();
-    await food.logMeal({ description: entry.description, quantity: entry.quantity, items: entry.items, ownerEmail: this.email, date: this.date });
+    await food.logMeal({ description: entry.description, quantity: entry.quantity, items: entry.items, ownerEmail: this.email, date: this.date, planned });
     await Alpine.store('data').refresh();
-    Alpine.store('ui').flash(`Logged ${entry.description}`);
+    Alpine.store('ui').flash(`${planned ? 'Planned' : 'Logged'} ${entry.description}`);
   },
 
   editMealFromSheet() {

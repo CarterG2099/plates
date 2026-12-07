@@ -984,6 +984,9 @@
                       :disabled="!(mealSheetPortion &gt; 0) || !mealSheetItems.length">
                 Log <span x-text="Math.round(mealSheetEntry?.calories ?? 0)"></span> kcal
               </button>
+              <!-- As a food's sheet: on Today, not counted until its ✓ there. -->
+              <button class="btn btn-block" @click="logMealSheet(true)"
+                      :disabled="!(mealSheetPortion &gt; 0) || !mealSheetItems.length">Plan it</button>
               <button class="btn btn-ghost btn-block" @click="editMealFromSheet()">Edit meal</button>
 
               <!-- The same label a food's amount sheet shows, for the meal as it stands. -->
@@ -1272,6 +1275,8 @@
                    unless Save meal below is tapped too. -->
               <button class="btn btn-primary btn-block" x-show="meal.id && meal.items.length"
                       @click="logMeal()">Log meal</button>
+              <button class="btn btn-block" x-show="meal.id && meal.items.length"
+                      @click="logMeal(true)">Plan it</button>
 
               <!-- Always open. Adding ingredients is what this sheet is for, so
                    hiding the search behind a button was a step for its own sake. -->

@@ -336,3 +336,57 @@ test('a logged meal\'s edit sheet shows the label for its total too', async () =
   assert.equal(today.editLabel.hasAny, true);
   assert.equal(today.editLabel.calories, 250);
 });
+
+// ---- planning a meal, as a food can be planned --------------------------------------
+
+test('Plan it on a meal\'s sheet plans that portion: on Today\'s plan, not in the day, until it is eaten', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  p.openMealSheet(meal);
+  p.mealSheet.amount = 2;
+  await p.logMealSheet(true);
+  assert.equal(p.mealSheet, null);
+  assert.equal(Alpine.store('ui').toast, 'Planned Breakfast');
+  const [entry] = (await local.all('food_log')).filter((r) => !r.deleted_at);
+  assert.deepEqual([entry.description, entry.quantity, entry.calories, entry.is_planned], ['Breakfast', 2, 500, true]);
+  assert.deepEqual(entry.items.map((i) => [i.name, i.quantity]), [['Oats', 2], ['Milk', 2]], 'its foods kept, as a logged meal\'s are');
+
+  const log = await local.all('food_log');
+  const today = new Date();
+  assert.deepEqual(food.entriesForDay(log, ME, today), [], 'not counted as eaten');
+  assert.deepEqual(food.plannedForDay(log, ME, today).map((e) => e.id), [entry.id], 'but on the day\'s plan');
+
+  const eaten = await food.confirmPlanned(entry);
+  assert.equal(eaten.is_planned, false);
+  assert.equal(eaten.calories, 500, 'eaten as planned');
+});
+
+test('Plan it in the meal builder plans the meal with the portions as adjusted there', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  p.editMeal(meal);
+  p.stepIngredient(0, 1);   // oats 1 → 1.5
+  await p.logMeal(true);
+  assert.equal(p.meal, null);
+  const [entry] = (await local.all('food_log')).filter((r) => !r.deleted_at);
+  assert.deepEqual([entry.description, entry.calories, entry.is_planned], ['Breakfast', 325, true]);
+  assert.equal(Alpine.store('ui').toast, 'Planned Breakfast');
+});
+
+test('Log on a meal still logs it as eaten, and the row\'s + still logs in one tap', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  await p.logCombo(meal);
+  p.openMealSheet(meal);
+  await p.logMealSheet();
+  const rows = (await local.all('food_log')).filter((r) => !r.deleted_at);
+  assert.deepEqual(rows.map((r) => r.is_planned), [false, false]);
+});
+
+test('a meal\'s sheet and its builder both offer Plan it, under Log', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const sheet = html.slice(html.indexOf('@click="logMealSheet()"'));
+  assert.match(sheet.slice(0, 600), /@click="logMealSheet\(true\)"[\s\S]*?>Plan it<\/button>/);
+  const builder = html.slice(html.indexOf('<!-- Meal builder'), html.indexOf('<!-- Meal estimate'));
+  assert.match(builder, /@click="logMeal\(\)">Log meal<\/button>\s*<button class="btn btn-block" x-show="meal\.id && meal\.items\.length"\s*@click="logMeal\(true\)">Plan it<\/button>/);
+});
