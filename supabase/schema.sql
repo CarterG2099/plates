@@ -1501,3 +1501,10 @@ alter table plates.ingredient_measures add constraint ingredient_measures_unit_c
 -- the meal's totals; `items` keeps each food at its share, snapshotted like any
 -- entry, so the entry can show them and change them for that log only.
 alter table plates.food_log add column if not exists items jsonb;
+
+-- A food made from a recipe (added 2026-12-07). recipeToDraft has always said
+-- source 'recipe', which the check above didn't allow, so the first recipe
+-- logged was refused on upload and held up every write queued behind it.
+alter table plates.foods drop constraint if exists foods_source_check;
+alter table plates.foods add constraint foods_source_check
+  check (source in ('off','usda','fatsecret','manual','label_photo','recipe'));

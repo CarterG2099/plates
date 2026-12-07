@@ -383,3 +383,13 @@ test('the Plan tab shows the kept recipes, then the network\'s, mine first', asy
     backend.restore();
   }
 });
+
+test('the source a recipe food carries is one plates.foods accepts, or it never uploads', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sql = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  // The last word on the check: a later alter replaces the create table's.
+  const checks = [...sql.matchAll(/foods_source_check\s+check \(source in \(([^)]*)\)\)/g)];
+  assert.ok(checks.length, 'the schema names the check');
+  const allowed = checks.at(-1)[1].split(',').map((s) => s.trim().replace(/'/g, ''));
+  assert.ok(allowed.includes(recipes.recipeToDraft(BREAD).source), `${recipes.recipeToDraft(BREAD).source} not in ${allowed}`);
+});
