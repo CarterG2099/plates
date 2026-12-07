@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v306';
+const CACHE_VERSION = 'plates-v307';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -89,6 +89,10 @@ const SHELL = [
  */
 const VENDOR = [
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.107.0/dist/umd/supabase.js',
+  // The barcode reader on phones without a built-in one (iPhone). Fetched when
+  // the scanner first opened, it wasn't there offline, which is when a store
+  // aisle needs it. About 100 KB, once per version. Same URL as scanner.js.
+  'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js',
 ];
 
 /** Hosts that must always talk to the network, never the cache. */
@@ -97,7 +101,9 @@ const NEVER_CACHE = ['supabase.co', 'openfoodfacts.org', 'nal.usda.gov'];
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_VERSION);
-    await cache.addAll(SHELL);
+    // Straight from the server: the browser's own cache keeps each file up to
+    // ten minutes, and a new version filled from it mixed old files with new.
+    await cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })));
 
     for (const url of VENDOR) {
       try {

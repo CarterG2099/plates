@@ -11,7 +11,8 @@
  *
  * Native BarcodeDetector is used where it exists (Chromium). Everywhere else a
  * ZXing build is fetched on demand — the pure-JS port, not the WASM one, so the
- * page never needs 'wasm-unsafe-eval' in its CSP.
+ * page never needs 'wasm-unsafe-eval' in its CSP. The service worker saves it
+ * at install (sw.js VENDOR), so it loads offline too.
  */
 
 const ZXING_URL = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
@@ -528,7 +529,7 @@ let zxingPromise = null;
 function loadZXing() {
   if (window.ZXing) return Promise.resolve(window.ZXing);
 
-  // Fetched on demand so Chromium users never pay for a library they don't use.
+  // Loaded only when needed, so Chromium never parses a library it doesn't use.
   zxingPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = ZXING_URL;
