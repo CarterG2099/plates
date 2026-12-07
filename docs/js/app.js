@@ -1655,6 +1655,19 @@ const STATUS_TEXT = {
 };
 
 /** The four average tiles (Today's week, Stats' goals) from food.completedAverages. */
+/**
+ * A save that runs once at a time. Its sheet closes only after the write, so a
+ * second tap before then used to log the food, or copy the whole day, twice.
+ */
+function once(fn) {
+  let going = false;
+  return async function (...args) {
+    if (going) return;
+    going = true;
+    try { return await fn.apply(this, args); } finally { going = false; }
+  };
+}
+
 function averageTiles(avg) {
   return [['calories', 'Calories'], ['protein_g', 'Protein'], ['carbs_g', 'Carbs'], ['fat_g', 'Fat']]
     .map(([key, label]) => ({
@@ -2229,7 +2242,7 @@ Alpine.data('todayPage', () => ({
   get templates() { return this.data.templates; },
 
   /** Cook once, eat for the next N days. */
-  async copyForward() {
+  copyForward: once(async function () {
     const targets = Array.from({ length: this.copyCount }, (_, i) => food.addDays(this.date, i + 1));
     const rows = await food.copyDay({
       log: this.data.log,
@@ -2241,7 +2254,7 @@ Alpine.data('todayPage', () => ({
     this.closePrep();
     await Alpine.store('data').refresh();
     Alpine.store('ui').flash(`Copied ${rows.length} entries to ${this.copyCount} days`);
-  },
+  }),
 
   async saveAsTemplate() {
     const name = this.templateName.trim();
@@ -2259,7 +2272,7 @@ Alpine.data('todayPage', () => ({
     Alpine.store('ui').flash(`Saved “${name}”`);
   },
 
-  async applyTemplate(template) {
+  applyTemplate: once(async function (template) {
     const rows = await food.applyDayTemplate({
       template,
       ownerEmail: this.email,
@@ -2269,7 +2282,7 @@ Alpine.data('todayPage', () => ({
     this.closePrep();
     await Alpine.store('data').refresh();
     Alpine.store('ui').flash(`Added ${rows.length} entries`);
-  },
+  }),
 
   async removeTemplate(template) {
     await food.deleteTemplate(template.id);
@@ -2664,7 +2677,7 @@ Alpine.data('logPage', () => ({
   get sheetHighProtein() { return food.isHighProtein(this.sheetMacros); },
 
   /** @param planned  true adds it to the day's plan instead of the day. */
-  async confirmSheet(planned = false) {
+  confirmSheet: once(async function (planned = false) {
     const { pending, unit } = this.sheet;
     const quantity = this.sheetQuantity;
 
@@ -2677,7 +2690,7 @@ Alpine.data('logPage', () => ({
     if (pending) { this.draft = null; this.term = ''; }
     await Alpine.store('data').refresh();
     Alpine.store('ui').flash(planned ? 'Planned' : 'Logged');
-  },
+  }),
 
   /**
    * Take a food out of your list.
