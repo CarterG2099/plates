@@ -554,12 +554,13 @@ test('a plain name is the plain food, not another one named after it', () => {
   assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, soft-type')], 'chocolate chips', 8), [], 'cookies are not chips');
   assert.deepEqual(r.rankIngredients([sr('Waffles, chocolate chip, frozen, ready-to-heat')], 'chocolate chips', 8), [], 'nor waffles');
   assert.deepEqual(r.rankIngredients([sr('Ice creams, BREYERS, All Natural Light Mint Chocolate Chip')], 'chocolate chips', 8), [], 'nor ice cream');
-  assert.equal(top('greek yogurt', ['Yogurt, Greek, Blueberry, CHOBANI', 'Yogurt, Greek, 2% fat, apricot, CHOBANI',
-    'Yogurt, Greek, fruit, whole milk', 'Yogurt, Greek, plain, whole milk']), 'Yogurt, Greek, plain, whole milk', 'a flavour is not the plain food');
-  assert.equal(top('blueberry greek yogurt', ['Yogurt, Greek, plain, whole milk', 'Yogurt, Greek, Blueberry, CHOBANI']),
-    'Yogurt, Greek, Blueberry, CHOBANI', 'unless it was asked for');
-  assert.equal(top('full fat cold greek yogurt', ['Yogurt, Greek, 2% fat, plain, CHOBANI', 'Yogurt, Greek, plain, lowfat',
-    'Yogurt, Greek, plain, whole milk']), 'Yogurt, Greek, plain, whole milk', 'full fat is whole milk, not 2% fat');
+  const greek = ['Yogurt, Greek, Blueberry, CHOBANI', 'Yogurt, Greek, 2% fat, apricot, CHOBANI', 'Yogurt, Greek, fruit, whole milk',
+    'Yogurt, Greek, plain, whole milk', 'Yogurt, Greek, plain, lowfat', 'Yogurt, Greek, plain, nonfat'];
+  assert.equal(top('greek yogurt', greek), 'Yogurt, Greek, plain, nonfat', 'the household\'s Greek yogurt is plain nonfat, not a flavour');
+  assert.equal(top('plain greek yogurt', greek), 'Yogurt, Greek, plain, nonfat');
+  assert.equal(top('blueberry greek yogurt', greek), 'Yogurt, Greek, Blueberry, CHOBANI', 'unless a flavour was asked for');
+  assert.equal(top('full fat cold greek yogurt', [...greek, 'Yogurt, Greek, 2% fat, plain, CHOBANI']),
+    'Yogurt, Greek, plain, whole milk', 'or full fat, which is whole milk, not 2% fat');
   assert.equal(top('butter', ['Butter, Clarified butter (ghee)', 'Butter, salted']), 'Butter, salted', 'butter is not ghee');
 });
 

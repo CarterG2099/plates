@@ -418,6 +418,9 @@ const EXACT: Record<string, string> = {
   milk: "milk whole",
   bacon: "pork cured bacon",
   vanilla: "vanilla extract",
+  // The household buys plain nonfat; full fat still says so and gets whole milk.
+  "greek yogurt": "yogurt greek plain nonfat",
+  "plain greek yogurt": "yogurt greek plain nonfat",
 };
 
 /** Marks of a dish made from the food, or a stand-in for it, rather than the food itself. */
