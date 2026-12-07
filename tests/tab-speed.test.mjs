@@ -43,7 +43,19 @@ async function statsPage() {
     }
   }
   await Alpine.store('data').refresh();
-  return Alpine.reactive(components.statsPage());
+  return asAlpineReadsIt(Alpine.reactive(components.statsPage()));
+}
+
+/**
+ * The page as the screen reads it: through a new wrapper on every read, the
+ * way Alpine evaluates each expression. A cache keyed on the wrapper passed a
+ * test reading one fixed object and never hit once in the real app.
+ */
+function asAlpineReadsIt(page) {
+  return new Proxy({}, {
+    get: (_, key) => Alpine.mergeProxies([page])[key],
+    set: (_, key, value) => { Alpine.mergeProxies([page])[key] = value; return true; },
+  });
 }
 
 const FOOD = ['days', 'weight', 'weightYear', 'weightSummary', 'completeDays', 'calorieSummary', 'protein',

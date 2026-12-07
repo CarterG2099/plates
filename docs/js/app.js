@@ -742,8 +742,6 @@ function snapshotAll() {
   return raw;
 }
 
-const memos = new WeakMap();
-
 /**
  * A figure worked out once and kept until something it's made from changes.
  *
@@ -758,9 +756,10 @@ const memos = new WeakMap();
  * Reading them here is also what keeps the page re-rendering when they move.
  */
 function memo(page, name, deps, compute) {
-  const owner = Alpine.raw(page);
-  let kept = memos.get(owner);
-  if (!kept) memos.set(owner, (kept = new Map()));
+  // Kept on the component, in a Map it declares as `figures`. Not keyed on
+  // `this`: Alpine hands every read a new wrapper around the component, so
+  // nothing keyed on it is ever found again.
+  const kept = Alpine.raw(page.figures);
   const hit = kept.get(name);
   if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => Object.is(d, deps[i]))) return hit.value;
   const value = compute();
@@ -6446,6 +6445,7 @@ let chatIdentity = null;
 const chatPairs = new Map();
 
 Alpine.data('statsPage', () => ({
+  figures: new Map(),   // see memo()
   weighing: false,
   newWeight: '',
   /**
