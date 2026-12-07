@@ -179,25 +179,28 @@ test('nothing is reported when every word landed', () => {
 
 test('a branded label serving in grams becomes one serving', () => {
   const serving = r.servingOf({ servingSize: 55, servingSizeUnit: 'g', householdServingFullText: '2/3 cup' });
-  assert.deepEqual(serving, { grams: 55, label: '2/3 cup' });
+  assert.deepEqual(serving, { grams: 55, label: '2/3 cup', unit: 'g' });
 });
 
 test('a serving with no household text falls back to the measurement', () => {
   assert.equal(r.servingOf({ servingSize: 30, servingSizeUnit: 'ml' }).label, '30 ml');
+  assert.equal(r.servingOf({ servingSize: 30, servingSizeUnit: 'ml' }).unit, 'ml', 'a volume, not a weight');
 });
 
 test('USDA label-database unit codes scale like their plain words', () => {
   // Branded records carry GRM/MLT/ONZ as often as g/ml — Crunchmaster crackers
   // arrived as 30 GRM, were refused, and landed in the form at 400 kcal/100g.
   assert.deepEqual(r.servingOf({ servingSize: 30, servingSizeUnit: 'GRM' }),
-    { grams: 30, label: '30 g' });
+    { grams: 30, label: '30 g', unit: 'g' });
   assert.equal(r.servingOf({ servingSize: 240, servingSizeUnit: 'MLT' }).grams, 240);
+  assert.equal(r.servingOf({ servingSize: 240, servingSizeUnit: 'MLT' }).unit, 'ml');
+  assert.equal(r.servingOf({ servingSize: 2, servingSizeUnit: 'ONZ' }).unit, 'g', 'ounces are a weight');
   assert.equal(r.servingOf({ servingSize: 2, servingSizeUnit: 'ONZ' }).grams, 2 * 28.3495);
 });
 
 test('a serving hiding in the household text is recovered', () => {
   const serving = r.servingOf({ householdServingFullText: '15 crackers (30 g)' });
-  assert.deepEqual(serving, { grams: 30, label: '15 crackers (30 g)' });
+  assert.deepEqual(serving, { grams: 30, label: '15 crackers (30 g)', unit: 'g' });
   assert.equal(r.servingOf({ householdServingFullText: '1 oz' }).grams, 28.3495);
   assert.equal(r.servingOf({ householdServingFullText: '2 crackers' }), null,
     'a count with no mass still cannot be scaled');
@@ -211,7 +214,7 @@ test('a serving in a unit that cannot be scaled is refused', () => {
 
 test('a household measure supplies the serving for SR and Foundation rows', () => {
   const serving = r.servingOf({ foodMeasures: [{ gramWeight: 74, disseminationText: '1 fruit' }] });
-  assert.deepEqual(serving, { grams: 74, label: '1 fruit' });
+  assert.deepEqual(serving, { grams: 74, label: '1 fruit', unit: 'g' });
 });
 
 test('the first usable household measure wins', () => {
@@ -240,6 +243,12 @@ test('a food with a serving is stored as one serving, scaled from per-100g', () 
   assert.equal(draft.serving_unit, 'serving');
   assert.equal(draft.basis, '1 fruit');
   assert.equal(draft.calories, 43.7);   // 59 × 0.74
+  // The basis text has nowhere to live in plates.foods: the weight does.
+  assert.deepEqual([draft.serving_size, draft.serving_size_unit], [74, 'g']);
+  const drink = r.toDraft({ description: 'Milk, 2%', foodNutrients: nutrients, servingSize: 240, servingSizeUnit: 'MLT' }).draft;
+  assert.deepEqual([drink.serving_size, drink.serving_size_unit], [240, 'ml']);
+  const ounce = r.toDraft({ description: 'Chicken breast', foodNutrients: nutrients, servingSize: 4, servingSizeUnit: 'ONZ' }).draft;
+  assert.deepEqual([ounce.serving_size, ounce.serving_size_unit], [113.4, 'g']);
 });
 
 test('a food with no serving stays per 100 g and says so', () => {
@@ -248,6 +257,7 @@ test('a food with no serving stays per 100 g and says so', () => {
   assert.equal(draft.serving_unit, 'g');
   assert.equal(draft.basis, 'per 100 g');
   assert.equal(draft.calories, 59);
+  assert.deepEqual([draft.serving_size, draft.serving_size_unit], [null, null], 'already in grams');
 });
 
 test('kilojoules are converted when kcal is absent', () => {

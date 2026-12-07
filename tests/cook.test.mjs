@@ -425,30 +425,31 @@ const TUB = { id: 'f-tub', name: 'Greek Plain Nonfat Yogurt', brand: 'Great Valu
   serving_size: 170, serving_size_unit: 'g', calories: 100, protein_g: 17, carbs_g: 7, fat_g: 0, fiber_g: 0 };
 const GREEK = { ...chili(0), ingredient_items: [{ qty: 200, unit: 'g', name: 'greek yogurt' }] };
 const GENERIC_GREEK = [{ ingredient_key: 'greek yogurt', usda_name: 'Yogurt, Greek, plain, nonfat', per100: per(61, 10.3), updated_at: '2026-12-01' }];
-const TUB_100 = cook.per100OfFood(TUB);
+const TUB_100 = cook.per100OfFood(TUB).per100;
+const TUB_PRODUCT = { food_id: 'f-tub', name: 'Great Value Greek Plain Nonfat Yogurt', basis: 'g', per100: TUB_100 };
 
-test('one of your foods is its figures per 100 g, from whatever says what it weighs', () => {
-  assert.deepEqual([TUB_100.calories, TUB_100.protein_g, TUB_100.fat_g, TUB_100.sugars_g], [58.82, 10, 0, null],
+test('one of your foods is its figures per 100 g, or per 100 ml, from whatever says how much a serving is', () => {
+  const tub = cook.per100OfFood(TUB);
+  assert.equal(tub.basis, 'g');
+  assert.deepEqual([tub.per100.calories, tub.per100.protein_g, tub.per100.fat_g, tub.per100.sugars_g], [58.82, 10, 0, null],
     'a 170 g serving; a figure the label never gave stays unknown');
-  assert.equal(cook.per100OfFood({ serving_qty: 30, serving_unit: 'g', calories: 120 }).calories, 400, 'logged in grams');
-  assert.equal(cook.per100OfFood({ serving_qty: 2, serving_unit: 'serving', serving_size: 1, serving_size_unit: 'oz', calories: 56.7 }).calories, 100,
+  assert.equal(cook.per100OfFood({ serving_qty: 30, serving_unit: 'g', calories: 120 }).per100.calories, 400, 'logged in grams');
+  assert.equal(cook.per100OfFood({ serving_qty: 2, serving_unit: 'serving', serving_size: 1, serving_size_unit: 'oz', calories: 56.7 }).per100.calories, 100,
     'two servings of an ounce');
-  assert.equal(cook.per100OfFood({ serving_qty: 1, serving_unit: 'serving', serving_size: 240, serving_size_unit: 'ml', calories: 90 }), null,
-    'a volume is not a weight');
-  assert.equal(cook.per100OfFood({ serving_qty: 1, serving_unit: 'serving', calories: 90 }), null, 'nothing says what it weighs');
+  assert.deepEqual(cook.per100OfFood({ serving_qty: 1, serving_unit: 'serving', serving_size: 240, serving_size_unit: 'ml', calories: 120 }),
+    { basis: 'ml', per100: { ...Object.fromEntries(Object.keys(TUB_100).map((k) => [k, null])), calories: 50 } }, 'a cup of milk, per 100 ml');
+  assert.equal(cook.per100OfFood({ serving_qty: 250, serving_unit: 'ml', calories: 100 }).basis, 'ml', 'logged in millilitres');
+  assert.equal(cook.per100OfFood({ serving_qty: 1, serving_unit: 'slice', serving_size: 28, serving_size_unit: 'g', calories: 70 }).per100.calories, 250,
+    'any serving that records its weight');
+  assert.equal(cook.per100OfFood({ serving_qty: 1, serving_unit: 'serving', calories: 90 }), null, 'nothing says how much it is');
   assert.equal(cook.per100OfFood({ ...TUB, calories: null }), null);
 
   assert.equal(cook.productName(TUB), 'Great Value Greek Plain Nonfat Yogurt');
   assert.equal(cook.productName({ name: 'Great Value Butter', brand: 'Great Value' }), 'Great Value Butter', 'the brand once');
-  const foods = [TUB, { id: 'f-home', name: 'Greek yogurt, homemade', serving_qty: 1, serving_unit: 'serving', calories: 100 },
-    { id: 'f-old', name: 'Greek yogurt', serving_qty: 100, serving_unit: 'g', calories: 97, deleted_at: '2026-12-01' },
-    { id: 'f-skyr', name: 'Skyr', serving_qty: 100, serving_unit: 'g', calories: 63 }];
-  assert.deepEqual(cook.productChoices(foods, 'Greek yogurts').map((f) => f.id), ['f-tub'], 'only one that says its weight, and not removed');
-  assert.deepEqual(cook.productChoices(foods, '').map((f) => f.id), ['f-tub', 'f-skyr'], 'nothing searched is every one, by name');
 });
 
 test('a product you used counts in place of the generic match, however much went in', () => {
-  const product = { food_id: 'f-tub', name: 'Great Value Greek Plain Nonfat Yogurt', per100: TUB_100 };
+  const product = TUB_PRODUCT;
   const as = (fields) => cook.changesOf(cook.linesOf(GREEK, 1, { lines: [{ i: 0, ...fields }] }), [], GENERIC_GREEK);
 
   const same = as({ product });
@@ -466,30 +467,60 @@ test('a product you used counts in place of the generic match, however much went
   assert.deepEqual([unknown.changes[0].waiting, unknown.needNutrition], ['nutrition', ['greek yogurt']],
     'what it replaces has to be known first');
 
-  const remembered = [{ ingredient_key: 'greek yogurt', food_id: 'f-tub', name: product.name, per100: TUB_100, updated_at: '2026-12-07' }];
+  const remembered = [{ ingredient_key: 'greek yogurt', ...product, updated_at: '2026-12-07' }];
   const extra = cook.changesOf([], [{ id: 'x', name: 'Greek yogurt', qty: 100, unit: 'g' }], [], [], remembered);
   assert.deepEqual(extra.changes.map((c) => [c.kind, c.calories, c.match, c.waiting]), [['added', 59, product.name, null]],
     'an added one is the household\'s product, with nothing to look up');
 });
 
+test('a product measured by volume goes in by what a cup of the ingredient weighs', () => {
+  const KEFIR = { ...chili(0), ingredient_items: [{ qty: 200, unit: 'g', name: 'kefir' }] };
+  const generic = [{ ingredient_key: 'kefir', usda_name: 'Kefir, lowfat, plain', per100: per(41, 3.8), updated_at: '2026-12-01' }];
+  const product = { food_id: 'f-kefir', name: 'Lifeway Plain Kefir', basis: 'ml', per100: per(54.17, 4.58) };
+  const lines = cook.linesOf(KEFIR, 1, { lines: [{ i: 0, product }] });
+
+  const unweighed = cook.changesOf(lines, [], generic);
+  assert.deepEqual(unweighed.changes.map((c) => c.waiting), ['weight']);
+  assert.deepEqual(unweighed.needWeights, [{ key: 'kefir', name: 'kefir', unit: 'cup' }], 'asked like any other weight');
+  assert.equal(unweighed.adjust.calories, 0);
+
+  // A cup weighs 243 g, so 100 ml is 102.7 g: 200 g of it is 194.7 ml.
+  const r = cook.changesOf(lines, [], generic, [{ ingredient_key: 'kefir', unit: 'cup', grams: 243, updated_at: '2026-12-01' }]);
+  assert.deepEqual(r.changes.map((c) => [c.kind, c.grams, c.calories]), [['product', 0, Math.round(200 * 0.5417 / (243 / 236.588) - 82)]]);
+  assert.deepEqual(r.needWeights, []);
+  // Milk's cup is one the app already knows.
+  const milk = { ...chili(0), ingredient_items: [{ qty: 200, unit: 'g', name: 'milk' }] };
+  const known = cook.changesOf(cook.linesOf(milk, 1, { lines: [{ i: 0, product }] }), [],
+    [{ ingredient_key: 'milk', usda_name: 'Milk, whole', per100: per(61), updated_at: '2026-12-01' }]);
+  assert.equal(known.changes[0].calories, Math.round(200 * 0.5417 / (244 / 236.588) - 122));
+});
+
 test('the household\'s last pick is taken for a line, unless this cook set its own', () => {
   const remembered = [
     { ingredient_key: 'greek yogurt', food_id: 'f-old', name: 'Old tub', per100: per(70), updated_at: '2026-12-01' },
-    { ingredient_key: 'greek yogurt', food_id: 'f-tub', name: 'Great Value Greek Plain Nonfat Yogurt', per100: TUB_100, updated_at: '2026-12-07' },
+    { ingredient_key: 'greek yogurt', ...TUB_PRODUCT, updated_at: '2026-12-07' },
   ];
-  assert.deepEqual(cook.linesOf(GREEK, 1, { lines: [] }, remembered)[0].product,
-    { food_id: 'f-tub', name: 'Great Value Greek Plain Nonfat Yogurt', per100: TUB_100 });
+  assert.deepEqual(cook.linesOf(GREEK, 1, { lines: [] }, remembered)[0].product, TUB_PRODUCT);
+  assert.equal(cook.linesOf(GREEK, 1, { lines: [] }, remembered.slice(0, 1))[0].product.basis, 'g', 'an older pick is by weight');
   assert.equal(cook.linesOf(GREEK, 1, { lines: [{ i: 0, product: null }] }, remembered)[0].product, null, 'generic this time');
   assert.equal(cook.linesOf(GREEK, 1, { lines: [] })[0].product, null, 'none picked, the generic match');
   assert.deepEqual(cook.changesOf(cook.linesOf(GREEK, 1, { lines: [] }), [], GENERIC_GREEK).changes, [], 'and costs nothing');
 });
 
-test('picking the product you used: from your foods, kept for both of you, and back to generic', withLookups(
-  (name, body) => ({ results: body.query === 'greek yogurt' ? [{ fdc_id: '7', name: 'Yogurt, Greek, plain, nonfat', per100: per(61, 10.3) }] : [] }),
+const logger = () => Alpine.reactive(components.logPage());
+const GENERIC = {
+  'greek yogurt': [{ fdc_id: '7', name: 'Yogurt, Greek, plain, nonfat', per100: per(61, 10.3) }],
+  'chicken breast': [{ fdc_id: '8', name: 'Chicken, breast, raw', per100: per(120, 22.5) }],
+};
+
+test('the product you used is chosen in the food logger: a food of yours comes back to the batch, not into the log', withLookups(
+  (name, body) => ({ results: GENERIC[body.query] ?? [] }),
   async () => {
     await local.save('foods', TUB, ME);
-    await local.save('foods', { id: 'f-home', name: 'Greek yogurt, homemade', serving_qty: 1, serving_unit: 'serving', calories: 100 }, ME);
     await Alpine.store('data').refreshCore();
+    const logged = (await local.all('food_log')).length;
+    const ui = Alpine.store('ui');
+    const wasOpen = ui.logOpen;
     const recipe = { ...GREEK, id: 107, title: 'Protein whipped cream 107' };
     const page = planPage(recipe);
     page.openWeigh();
@@ -497,28 +528,35 @@ test('picking the product you used: from your foods, kept for both of you, and b
     assert.equal(page.cookLines[0].product, null);
 
     page.editCookLine(page.cookLines[0]);
-    page.openUsed(page.cookLines[0]);
+    const picking = page.openUsed(page.cookLines[0]);
     assert.equal(page.weighing.edit, null);
-    assert.equal(page.weighing.product.term, 'greek yogurt', 'searching your foods for the line');
-    assert.deepEqual(page.usedRows.map((f) => page.usedLabel(f)), ['Great Value Greek Plain Nonfat Yogurt'],
-      'only a food that says what it weighs');
-    assert.equal(page.usedHint(page.usedRows[0]), '59 kcal, 10 g protein per 100 g');
+    assert.deepEqual([ui.choosing.prompt, ui.logOpen], ['Which greek yogurt did you use?', true], 'the logger, asking');
 
-    await page.pickUsed(page.usedRows[0]);
-    assert.equal(page.weighing.product, null);
+    const log = logger();
+    log.term = 'greek';
+    log.openSheet(await local.get('foods', 'f-tub'));
+    await picking;
+    assert.equal(log.sheet, null, 'no amount to log');
+    assert.equal(log.term, '', 'the search is left clear');
+    assert.deepEqual([ui.choosing, ui.logOpen], [null, wasOpen], 'and it closes again');
+    assert.equal((await local.all('food_log')).length, logged, 'nothing was logged');
+
     assert.equal(page.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt');
     assert.equal(page.cookLines[0].done, true, 'picking it ticks it off');
     assert.equal(page.cookTag(page.cookLines[0]), 'Great Value Greek Plain Nonfat Yogurt');
     assert.equal(page.changeLine(page.cookChanges.changes[0]), '-4 kcal · Great Value Greek Plain Nonfat Yogurt',
       'the generic match was looked up to take it out');
     const kept = (await local.all('ingredient_products')).filter((r) => r.ingredient_key === 'greek yogurt');
-    assert.deepEqual(kept.map((r) => [r.food_id, r.name, r.owner_email]), [['f-tub', 'Great Value Greek Plain Nonfat Yogurt', ME]]);
+    assert.deepEqual(kept.map((r) => [r.food_id, r.name, r.basis, r.owner_email]), [['f-tub', 'Great Value Greek Plain Nonfat Yogurt', 'g', ME]]);
 
-    // Tapping its change opens the same picker, not USDA's.
-    await page.openMatch(page.cookChanges.changes[0]);
+    // Tapping its change asks the logger again, not USDA.
+    const again = page.openMatch(page.cookChanges.changes[0]);
     assert.equal(page.weighing.matching, null);
-    assert.equal(page.weighing.product.i, 0);
-    page.weighing.product = null;
+    assert.ok(ui.choosing);
+    ui.closeLog();
+    await again;
+    assert.equal(ui.choosing, null, 'backing out of the logger is no choice');
+    assert.equal(page.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt', 'and changes nothing');
 
     const next = { ...GREEK, id: 108, title: 'Tzatziki 108' };
     const other = planPage(next);
@@ -526,14 +564,57 @@ test('picking the product you used: from your foods, kept for both of you, and b
     other.pickWeighRecipe(next);
     assert.equal(other.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt', 'the next batch takes it again');
 
-    other.openUsed(other.cookLines[0]);
-    assert.equal(other.weighing.product.generic, 'Yogurt, Greek, plain, nonfat');
-    await other.useGeneric();
+    await other.useGeneric(other.cookLines[0]);
     assert.equal(other.cookLines[0].product, null);
     assert.deepEqual(other.cookChanges.changes, []);
     assert.deepEqual((await local.all('ingredient_products')).filter((r) => r.ingredient_key === 'greek yogurt'), [],
       'and it is forgotten for next time');
     assert.equal(page.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt', 'a cook that picked it keeps it');
+  },
+));
+
+test('a food the logger finds online, or the + on a row, is chosen the same way; one with no weight is asked for it once', withLookups(
+  (name, body) => ({ results: GENERIC[body.query] ?? [] }),
+  async () => {
+    const ui = Alpine.store('ui');
+    const recipe = { ...chili(109), ingredient_items: [{ qty: 500, unit: 'g', name: 'chicken breast' }] };
+    const page = planPage(recipe);
+    page.openWeigh();
+    page.pickWeighRecipe(recipe);
+    const logged = (await local.all('food_log')).length;
+
+    // Freshness Guaranteed's label: 140 kcal and 25 g protein in 4 oz (112 g).
+    let picking = page.openUsed(page.cookLines[0]);
+    await logger().openDraftSheet({ name: 'Boneless, Skinless Chicken Breasts', brand: 'Freshness Guaranteed', serving_qty: 1,
+      serving_unit: 'serving', serving_size: 112, serving_size_unit: 'g', calories: 140, protein_g: 25, carbs_g: 0, fat_g: 3, source: 'usda' });
+    await picking;
+    const saved = (await local.all('foods')).find((f) => f.brand === 'Freshness Guaranteed');
+    assert.ok(saved, 'saved as one of your foods, as logging it would have');
+    assert.equal(page.cookLines[0].product.name, 'Freshness Guaranteed Boneless, Skinless Chicken Breasts');
+    assert.equal(page.changeLine(page.cookChanges.changes[0]), `+${5 * 125 - 600} kcal · Freshness Guaranteed Boneless, Skinless Chicken Breasts`);
+    assert.equal((await local.all('food_log')).length, logged, 'nothing was logged');
+
+    // The + logs a food in one tap; asked to choose, it chooses it.
+    await local.save('foods', { id: 'f-plain', name: 'Chicken breast, unweighed', serving_qty: 1, serving_unit: 'serving', calories: 150, protein_g: 28 }, ME);
+    await Alpine.store('data').refreshCore();
+    picking = page.openUsed(page.cookLines[0]);
+    await logger().quickLog(await local.get('foods', 'f-plain'));
+    await picking;
+    assert.equal(ui.choosing, null);
+    assert.equal((await local.all('food_log')).length, logged, 'still nothing logged');
+    assert.equal(page.weighing.weightFor.food.id, 'f-plain', 'it never said what a serving weighs, so it asks');
+    assert.equal(page.cookLines[0].product.name, 'Freshness Guaranteed Boneless, Skinless Chicken Breasts', 'nothing changes yet');
+
+    page.weighing.weightFor.size = '';
+    await page.saveWeightFor();
+    assert.ok(page.weighing.weightFor, 'a weight is needed');
+    page.weighing.weightFor.size = '150';
+    await page.saveWeightFor();
+    assert.equal(page.weighing.weightFor, null);
+    const food = await local.get('foods', 'f-plain');
+    assert.deepEqual([food.serving_size, food.serving_size_unit], [150, 'g'], 'kept on the food, for everywhere else too');
+    assert.equal(page.cookLines[0].product.name, 'Chicken breast, unweighed');
+    assert.equal(page.cookChanges.changes[0].calories, Math.round(500 - 600), '150 kcal in 150 g, for 500 g');
   },
 ));
 
@@ -568,7 +649,7 @@ test('the cook tables are stored locally, synced, precached, and shared with the
 
 test('the sheet\'s checklist, its line editor, added ingredients and the match picker are wired', async () => {
   const html = await read('../docs/index.html');
-  const sheet = html.slice(html.indexOf('<template x-if="weighing">'), html.indexOf('<!-- A shared product that came without its name'));
+  const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'), html.indexOf('<!-- A shared product that came without its name'));
   assert.match(sheet, /x-for="line in cookLines"[\s\S]*?@change="toggleCookLine\(line\)"[\s\S]*?@click="editCookLine\(line\)"/);
   // The editor opens under the line tapped, inside the list, not below it.
   // weighing?. because the check runs once more as the sheet closes.
@@ -584,10 +665,21 @@ test('the sheet\'s checklist, its line editor, added ingredients and the match p
   assert.match(sheet, /@click="removeExtra\(x\.id\)"/);
   assert.match(sheet, /x-for="c in cookChanges\.changes"[\s\S]*?openMatch\(c\)/);
   assert.match(sheet, /@click="pickMatch\(r\)"/);
-  assert.match(sheet, /<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?@click="openUsed\(line\)"/);
-  assert.match(sheet, /<template x-if="weighing\.product">[\s\S]*?x-for="f in usedRows"[\s\S]*?@click="pickUsed\(f\)"[\s\S]*?@click="useGeneric\(\)"/);
-  // The picker takes the sheet's place, as the match picker does.
-  assert.equal((sheet.match(/!weighing\.matching && !weighing\.product/g) ?? []).length, 3);
+  assert.match(sheet, /<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?@click="openUsed\(line\)"[\s\S]*?x-show="line\.product" @click="useGeneric\(line\)"/);
+  assert.match(sheet, /<template x-if="weighing\.weightFor">[\s\S]*?x-model="weighing\.weightFor\.size"[\s\S]*?@click="saveWeightFor\(\)"/);
+  // The weight question takes the sheet's place, as the match picker does.
+  assert.equal((sheet.match(/!weighing\.matching && !weighing\.weightFor/g) ?? []).length, 3);
+});
+
+test('the food logger can be opened to choose a food: the batch sheet steps aside, and meals and undo are hidden', async () => {
+  const html = await read('../docs/index.html');
+  assert.match(html, /<template x-if="weighing && !\$store\.ui\.choosing">\s*<div class="sheet-backdrop" @click\.self="closeWeigh\(\)">/);
+  const panel = html.slice(html.indexOf('x-data="logPage"'), html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
+  assert.match(panel, /<template x-if="\$store\.ui\.choosing">[\s\S]*?x-text="\$store\.ui\.choosing\.prompt"[\s\S]*?@click="\$store\.ui\.finishChoosing\(null\)">Cancel/);
+  assert.match(panel, /<template x-if="comboResults\.length && !\$store\.ui\.choosing">/);
+  assert.match(panel, /<template x-if="combos\.length && !term && filter !== 'recipes' && !\$store\.ui\.choosing">/);
+  assert.match(panel, /x-show="loggedToday\(item\) && !\$store\.ui\.choosing" @click="undoLast\(item\)"/);
+  assert.match(panel, /<template x-if="reviewDay && !\$store\.ui\.choosing">/);
 });
 
 // ---- FatSecret's matches ---------------------------------------------------------------

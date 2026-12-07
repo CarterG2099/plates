@@ -1561,6 +1561,10 @@ begin
     execute format('create index if not exists %1$s_sync_idx on plates.%1$I (updated_at)', t);
   end loop;
 end $$;
+-- Whether per100 is per 100 g or per 100 ml: milk is measured by volume, and
+-- goes into a batch by what a cup of the ingredient weighs.
+alter table plates.ingredient_products add column if not exists basis text not null default 'g'
+  check (basis in ('g', 'ml'));
 
 -- Every Taken code sent for a dose that day (added 2026-12-07). Each ask had a
 -- new code and only the latest was kept, so Taken on a phone still showing an

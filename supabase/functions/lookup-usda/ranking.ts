@@ -118,7 +118,9 @@ const SCALABLE_UNITS: Record<string, { factor: number; shown: string }> = {
   onz: { factor: 28.3495, shown: "oz" },
 };
 
-export function servingOf(food: UsdaFood): { grams: number; label: string } | null {
+// `grams` is millilitres when `unit` is ml: a drink's serving is a volume, and
+// USDA's per-100 figures for it are per 100 ml.
+export function servingOf(food: UsdaFood): { grams: number; label: string; unit: "g" | "ml" } | null {
   // Branded: the label serving, but only as a mass or volume. A "1 bar" serving
   // with no weight cannot be scaled from a per-100g figure.
   const size = Number(food.servingSize);
@@ -128,6 +130,7 @@ export function servingOf(food: UsdaFood): { grams: number; label: string } | nu
     return {
       grams: size * unit.factor,
       label: household || `${size} ${unit.shown}`,
+      unit: unit.shown === "ml" ? "ml" : "g",
     };
   }
 
@@ -138,6 +141,7 @@ export function servingOf(food: UsdaFood): { grams: number; label: string } | nu
     return {
       grams: Number(fromText[1]) * SCALABLE_UNITS[fromText[2].toLowerCase()].factor,
       label: household,
+      unit: fromText[2].toLowerCase() === "ml" ? "ml" : "g",
     };
   }
 
@@ -149,6 +153,7 @@ export function servingOf(food: UsdaFood): { grams: number; label: string } | nu
       return {
         grams,
         label: (measure.disseminationText ?? "").trim() || `${grams} g`,
+        unit: "g",
       };
     }
   }
@@ -198,6 +203,10 @@ export function toDraft(food: UsdaFood) {
     serving_qty: serving ? 1 : 100,
     serving_unit: serving ? "serving" : "g",
     basis: serving ? serving.label : "per 100 g",
+    // What that serving weighs (or holds), so the app can offer grams for it
+    // and a batch can count it: plates.foods keeps no basis text.
+    serving_size: serving ? Math.round(serving.grams * 10) / 10 : null,
+    serving_size_unit: serving ? serving.unit : null,
     // Every nutrient the label prints, scaled onto the serving like the rest.
     // Named individually before, which is exactly how the extra nine went
     // missing from every searched food.

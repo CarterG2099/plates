@@ -208,7 +208,7 @@ test('containers are shared with the household through can_read, never world-rea
 test('the Plan tab opens the sheet, and its steps are wired', async () => {
   const html = await read('../docs/index.html');
   assert.match(html, /<button class="btn btn-block plan-weigh" @click="openWeigh\(\)">Weigh a cooked batch<\/button>/);
-  const sheet = html.slice(html.indexOf('<template x-if="weighing">'), html.indexOf('<!-- A shared product that came without its name'));
+  const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'), html.indexOf('<!-- A shared product that came without its name'));
   assert.match(sheet, /x-for="r in weighRows"[\s\S]*?@click="pickWeighRecipe\(r\)"/);
   assert.match(sheet, /@click="stepTimes\(-0\.5\)"[\s\S]*?@click="stepTimes\(0\.5\)"/);
   assert.match(sheet, /x-for="c in containers"/);
@@ -357,7 +357,7 @@ test('the pots open from Plan and Profile, with each pot\'s photo, and the loads
   assert.match(sheet, /<input type="file" accept="image\/\*" hidden[^>]*@change="\$store\.pots\.takePhoto\(\$event\)"/);
   assert.match(sheet, /@click="\$store\.pots\.save\(\)"[\s\S]*?@click="\$store\.pots\.remove\(\)"/);
   assert.match(sheet, /@click="\$store\.pots\.dropPhoto\(\)"/);
-  const weigh = html.slice(html.indexOf('<template x-if="weighing">'));
+  const weigh = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
   assert.match(weigh, /x-for="c in containers"[\s\S]*?x-init="\$store\.pots\.load\(c\.photo_path\)"/);
   assert.match(weigh, /x-for="\(g, i\) in weighing\.loads"[\s\S]*?@click="removeLoad\(i\)"[\s\S]*?@click="addLoad\(\)"/);
 });

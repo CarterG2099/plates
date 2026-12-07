@@ -84,6 +84,15 @@ export function servingLabel(s: Serving): string {
   return saysWeight ? text : `${text} (${metric})`;
 }
 
+/** What the serving weighs or holds, as USDA's drafts give it: grams or millilitres, or null. */
+function servingSize(s: Serving) {
+  const amount = number(s.metric_serving_amount);
+  const unit = (s.metric_serving_unit ?? "").trim().toLowerCase();
+  return amount && (unit === "g" || unit === "ml")
+    ? { serving_size: amount, serving_size_unit: unit }
+    : { serving_size: null, serving_size_unit: null };
+}
+
 /** A search result as the same draft USDA's toDraft makes: per one serving. */
 export function toDraft(food: FatSecretFood) {
   const serving = servingOf(food) ?? {};
@@ -96,6 +105,7 @@ export function toDraft(food: FatSecretFood) {
     serving_qty: 1,
     serving_unit: "serving",
     basis: servingLabel(serving),
+    ...servingSize(serving),
     ...Object.fromEntries(Object.entries(NUTRIENTS).map(([theirs, ours]) => [ours, number(serving[theirs])])),
     ...Object.fromEntries(NOT_GIVEN.map((k) => [k, null])),
     source: "fatsecret",

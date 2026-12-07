@@ -20,7 +20,7 @@ export async function loadApp() {
   globalThis.MutationObserver = class { observe() {} disconnect() {} takeRecords() { return []; } };
   globalThis.Element = window.Element = class {};
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  globalThis.history = window.history = { state: null, replaceState() {}, pushState() {}, back() {} };
+  globalThis.history = window.history = { state: null, replaceState() {}, pushState() {}, back() {}, go() {} };
 
   const Alpine = (await import('../../docs/js/vendor/alpine.esm.js')).default;
   Alpine.start = () => {};

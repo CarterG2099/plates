@@ -58,7 +58,7 @@ test('a food becomes the same draft a USDA food does: per one serving, every lab
   const { draft, dataType, missing } = fs.toDraft(MILK);
   assert.deepEqual(draft, {
     external_id: '794', barcode: null, name: '1% Fat Milk', brand: null,
-    serving_qty: 1, serving_unit: 'serving', basis: '1 cup (244 g)',
+    serving_qty: 1, serving_unit: 'serving', basis: '1 cup (244 g)', serving_size: 244, serving_size_unit: 'g',
     calories: 102, protein_g: 8.2, carbs_g: 12.2, fat_g: 2.4, fiber_g: 0, sodium_mg: 107,
     saturated_fat_g: 1.5, trans_fat_g: 0, cholesterol_mg: 12, sugars_g: 12.7, added_sugars_g: 0,
     vitamin_d_mcg: 2.9, calcium_mg: 305, iron_mg: 0.1, potassium_mg: 366, vitamin_a_mcg: 142, vitamin_c_mg: 0,
@@ -73,6 +73,9 @@ test('a brand\'s shouting is tidied, and what it leaves out is missing, not zero
   const { draft, dataType, missing } = fs.toDraft(BOWL);
   assert.deepEqual([draft.name, draft.brand, draft.basis, dataType], ['Chicken Burrito Bowl', 'Chipotle', '1 bowl', 'FatSecret brand']);
   assert.equal(draft.fiber_g, null, 'not given is null');
+  assert.deepEqual([draft.serving_size, draft.serving_size_unit], [null, null], 'a bowl with no weight given');
+  const soda = fs.toDraft({ food_name: 'Cola', servings: { serving: { serving_description: '1 can', metric_serving_amount: '355.000', metric_serving_unit: 'ml', calories: '140' } } });
+  assert.deepEqual([soda.draft.serving_size, soda.draft.serving_size_unit], [355, 'ml']);
   assert.deepEqual(missing, []);
   const bare = fs.toDraft({ food_name: 'Mystery', servings: { serving: { serving_description: '1', calories: '10', protein: '' } } });
   assert.deepEqual(bare.missing, ['protein_g', 'carbs_g', 'fat_g']);

@@ -1028,7 +1028,31 @@ Alpine.store('ui', {
   goToday() { this.viewDate = food.toDateOnly(new Date()); },
 
   openLog() { this.logOpen = true; },
-  closeLog() { this.logOpen = false; },
+  closeLog() {
+    if (this.choosing) { this.finishChoosing(null); return; }
+    this.logOpen = false;
+  },
+
+  /**
+   * The food logger, opened to choose a food rather than log one: the batch
+   * sheet asks which product an ingredient was. Resolves with the food picked,
+   * saved first if it came from a search or a scan, or null when backed out.
+   */
+  choosing: null,
+  chooseFood(prompt) {
+    if (this.choosing) this.finishChoosing(null);
+    return new Promise((resolve) => {
+      this.choosing = { prompt, resolve, wasOpen: this.logOpen };
+      this.logOpen = true;
+    });
+  },
+  finishChoosing(item) {
+    const c = this.choosing;
+    if (!c) return;
+    this.choosing = null;
+    this.logOpen = c.wasOpen;
+    c.resolve(item);
+  },
 
   get canScan() { return scanner.isSupported(); },
 
@@ -2457,6 +2481,7 @@ Alpine.data('logPage', () => ({
   },
 
   async quickLog(item) {
+    if (Alpine.store('ui').choosing) { this.choose(item); return; }
     const quantity = this.rowQuantity(item);
     await food.logFood({
       food: item,
@@ -2505,6 +2530,7 @@ Alpine.data('logPage', () => ({
    * happens on Log, as a consequence of logging, and backing out writes nothing.
    */
   openDraftSheet(draft) {
+    if (Alpine.store('ui').choosing) return this.chooseDraft(draft);
     this.creating = false;
     this.sheet = {
       food: { ...draft },
@@ -2517,6 +2543,7 @@ Alpine.data('logPage', () => ({
   },
 
   openSheet(item) {
+    if (Alpine.store('ui').choosing) { this.choose(item); return; }
     this.sheet = {
       food: item,
       pending: null,
@@ -3789,6 +3816,21 @@ Alpine.data('logPage', () => ({
   },
 
   /** The write itself, shared with the scan path which skips the review form. */
+  /** A food chosen for whoever asked (see ui.chooseFood), not logged. */
+  choose(item) {
+    this.term = '';
+    this.creating = false;
+    this.draft = null;
+    Alpine.store('ui').finishChoosing(item);
+  },
+
+  /** Saved first, as logging it would have, so it's one of your foods from now on. */
+  async chooseDraft(draft) {
+    const saved = await this.persistDraft({ ...blankDraft(''), ...draft });
+    await Alpine.store('data').refresh();
+    this.choose(saved);
+  },
+
   async persistDraft(d) {
     const numeric = (v) => (v === '' || v == null ? null : Number(v));
 
@@ -5629,7 +5671,7 @@ Alpine.data('planPage', () => ({
     this.weighing = {
       recipeId: null, term: '', servings: null, times: 1,
       containerId: null, full: '', loads: [], portions: null, error: '', saving: false,
-      runId: null, edit: null, extra: null, matching: null, product: null, looking: false, lookupError: '',
+      runId: null, edit: null, extra: null, matching: null, weightFor: null, looking: false, lookupError: '',
     };
   },
 
@@ -5788,42 +5830,47 @@ Alpine.data('planPage', () => ({
 
   // ---- which product you used: one of your foods in place of the generic match ----
 
-  /** Opened from a line, searching your foods for its name. */
-  openUsed(line) {
-    const w = this.weighing;
-    w.edit = null;
-    const generic = measures.nutritionOf(line.nutritionKey ?? line.key, snapshot().ingredientNutrition);
-    w.product = { i: line.i, key: line.nutritionKey ?? line.key, name: line.name, term: line.name, generic: generic?.usda_name ?? null };
+  /**
+   * The food logger, opened to choose the product a line was: whatever it can
+   * find, from your foods, a search, a scan or a label, comes back here
+   * instead of being logged.
+   */
+  async openUsed(line) {
+    this.weighing.edit = null;
+    const picked = await Alpine.store('ui').chooseFood(`Which ${line.name} did you use?`);
+    if (!picked || !this.weighing) return;
+    const key = line.nutritionKey ?? line.key;
+    if (!cook.per100OfFood(picked)) {
+      this.weighing.weightFor = { i: line.i, key, food: picked, size: '', unit: 'g' };
+      return;
+    }
+    await this.useFood(line.i, key, picked);
   },
 
-  get usedRows() {
-    const p = this.weighing?.product;
-    return p ? cook.productChoices(snapshot().foods, p.term).slice(0, 30) : [];
-  },
+  usedLabel(item) { return cook.productName(item); },
 
-  /** "61 kcal, 10.3 g protein per 100 g". */
-  usedHint(food) {
-    const per = cook.per100OfFood(food);
-    return `${Math.round(per.calories)} kcal, ${per.protein_g ?? '–'} g protein per 100 g`;
+  /** A food that never said how much a serving is: asked once, and kept on the food. */
+  async saveWeightFor() {
+    const wf = this.weighing.weightFor;
+    if (!(Number(wf.size) > 0)) return;
+    const saved = await food.saveFood({ ...wf.food, serving_size: Number(wf.size), serving_size_unit: wf.unit },
+      wf.food.owner_email ?? this.email);
+    this.weighing.weightFor = null;
+    await this.useFood(wf.i, wf.key, saved);
   },
-
-  usedLabel(food) { return cook.productName(food); },
 
   /** This batch uses it, and it's remembered for the household's next one. */
-  async pickUsed(food) {
-    const p = this.weighing.product;
-    const product = await cook.rememberProduct(p.key, food, this.email, snapshot().ingredientProducts);
-    this.weighing.product = null;
-    await this.writeRun(cook.withLine(this.cookRun, p.i, { product, done: true }));
+  async useFood(i, key, picked) {
+    const product = await cook.rememberProduct(key, picked, this.email, snapshot().ingredientProducts);
+    await this.writeRun(cook.withLine(this.cookRun, i, { product, done: true }));
     await this.fillCook();
   },
 
   /** Back to the generic match, here and next time. */
-  async useGeneric() {
-    const p = this.weighing.product;
-    await cook.forgetProduct(p.key, snapshot().ingredientProducts);
-    this.weighing.product = null;
-    await this.writeRun(cook.withLine(this.cookRun, p.i, { product: null }));
+  async useGeneric(line) {
+    this.weighing.edit = null;
+    await cook.forgetProduct(line.nutritionKey ?? line.key, snapshot().ingredientProducts);
+    await this.writeRun(cook.withLine(this.cookRun, line.i, { product: null }));
   },
 
   /** USDA's other matches for an ingredient, to swap the one it took. */
@@ -5831,7 +5878,7 @@ Alpine.data('planPage', () => ({
     const w = this.weighing;
     // A product you picked is changed where it was picked.
     const line = change.source === 'food' && change.i != null ? this.cookLines.find((l) => l.i === change.i) : null;
-    if (line) { this.openUsed(line); return; }
+    if (line) return this.openUsed(line);
     const key = change.name.toLowerCase().trim();
     w.matching = { key, name: change.name, term: change.name, results: [], busy: true, error: '' };
     await this.searchMatch();

@@ -115,7 +115,16 @@ export function changesOf(lines, extras, nutrition, learned = [], products = [])
       changes.push({ ...entry, grams: round(put - out), waiting: 'nutrition' });
       return;
     }
-    const into = product ? product.per100 : record.per100;
+    let into = record?.per100;
+    if (product?.basis === 'ml') {
+      // Per 100 ml: as much of it as weighs 100 g, by what a cup of the
+      // ingredient weighs, which is learned like any other weight.
+      const ml100 = grams(100, 'ml', key, entry.name);
+      if (ml100 == null) { changes.push({ ...entry, grams: round(put - out), waiting: 'weight' }); return; }
+      into = Object.fromEntries(MACROS.map((m) => [m, product.per100?.[m] == null ? null : Number(product.per100[m]) * (100 / ml100)]));
+    } else if (product) {
+      into = product.per100;
+    }
     const figure = (m) => {
       const inPer = into?.[m];
       const outPer = record?.per100?.[m];
@@ -212,23 +221,34 @@ export async function rememberNutrition(key, result, email, rows) {
 
 // ---- the product you used ---------------------------------------------------------
 
-const GRAMS_IN = { g: 1, oz: 28.349523125 };
+/** Each unit a food's serving can be measured in, as grams or millilitres. */
+const MEASURED = {
+  g: ['g', 1], kg: ['g', 1000], oz: ['g', 28.349523125], lb: ['g', 453.59237],
+  ml: ['ml', 1], l: ['ml', 1000], 'fl oz': ['ml', 29.5735295625],
+};
 
 /**
- * One of your foods per 100 g, the way an ingredient is added up: its figures
- * are for serving_qty of its serving_unit, which is grams or ounces itself or a
- * serving whose weight it records. null when nothing says what it weighs.
+ * One of your foods per 100 g, or per 100 ml for one measured by volume, the
+ * way an ingredient is added up: its figures are for serving_qty of its
+ * serving_unit, which is a weight or volume itself or a serving that records
+ * its own. Returns {basis: 'g' | 'ml', per100}, or null when nothing says how
+ * much a serving is.
  */
 export function per100OfFood(food) {
   const unit = (food?.serving_unit ?? '').trim().toLowerCase();
   const sizeUnit = (food?.serving_size_unit ?? '').trim().toLowerCase();
   const qty = Number(food?.serving_qty) || 1;
-  const grams = GRAMS_IN[unit] ? qty * GRAMS_IN[unit]
-    : unit === 'serving' && Number(food?.serving_size) > 0 && GRAMS_IN[sizeUnit]
-      ? qty * Number(food.serving_size) * GRAMS_IN[sizeUnit]
-      : null;
-  if (!grams || food?.calories == null) return null;
-  return Object.fromEntries(MACROS.map((m) => [m, food[m] == null ? null : round((Number(food[m]) * 100) / grams, 2)]));
+  let amount = null;
+  if (MEASURED[unit]) amount = [MEASURED[unit][0], qty * MEASURED[unit][1]];
+  else if (Number(food?.serving_size) > 0 && MEASURED[sizeUnit]) {
+    amount = [MEASURED[sizeUnit][0], qty * Number(food.serving_size) * MEASURED[sizeUnit][1]];
+  }
+  if (!amount || food?.calories == null) return null;
+  const [basis, total] = amount;
+  return {
+    basis,
+    per100: Object.fromEntries(MACROS.map((m) => [m, food[m] == null ? null : round((Number(food[m]) * 100) / total, 2)])),
+  };
 }
 
 /** "Great Value Greek Plain Nonfat Yogurt": the food as the line shows it. */
@@ -240,20 +260,7 @@ export function productName(food) {
 
 /** What a line keeps of the product, so changing the food later doesn't change the batch. */
 function productSnapshot(row) {
-  return row ? { food_id: row.food_id ?? null, name: row.name, per100: row.per100 } : null;
-}
-
-/** The foods a batch can use, those that say what they weigh, matching every word searched. */
-export function productChoices(foods, term) {
-  const words = String(term ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
-  return (foods ?? [])
-    .filter((f) => !f.deleted_at && per100OfFood(f))
-    .filter((f) => {
-      const hay = productName(f).toLowerCase();
-      return words.every((w) => hay.includes(w));
-    })
-    .sort((a, b) => productName(a).localeCompare(productName(b)));
+  return row ? { food_id: row.food_id ?? null, name: row.name, basis: row.basis ?? 'g', per100: row.per100 } : null;
 }
 
 /** A line made with this food, kept for the household as that ingredient's product. */
@@ -265,7 +272,7 @@ export async function rememberProduct(key, food, email, rows) {
     ingredient_key: k,
     food_id: food.id,
     name: productName(food),
-    per100: per100OfFood(food),
+    ...per100OfFood(food),
   }, existing?.owner_email ?? email);
   sync.nudge();
   return productSnapshot(row);

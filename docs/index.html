@@ -719,7 +719,7 @@
                  stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"
                  aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
           </button>
-          <h1>Add food</h1>
+          <h1 x-text="$store.ui.choosing ? 'Choose a food' : 'Add food'"></h1>
           <span class="app-bar-meta" style="margin-left: auto;" x-text="$store.ui.dayLabel"></span>
           <button class="tap" @click="openMenu()" aria-label="More">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -729,9 +729,20 @@
           </button>
         </div>
 
+        <!-- Opened to choose a food for something else (a batch's ingredient):
+             whatever is picked goes back there instead of being logged. -->
+        <template x-if="$store.ui.choosing">
+          <div class="review-ask">
+            <span x-text="$store.ui.choosing.prompt"></span>
+            <div class="review-ask-buttons">
+              <button class="btn btn-ghost" @click="$store.ui.finishChoosing(null)">Cancel</button>
+            </div>
+          </div>
+        </template>
+
         <!-- The look-back. One question about one day, answered in one tap —
              a day only enters the averages once somebody vouches for it. -->
-        <template x-if="reviewDay">
+        <template x-if="reviewDay && !$store.ui.choosing">
           <div class="review-ask">
             <span>Was <b x-text="reviewLabel(reviewDay)"></b> a complete log?</span>
             <div class="review-ask-buttons">
@@ -791,7 +802,7 @@
 
         <!-- Meals first: typing "shake" when you have a meal called Protein
              Shake means the meal, not every food with "shake" in it. -->
-        <template x-if="comboResults.length">
+        <template x-if="comboResults.length && !$store.ui.choosing">
           <div class="rows">
             <template x-for="combo in comboResults" :key="combo.id">
               <div class="row-swipe" x-init="$swipeRow($el)">
@@ -860,7 +871,7 @@
                 <button class="chip brand-chip" x-show="label(item).brand && !activeBrand" x-text="label(item).brand"
                         @click="filterBrand(label(item).brand)" :aria-label="`Only ${label(item).brand}`"></button>
                 <!-- Only appears once there's something to take back. -->
-                <button class="tap" x-show="loggedToday(item)" @click="undoLast(item)"
+                <button class="tap" x-show="loggedToday(item) && !$store.ui.choosing" @click="undoLast(item)"
                         :aria-label="`Remove last ${item.name}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                 <button class="tap tap-primary" @click="quickLog(item)" :aria-label="`Log ${item.name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
               </div>
@@ -1146,7 +1157,7 @@
 
         <div class="notice notice-error" x-show="photoError" x-text="photoError"></div>
 
-        <template x-if="combos.length && !term && filter !== 'recipes'">
+        <template x-if="combos.length && !term && filter !== 'recipes' && !$store.ui.choosing">
           <div class="stack">
             <div class="section-head"><span>My meals</span></div>
             <div class="rows">
@@ -2807,7 +2818,7 @@
         <button class="btn btn-block plan-weigh" @click="openWeigh()">Weigh a cooked batch</button>
         <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
 
-        <template x-if="weighing">
+        <template x-if="weighing && !$store.ui.choosing">
           <div class="sheet-backdrop" @click.self="closeWeigh()">
             <div class="sheet weigh-sheet" x-init="$swipe($el, () => { closeWeigh() })">
               <div class="grabber"></div>
@@ -2861,7 +2872,7 @@
 
               <!-- What went in: tick each line as it goes in; tap one to say it
                    was skipped or how much you used. Only changes are looked up. -->
-              <template x-if="weighRecipe && !potForm && !weighing.matching && !weighing.product">
+              <template x-if="weighRecipe && !potForm && !weighing.matching && !weighing.weightFor">
                 <div class="weigh-step">
                   <span class="card-label">What went in</span>
                   <small class="plan-hint" x-show="!cookLines.length">This recipe's ingredients haven't been read yet, so it's weighed as written.</small>
@@ -2891,9 +2902,13 @@
                               <button class="btn" @click="saveCookLine('as written')">As written</button>
                               <button class="btn" @click="saveCookLine('skipped')">Skipped it</button>
                             </div>
-                            <!-- Optional: the generic match stands until a product is picked. -->
-                            <button class="btn btn-block" @click="openUsed(line)"
-                                    x-text="line.product ? `Used ${line.product.name}` : 'Which one did you use?'"></button>
+                            <!-- Optional: the generic match stands until a product is picked,
+                                 found the way the food logger finds anything. -->
+                            <button class="setting setting-text" @click="openUsed(line)">
+                              <b x-text="line.product ? line.product.name : 'Which one did you use?'"></b>
+                              <small x-text="line.product ? 'The one you used. Tap to change it' : 'Search, scan or pick one of your foods'"></small>
+                            </button>
+                            <button class="btn btn-block" x-show="line.product" @click="useGeneric(line)">Back to the generic match</button>
                             <button class="btn btn-ghost btn-block" @click="weighing.edit = null">Cancel</button>
                           </div>
                         </template>
@@ -2963,32 +2978,26 @@
                 </div>
               </template>
 
-              <!-- Which product a line was: one of your foods, remembered for
-                   the household's next batch, or back to the generic match. -->
-              <template x-if="weighing.product">
+              <!-- A product that never said how much a serving is. -->
+              <template x-if="weighing.weightFor">
                 <div class="weigh-step">
-                  <span class="card-label" x-text="`Which ${weighing.product.name} did you use?`"></span>
-                  <div class="search">
-                    <input type="search" x-model="weighing.product.term" placeholder="Search your foods" aria-label="Search your foods">
+                  <span class="card-label" x-text="`How much is one serving of ${usedLabel(weighing.weightFor.food)}?`"></span>
+                  <small class="plan-hint">The batch needs it to count this food. It's kept on the food, so you're asked once.</small>
+                  <div class="cook-amount">
+                    <input type="number" inputmode="decimal" step="any" min="0" x-model="weighing.weightFor.size" aria-label="One serving">
+                    <select x-model="weighing.weightFor.unit" aria-label="Unit">
+                      <option value="g">g</option>
+                      <option value="ml">ml</option>
+                      <option value="oz">oz</option>
+                    </select>
                   </div>
-                  <div class="plan-swap-list">
-                    <template x-for="f in usedRows" :key="f.id">
-                      <button class="setting setting-text" @click="pickUsed(f)">
-                        <b x-text="usedLabel(f)"></b>
-                        <small x-text="usedHint(f)"></small>
-                      </button>
-                    </template>
-                  </div>
-                  <small class="plan-hint" x-show="!usedRows.length">None of your foods match. Add it in Food first, with its serving in grams.</small>
-                  <small class="plan-hint">Picked here, it's used for this ingredient in your next batches too.</small>
-                  <button class="btn btn-block" @click="useGeneric()"
-                          x-text="weighing.product.generic ? `Generic: ${weighing.product.generic}` : 'Generic match'"></button>
-                  <button class="btn btn-ghost btn-block" @click="weighing.product = null">Cancel</button>
+                  <button class="btn btn-primary btn-block" @click="saveWeightFor()">Use it</button>
+                  <button class="btn btn-ghost btn-block" @click="weighing.weightFor = null">Cancel</button>
                 </div>
               </template>
 
               <!-- The pot: its empty weight comes off what the scale says. -->
-              <div class="weigh-step" x-show="weighRecipe && !potForm && !weighing.matching && !weighing.product">
+              <div class="weigh-step" x-show="weighRecipe && !potForm && !weighing.matching && !weighing.weightFor">
                 <span class="card-label">Weighed in</span>
                 <div class="chips weigh-pots">
                   <template x-for="c in containers" :key="c.id">
@@ -3056,7 +3065,7 @@
               </template>
 
               <!-- What it works out to, as soon as there is enough to say. -->
-              <template x-if="weighRecipe && !potForm && !weighing.matching && !weighing.product">
+              <template x-if="weighRecipe && !potForm && !weighing.matching && !weighing.weightFor">
                 <div class="weigh-step">
                   <section class="card weigh-result" x-show="!weighResult.missing.length">
                     <div class="readout-head">
