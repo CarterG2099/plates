@@ -554,6 +554,10 @@ test('a plain name is the plain food, not another one named after it', () => {
   assert.deepEqual(r.rankIngredients([sr('Cookies, chocolate chip, soft-type')], 'chocolate chips', 8), [], 'cookies are not chips');
   assert.deepEqual(r.rankIngredients([sr('Waffles, chocolate chip, frozen, ready-to-heat')], 'chocolate chips', 8), [], 'nor waffles');
   assert.deepEqual(r.rankIngredients([sr('Ice creams, BREYERS, All Natural Light Mint Chocolate Chip')], 'chocolate chips', 8), [], 'nor ice cream');
+  assert.equal(top('greek yogurt', ['Yogurt, Greek, Blueberry, CHOBANI', 'Yogurt, Greek, 2% fat, apricot, CHOBANI',
+    'Yogurt, Greek, fruit, whole milk', 'Yogurt, Greek, plain, whole milk']), 'Yogurt, Greek, plain, whole milk', 'a flavour is not the plain food');
+  assert.equal(top('blueberry greek yogurt', ['Yogurt, Greek, plain, whole milk', 'Yogurt, Greek, Blueberry, CHOBANI']),
+    'Yogurt, Greek, Blueberry, CHOBANI', 'unless it was asked for');
   assert.equal(top('butter', ['Butter, Clarified butter (ghee)', 'Butter, salted']), 'Butter, salted', 'butter is not ghee');
 });
 

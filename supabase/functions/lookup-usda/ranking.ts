@@ -425,8 +425,9 @@ const MADE_WITH = [
   "ready-to-eat", "dessert", "pudding", "drink", "snack", "human", "infant", "formula",
   "supplement", "extender", "loaf", "meatless", "imitation", "substitute", "waffle", "pancake",
   "muffin", "ice",
-  // Flavours: fat free milk is not chocolate milk.
-  "chocolate", "strawberry", "vanilla",
+  // Flavours: fat free milk is not chocolate milk, Greek yogurt not blueberry.
+  "chocolate", "strawberry", "vanilla", "blueberry", "raspberry", "blackberry", "apricot",
+  "peach", "mango", "pineapple", "cherry", "banana", "fruit",
 ];
 
 /** Another part of the food, or something made from it: lemon juice is not a lemon. */
