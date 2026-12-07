@@ -552,7 +552,14 @@ Alpine.store('auth', {
       if (this.isMember) push.ensureSubscribed();
     }
 
-    supabase.auth.onAuthStateChange((_event, next) => this.apply(next ?? null));
+    // Every listener is called at once with the session it already has, and
+    // again at each hourly token refresh. For the same member that changes
+    // nothing, and asking the server again with no signal put them out of the
+    // app ("isn't on the list") on every cold start at the gym.
+    supabase.auth.onAuthStateChange((_event, next) => {
+      if (next && this.isMember && next.user?.email === this.email) { this.session = next; return; }
+      this.apply(next ?? null);
+    });
 
     // Opened by a tap on a reminder (sw.js). Cleared so a reload doesn't reopen it.
     if (this.isMember && Alpine.store('ui').openLink(globalThis.location?.hash)) {
