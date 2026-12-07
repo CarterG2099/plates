@@ -199,6 +199,10 @@ test('the shapes the recipes app reads stay what it reads', () => {
   assert.deepEqual(m.lineAmount({ qty: 2, unit: 'can', size: { qty: 15, unit: 'oz' } }), { qty: 30, unit: 'oz' });
   assert.deepEqual(m.lineAmount({ qty: 2, unit: 'can' }), { qty: 2, unit: 'can' });
   assert.deepEqual(m.lineAmount({ qty: null, unit: null, size: { qty: 15, unit: 'oz' } }), { qty: null, unit: null });
+  // After a weight or volume the brackets restate the whole amount.
+  assert.deepEqual(m.lineAmount({ qty: 2, unit: 'lb', size: { qty: 907, unit: 'g' } }), { qty: 907, unit: 'g' });
+  assert.deepEqual(m.lineAmount({ qty: 0.333, unit: 'cup', size: { qty: 33, unit: 'g' } }), { qty: 33, unit: 'g' });
+  assert.deepEqual(m.lineAmount({ qty: 0.75, unit: 'cup', size: { qty: 180, unit: 'ml' } }), { qty: 180, unit: 'ml' });
   // estimate-nutrition and recipe.js read workOut's result and lines by these names.
   const w = m.workOut({ servings_count: 1, ingredient_items: [{ qty: 1, unit: 'cup', name: 'quark' }] }, [], []);
   assert.deepEqual(Object.keys(w).sort(), ['complete', 'lines', 'missing', 'needNutrition', 'needWeights', 'perServing']);

@@ -47,6 +47,17 @@ test('the recipe\'s lines are scaled to how many times it was made, a can by its
   assert.deepEqual(cook.linesOf({ id: 2, title: 'Unread' }, 1, null), [], 'a recipe not read yet has no lines');
 });
 
+test('a weight with grams in brackets is that many grams, tripled: not the grams times the pounds', () => {
+  const pesto = { servings_count: 5, ingredient_items: [
+    { qty: 2, unit: 'lb', name: 'chicken breast', size: { qty: 907, unit: 'g' } },
+    { qty: 10, unit: 'oz', name: 'high-protein spaghetti', size: { qty: 283, unit: 'g' } },
+    { qty: 0.333, unit: 'cup', name: 'parmesan', size: { qty: 33, unit: 'g' } },
+  ] };
+  assert.deepEqual(cook.linesOf(pesto, 3).map((l) => [l.qty, l.unit]), [[2721, 'g'], [849, 'g'], [99, 'g']]);
+  const once = m.workOut(pesto, [], []);
+  assert.deepEqual(once.lines.map((l) => l.grams), [907, 283, 33], 'and the recipe\'s own nutrition weighs the same');
+});
+
 test('a line is known by its place in the recipe, headings included, as the recipes app counts', () => {
   const recipe = { ...chili(1), ingredient_items: [null, ITEMS[0], { name: '' }, ITEMS[1]] };
   const lines = cook.linesOf(recipe, 1, { lines: [{ i: 3, status: 'skipped' }] });
