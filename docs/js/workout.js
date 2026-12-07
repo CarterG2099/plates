@@ -283,7 +283,9 @@ export function openingSets(previous) {
 
 export async function addSet({ session, exercise, weight, reps, isWarmup, ownerEmail, existingSets, supersetId = null }) {
   const forExercise = existingSets.filter((s) => (s.exercise_id ?? s.exercise_name) === (exercise.id ?? exercise.name));
-  const nextIndex = existingSets.length;
+  // After the highest, not the count: with a set deleted the count is one
+  // short, and the new set took the same place as the last one.
+  const nextIndex = existingSets.reduce((n, s) => Math.max(n, (Number(s.set_index) || 0) + 1), 0);
 
   const set = await local.save('session_sets', {
     session_id: session.id,
@@ -567,7 +569,9 @@ export function exerciseHistory(sets, sessions, ownerEmail, exerciseId, exercise
   return [...grouped.entries()]
     .map(([sessionId, entrySets]) => {
       const ordered = entrySets.sort((a, b) => a.set_index - b.set_index);
-      const working = ordered.filter((s) => !s.is_warmup);
+      // Ticked sets only: one typed in and never ticked (tried 225, failed)
+      // was being shown as the lift's best and the bar to beat.
+      const working = ordered.filter((s) => !s.is_warmup && s.completed_at);
       const best = working.reduce((b, s) => (!b || (s.weight_lb ?? 0) > (b.weight_lb ?? 0) ? s : b), null);
 
       return {
@@ -630,14 +634,18 @@ export function volume(sets) {
     // A run contributes no tonnage. It already would not, since weight_lb is
     // null, but saying so stops anyone "fixing" that into distance later.
     .filter((s) => s.distance_m == null && s.duration_s == null)
-    .reduce((total, s) => total + (Number(s.weight_lb) || 0) * (Number(s.reps) || 0), 0);
+    // Assisted lifts are logged as negative weight; the help isn't load moved,
+    // and counted as given it took that much off the week's total.
+    .reduce((total, s) => total + Math.max(Number(s.weight_lb) || 0, 0) * (Number(s.reps) || 0), 0);
 }
 
 /** Epley. An estimate, and labelled as one wherever it's shown. */
 export function estimate1RM(weightLb, reps) {
   const w = Number(weightLb) || 0;
   const r = Number(reps) || 0;
-  if (!w || !r) return null;
+  // No estimate for an assisted lift (negative weight): scaled by reps, more
+  // help came out as a bigger "1RM", and fewer reps at the same help was a PR.
+  if (w <= 0 || !r) return null;
   if (r === 1) return w;
   return Math.round(w * (1 + r / 30));
 }
@@ -1719,7 +1727,9 @@ export function historyOf(index, exerciseId, exerciseName, limit = 40) {
   return [...grouped.entries()]
     .map(([sessionId, entrySets]) => {
       const ordered = entrySets.slice().sort((a, b) => a.set_index - b.set_index);
-      const working = ordered.filter((s) => !s.is_warmup);
+      // Ticked sets only: one typed in and never ticked (tried 225, failed)
+      // was being shown as the lift's best and the bar to beat.
+      const working = ordered.filter((s) => !s.is_warmup && s.completed_at);
       const best = working.reduce((b, s) => (!b || (s.weight_lb ?? 0) > (b.weight_lb ?? 0) ? s : b), null);
 
       return {

@@ -100,9 +100,9 @@ function weekStart(date) {
   return addDays(d, -shift);
 }
 
-export function weeklyTraining(index, weeks = 12) {
+export function weeklyTraining(index, weeks = 12, now = Date.now()) {
   const buckets = new Map();
-  const firstWeek = weekStart(addDays(new Date(), -(weeks - 1) * 7));
+  const firstWeek = weekStart(addDays(new Date(now), -(weeks - 1) * 7));
 
   for (let i = 0; i < weeks; i++) {
     const start = addDays(firstWeek, i * 7);
@@ -130,7 +130,9 @@ export function weeklyTraining(index, weeks = 12) {
 export function topLifts(index, limit = 6) {
   const counts = new Map();
   for (const [key, sets] of index.byExercise) {
-    const working = sets.filter((s) => s.completed_at && !s.is_warmup);
+    // Your own sessions only: byExercise holds everyone's sets, so the partner
+    // doing a lot of curls pushed your lifts off your own list.
+    const working = sets.filter((s) => s.completed_at && !s.is_warmup && index.sessionById.has(s.session_id));
     if (!working.length) continue;
     counts.set(key, { id: working[0].exercise_id, name: working[0].exercise_name, n: working.length });
   }
