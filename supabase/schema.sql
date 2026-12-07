@@ -427,10 +427,13 @@ drop policy if exists grants_delete on plates.share_grants;
 
 create policy grants_read on plates.share_grants for select
   using (plates.is_member() and (plates.is_owner(grantor_email) or plates.is_owner(grantee_email)));
+-- Members only, as reading is (2026-12-07). A grant from someone off the list
+-- exposed nothing, since reading anything needs membership, but it still
+-- showed in a member's sharing list as someone sharing with them.
 create policy grants_insert on plates.share_grants for insert
-  with check (plates.is_owner(grantor_email));
+  with check (plates.is_member() and plates.is_owner(grantor_email));
 create policy grants_delete on plates.share_grants for delete
-  using (plates.is_owner(grantor_email) or plates.is_owner(grantee_email));
+  using (plates.is_member() and (plates.is_owner(grantor_email) or plates.is_owner(grantee_email)));
 
 -- Owner-scoped tables. Same three policies each.
 do $$

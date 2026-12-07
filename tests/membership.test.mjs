@@ -127,3 +127,10 @@ test('the partner label and the training chips both skip members who do not shar
   assert.match(app, /partnerOf\(Alpine\.store\('auth'\)\.members, this\.me\)/);
   assert.match(app, /m\.email\.toLowerCase\(\) !== me\.toLowerCase\(\) && m\.sharing !== false/);
 });
+
+test('only members can share or stop sharing, as only members can read', async () => {
+  const sql = await readFile(fileURLToPath(new URL('../supabase/schema.sql', import.meta.url)), 'utf8');
+  const policies = [...sql.matchAll(/create policy (grants_\w+) on plates\.share_grants for \w+\s+(?:using|with check) \(([^;]+)\);/g)];
+  assert.deepEqual(policies.map((m) => m[1]).sort(), ['grants_delete', 'grants_insert', 'grants_read']);
+  for (const [, name, rule] of policies) assert.match(rule, /^plates\.is_member\(\) and /, name);
+});
