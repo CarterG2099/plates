@@ -13,6 +13,17 @@ const counted = (...a) => { const { ratio, ...rest } = m.packagesFor(...a); retu
 
 test('a product\'s size is read from its name: volume over weight, then a count', () => {
   assert.deepEqual(m.sizeOf('Great Value Black Beans, 15 oz Can'), { kind: 'g', value: 15 * 28.3495 });
+  // Sizes the recipes app's costs found misread (2026-12-07).
+  const g = (t) => Math.round(m.sizeOf(t)?.value);
+  assert.equal(g('Milk, 1/2 gal'), 1893, 'a fraction is a fraction, not 2 gallons');
+  assert.equal(g('Milk ½ gal'), 1893);
+  assert.equal(g('Butter 1/2 lb'), 227);
+  assert.equal(g('Spinach 1 1/2 lb'), 680);
+  assert.equal(g('Chicken 1½ lb'), 680);
+  assert.equal(g('Soda 2 x 12 oz'), 680, 'a multipack is all of it');
+  assert.equal(g('Beef 1 lb 8 oz'), 680, 'pounds and ounces together');
+  assert.equal(g('Potatoes 3-lb bag'), 1361);
+  assert.deepEqual(m.sizeOf('Eggs 1 doz'), { kind: 'count', value: 12, unit: 'each' });
   assert.equal(m.sizeOf('Great Value Milk 1% Low-fat, Half Gallon, 64 fl oz').kind, 'ml');
   assert.equal(Math.round(m.sizeOf('Great Value Milk 1% Low-fat, Half Gallon, 64 fl oz').value), 1893);
   assert.equal(Math.round(m.sizeOf('Great Value Milk, Fat Free, Half Gallon').value), 1893);

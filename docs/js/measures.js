@@ -337,9 +337,20 @@ export function amountOf(qty, unit) {
  * when a name has both, as "64 fl oz" is what a jug of milk holds. null when the
  * name doesn't say.
  */
+const VULGAR = { '½': 1 / 2, '¼': 1 / 4, '¾': 3 / 4, '⅓': 1 / 3, '⅔': 2 / 3, '⅛': 1 / 8 };
+
+/** "1 1/2", "1½", "½" and "1/2" as decimals, so a size reads them as one number. */
+function decimalFractions(text) {
+  return text
+    .replace(/(\d+)?\s*([½¼¾⅓⅔⅛])/g, (_, whole, f) => String((Number(whole) || 0) + VULGAR[f]))
+    .replace(/(\d+)\s+(\d+)\/(\d+)/g, (_, w, a, b) => String(Number(w) + Number(a) / Number(b)))
+    .replace(/(\d+)\/(\d+)/g, (_, a, b) => String(Number(a) / Number(b)));
+}
+
 export function sizeOf(name) {
-  const s = String(name ?? '').toLowerCase().replace(/(\d),(\d)/g, '$1$2');
-  const n = String.raw`(\d+(?:\.\d+)?|\.\d+)`;
+  const s = decimalFractions(String(name ?? '').toLowerCase().replace(/(\d),(\d)/g, '$1$2'));
+  // A number and its unit, apart, together or hyphenated: "3 lb", "3lb", "3-lb".
+  const n = String.raw`(\d+(?:\.\d+)?|\.\d+)[\s-]*`;
 
   const volume = [
     [String.raw`${n}\s*(?:fl\.?\s*oz|fluid\s+ounces?)\b`, VOLUME['fl oz']],
@@ -349,14 +360,19 @@ export function sizeOf(name) {
     [String.raw`${n}\s*(?:qt|quarts?)\b`, VOLUME.quart],
     [String.raw`${n}\s*(?:pt|pints?)\b`, VOLUME.pint],
   ];
-  // "12 fl oz, 8 Pack" is eight of the size, not one.
-  const pack = Number(s.match(new RegExp(String.raw`${n}\s*(?:pack|pk)\b`))?.[1]) || 1;
+  // "12 fl oz, 8 Pack" and "2 x 12 oz" are several of the size, not one.
+  const pack = Number(s.match(new RegExp(String.raw`${n}\s*(?:pack|pk)\b`))?.[1])
+    || Number(s.match(/(\d+)\s*[x×]\s*(?=\d|\.\d)/)?.[1]) || 1;
   for (const [re, per] of volume) {
     const m = s.match(new RegExp(re));
     if (m) return { kind: 'ml', value: Number(m[1]) * per * pack };
   }
   if (/\bhalf\s+gallon\b/.test(s)) return { kind: 'ml', value: VOLUME.gallon / 2 };
   if (/\bgallon\b/.test(s)) return { kind: 'ml', value: VOLUME.gallon };
+
+  // "1 lb 8 oz" is both, before either is read alone.
+  const both = s.match(new RegExp(String.raw`${n}\s*(?:lbs?|pounds?)\s*${n}\s*(?:oz|ounces?)\b`));
+  if (both) return { kind: 'g', value: (Number(both[1]) * MASS.lb + Number(both[2]) * MASS.oz) * pack };
 
   const mass = [
     [String.raw`${n}\s*(?:oz|ounces?)\b`, MASS.oz],
@@ -369,7 +385,7 @@ export function sizeOf(name) {
     if (m) return { kind: 'g', value: Number(m[1]) * per * pack };
   }
 
-  const dozens = s.match(new RegExp(String.raw`(?:${n}\s*)?dozen\b`));
+  const dozens = s.match(new RegExp(String.raw`(?:${n}\s*)?(?:dozen|doz)\b`));
   if (dozens) return { kind: 'count', value: (Number(dozens[1]) || 1) * 12, unit: 'each' };
   const count = s.match(new RegExp(String.raw`${n}\s*(?:count|ct|pack|pk|pieces?|each)\b`));
   if (count) return { kind: 'count', value: Number(count[1]), unit: 'each' };
