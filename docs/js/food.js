@@ -473,18 +473,41 @@ export function nutrientContributions(entries, key) {
  * number that claims to describe what was eaten.
  */
 export function entriesForDay(log, ownerEmail, date = new Date()) {
-  return log
-    .filter((e) => e.owner_email === ownerEmail && !e.deleted_at && !e.is_planned
-      && isSameDay(e.logged_at, date))
-    .sort((a, b) => (a.logged_at < b.logged_at ? -1 : 1));
+  return onDay(log, ownerEmail, date).filter((e) => !e.is_planned);
 }
 
 /** The day's plan: entries added to see how they stack, not yet eaten. */
 export function plannedForDay(log, ownerEmail, date = new Date()) {
-  return log
-    .filter((e) => e.owner_email === ownerEmail && !e.deleted_at && e.is_planned
-      && isSameDay(e.logged_at, date))
-    .sort((a, b) => (a.logged_at < b.logged_at ? -1 : 1));
+  return onDay(log, ownerEmail, date).filter((e) => e.is_planned);
+}
+
+/**
+ * The log sorted into days once, per log list.
+ *
+ * Every day's entries used to be found by checking the whole log, making two
+ * dates for each entry checked. Today and Stats ask for dozens of days on each
+ * render, so with years of history brought in from Samsung (9,500 entries)
+ * opening Stats took eleven seconds. The log is never changed in place, only
+ * replaced on each refresh, so a list seen before has the same days.
+ */
+const byDay = new WeakMap();
+
+function onDay(log, ownerEmail, date) {
+  let days = byDay.get(log);
+  if (!days) {
+    days = new Map();
+    for (const e of log) {
+      if (e.deleted_at) continue;
+      const at = new Date(e.logged_at);
+      if (Number.isNaN(at.getTime())) continue;
+      const key = `${e.owner_email}|${toDateOnly(at)}`;
+      if (!days.has(key)) days.set(key, []);
+      days.get(key).push(e);
+    }
+    for (const list of days.values()) list.sort((a, b) => (a.logged_at < b.logged_at ? -1 : 1));
+    byDay.set(log, days);
+  }
+  return days.get(`${ownerEmail}|${toDateOnly(date)}`) ?? [];
 }
 
 /** How many times this food has been logged today — drives the undo affordance. */

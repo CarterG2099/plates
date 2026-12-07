@@ -1236,3 +1236,31 @@ test('only your own logs count: the other person\'s and deleted ones don\'t', as
     assert.deepEqual(ranked.filter((f) => f.logged), []);
   });
 });
+
+// ---- the log by day, with years of history ------------------------------------
+
+test('asking for many days reads each entry once, not once per day asked', () => {
+  // 9,500 entries came in from Samsung; Stats asks for 14 days several times
+  // per render, and checking the whole log for each one took eleven seconds.
+  let reads = 0;
+  const log = Array.from({ length: 500 }, (_, i) => {
+    const at = new Date(2026, 0, 1 + i, 12).toISOString();
+    return { owner_email: ME, get logged_at() { reads++; return at; } };
+  });
+  for (let d = 0; d < 14; d++) food.entriesForDay(log, ME, new Date(2026, 0, 1 + d));
+  for (let d = 0; d < 14; d++) food.plannedForDay(log, ME, new Date(2026, 0, 1 + d));
+  assert.ok(reads <= 500, `read ${reads} times for 500 entries`);
+  assert.equal(food.entriesForDay(log, ME, new Date(2026, 0, 3)).length, 1);
+});
+
+test('a new log after a change is read afresh: nothing is remembered from the old one', () => {
+  const day = new Date(2026, 2, 4, 9);
+  const first = [{ id: 'a', owner_email: ME, logged_at: day.toISOString() }];
+  assert.deepEqual(food.entriesForDay(first, ME, day).map((e) => e.id), ['a']);
+  const second = [...first, { id: 'b', owner_email: ME, logged_at: new Date(2026, 2, 4, 8).toISOString() }];
+  assert.deepEqual(food.entriesForDay(second, ME, day).map((e) => e.id), ['b', 'a'], 'in time order');
+  const third = [{ ...first[0], deleted_at: day.toISOString() }, second[1]];
+  assert.deepEqual(food.entriesForDay(third, ME, day).map((e) => e.id), ['b']);
+  assert.deepEqual(food.entriesForDay(second, 'her@example.com', day), [], 'only that person\'s');
+  assert.deepEqual(food.entriesForDay([{ id: 'x', owner_email: ME, logged_at: 'nonsense' }], ME, day), []);
+});
