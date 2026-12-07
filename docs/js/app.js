@@ -7007,6 +7007,8 @@ Alpine.data('statsPage', () => ({
   viewingPhoto: null,
   compareMode: false,
   compareSel: [],
+  // Months tapped open or shut, by key; the rest follow monthOpen().
+  openMonths: {},
   comparing: null,
 
   photoUrls: {},
@@ -7113,6 +7115,17 @@ Alpine.data('statsPage', () => ({
     const email = this.timelineEmail;
     const rows = email ? this.data.progressPhotos.filter((p) => progress.inTimeline(p, email)) : [];
     return progress.photosFor(rows, this.poseFilter);
+  },
+
+  get photoMonths() { return progress.byMonth(this.photos); },
+
+  /** The newest month starts open and the rest folded, until one is tapped. */
+  monthOpen(month) {
+    return this.openMonths[month.key] ?? month.key === this.photoMonths[0]?.key;
+  },
+
+  toggleMonth(month) {
+    this.openMonths = { ...this.openMonths, [month.key]: !this.monthOpen(month) };
   },
 
   /** The photo pad opens on "set a PIN" for the first visit ever, "enter" after. */

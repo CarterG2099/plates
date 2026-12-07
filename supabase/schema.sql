@@ -1707,3 +1707,27 @@ end $$;
 -- Blank, not false, for every other meal: a bulk upsert fills a key one row
 -- leaves out with null, and null has to mean "an ordinary meal".
 alter table plates.meal_combos add column if not exists pending_review boolean;
+
+-- ---- shared meals and batch foods (added 2026-12-07) ----------------------------
+-- The Samsung meals are one list for the household: whoever keeps one keeps it
+-- for both, and either can edit or remove it. Only rows marked shared open up;
+-- every other meal stays its owner's alone. Blank, not false, for the same
+-- bulk-upsert reason as pending_review.
+alter table plates.meal_combos add column if not exists shared boolean;
+alter policy meal_combos_update on plates.meal_combos
+  using (plates.is_owner(owner_email) or (shared is true and plates.can_read(owner_email)))
+  with check (plates.is_owner(owner_email) or (shared is true and plates.can_read(owner_email)));
+alter policy meal_combos_write on plates.meal_combos
+  with check (plates.is_member() and (plates.is_owner(owner_email) or (shared is true and plates.can_read(owner_email))));
+
+-- The Plan tab is shared, and a batch's food is part of it: correcting the
+-- servings of a batch the other person started has to be allowed to land.
+-- Only foods a cook run points at; ordinary foods stay their owner's.
+alter policy foods_update on plates.foods
+  using (plates.is_member() and ((owner_email is null) or plates.is_owner(owner_email)
+    or (plates.can_read(owner_email) and exists (select 1 from plates.cook_runs r where r.food_id = foods.id))))
+  with check (plates.is_member() and ((owner_email is null) or plates.is_owner(owner_email)
+    or (plates.can_read(owner_email) and exists (select 1 from plates.cook_runs r where r.food_id = foods.id))));
+alter policy foods_write on plates.foods
+  with check (plates.is_member() and ((owner_email is null) or plates.is_owner(owner_email)
+    or (plates.can_read(owner_email) and exists (select 1 from plates.cook_runs r where r.food_id = foods.id))));

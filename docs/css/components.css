@@ -665,11 +665,30 @@
 }
 .photo-add-row .btn { flex: 1; text-align: center; }
 
+/* A month of photos: a header that folds it, then its grid. */
+.photo-month { margin-top: var(--space-2); }
+.photo-month-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.photo-month-head b { flex: 1; }
+.photo-month-head small { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+.photo-month-head .fold-chev { color: var(--color-text-muted); }
+.photo-month-head .fold-chev.is-open { transform: rotate(180deg); }
+
 .photo-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 3px;
-  margin-top: var(--space-3);
   border-radius: var(--radius-sm);
   overflow: hidden;
 }

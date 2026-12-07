@@ -2769,6 +2769,15 @@
               <p class="empty" x-show="!pastBatches.length">Batches you weigh and save show up here.</p>
             </section>
 
+            <section class="plan-section">
+              <button class="setting setting-text plan-row" x-show="plan" @click="openShopping()">
+                <b>Shopping list</b>
+                <small x-text="plan ? `${toBuyCount} to buy · Add to Walmart cart from here` : ''"></small>
+              </button>
+              <button class="btn btn-block" @click="planNext()" x-text="plan ? 'New shopping list' : 'Make a shopping list'"></button>
+              <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
+            </section>
+
             <!-- Meals brought in from Samsung Health, until each is kept or removed. -->
             <template x-if="samsungMeals.length">
               <section class="plan-section">
@@ -2781,15 +2790,6 @@
                 </template>
               </section>
             </template>
-
-            <section class="plan-section">
-              <button class="setting setting-text plan-row" x-show="plan" @click="openShopping()">
-                <b>Shopping list</b>
-                <small x-text="plan ? `${toBuyCount} to buy · Add to Walmart cart from here` : ''"></small>
-              </button>
-              <button class="btn btn-block" @click="planNext()" x-text="plan ? 'New shopping list' : 'Make a shopping list'"></button>
-              <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
-            </section>
           </div>
         </template>
 
@@ -3619,27 +3619,6 @@
                           @click="compareMode = !compareMode; compareSel = []">Compare</button>
                 </div>
 
-                <p class="empty" x-show="compareMode && compareSel.length < 2"
-                   style="padding:var(--space-2) 0">
-                  Pick two photos to compare.
-                </p>
-
-                <div class="photo-grid" x-show="photos.length">
-                  <template x-for="p in photos" :key="p.id">
-                    <button class="photo-cell" :class="compareSel.includes(p.id) && 'is-selected'"
-                            @click="tapPhoto(p)">
-                      <img x-show="photoUrl(p)" :src="photoUrl(p) || null" alt="" loading="lazy">
-                      <span class="photo-cell-date" x-text="photoDate(p.taken_on)"></span>
-                      <span class="photo-cell-together" x-show="p.together">Together</span>
-                    </button>
-                  </template>
-                </div>
-
-                <p class="empty" x-show="!photos.length" style="padding:var(--space-3) 0"
-                   x-text="ownerFilter === 'mine'
-                     ? 'No photos yet. Same spot, same light, same pose — future you will want the comparison to be fair.'
-                     : `No photos from ${partnerName} yet.`"></p>
-
                 <!-- Take photo opens the camera inside the app: one tap saves. The
                      library still goes through the save sheet. @click arms
                      pickerHeld so the hide the photo picker causes doesn't relock
@@ -3648,6 +3627,37 @@
                   <button class="btn btn-primary" @click="openCamera()">Take photo</button>
                   <label class="btn" for="pp-library" @click="pickerHeld = true">From library</label>
                 </div>
+
+                <p class="empty" x-show="compareMode && compareSel.length < 2"
+                   style="padding:var(--space-2) 0">
+                  Pick two photos to compare.
+                </p>
+
+                <!-- By month, newest open, so a year of photos folds to a list. -->
+                <template x-for="m in photoMonths" :key="m.key">
+                  <section class="photo-month">
+                    <button class="photo-month-head" @click="toggleMonth(m)" :aria-expanded="monthOpen(m)">
+                      <b x-text="m.label"></b>
+                      <small x-text="m.photos.length"></small>
+                      <svg class="icon fold-chev" :class="monthOpen(m) && 'is-open'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <div class="photo-grid" x-show="monthOpen(m)">
+                      <template x-for="p in m.photos" :key="p.id">
+                        <button class="photo-cell" :class="compareSel.includes(p.id) && 'is-selected'"
+                                @click="tapPhoto(p)">
+                          <img x-show="photoUrl(p)" :src="photoUrl(p) || null" alt="" loading="lazy">
+                          <span class="photo-cell-date" x-text="photoDate(p.taken_on)"></span>
+                          <span class="photo-cell-together" x-show="p.together">Together</span>
+                        </button>
+                      </template>
+                    </div>
+                  </section>
+                </template>
+
+                <p class="empty" x-show="!photos.length" style="padding:var(--space-3) 0"
+                   x-text="ownerFilter === 'mine'
+                     ? 'No photos yet. Same spot, same light, same pose — future you will want the comparison to be fair.'
+                     : `No photos from ${partnerName} yet.`"></p>
               </div>
             </template>
           </div>

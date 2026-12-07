@@ -1242,8 +1242,14 @@ export async function logFood({ food, quantity, unit, ownerEmail, date, planned 
  * if the food behind it is removed.
  */
 export async function saveCombo({ id, name, items, pending_review }, ownerEmail) {
+  // A shared meal stays shared, and stays its first owner's, whoever edits it:
+  // the row is replaced whole, so leaving these out would take it from the
+  // other person.
+  const existing = id ? await local.get('meal_combos', id) : null;
+  const shared = existing?.shared === true;
   const row = await local.save('meal_combos', {
     ...(id ? { id } : {}),
+    ...(shared ? { shared: true } : {}),
     ...(pending_review !== undefined ? { pending_review } : {}),
     name: name.trim(),
     items: items.map((i) => ({
@@ -1255,7 +1261,7 @@ export async function saveCombo({ id, name, items, pending_review }, ownerEmail)
       // meal built from a photo is a set of estimates, not a set of foods.
       ...(i.food_id ? {} : Object.fromEntries(MACROS.map((m) => [m, i[m] ?? null]))),
     })),
-  }, ownerEmail);
+  }, shared ? existing.owner_email : ownerEmail);
 
   sync.nudge();
   return row;
@@ -1289,20 +1295,21 @@ export async function deleteCombo(id) {
   return row;
 }
 
-/** Yours, still alive, newest first. */
+/** Yours and the household's shared ones, still alive, by name. */
 export function ownedCombos(combos, ownerEmail) {
   return combos
-    .filter((c) => c.owner_email === ownerEmail && !c.deleted_at && !c.pending_review)
+    .filter((c) => (c.owner_email === ownerEmail || c.shared === true) && !c.deleted_at && !c.pending_review)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
  * Meals brought in from Samsung Health, waiting on the Plan tab to be gone
  * through. Kept out of ownedCombos, so none shows when logging until it's kept.
+ * One list for both of you: a shared one shows whoever brought it in.
  */
 export function pendingCombos(combos, ownerEmail) {
   return combos
-    .filter((c) => c.owner_email === ownerEmail && !c.deleted_at && c.pending_review)
+    .filter((c) => (c.owner_email === ownerEmail || c.shared === true) && !c.deleted_at && c.pending_review)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

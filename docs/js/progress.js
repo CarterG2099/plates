@@ -78,6 +78,29 @@ export function photosFor(rows, pose = 'all') {
       : (a.taken_on < b.taken_on ? 1 : -1)));
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
+
+/**
+ * Photos in months, in the order given (newest first from photosFor), so each
+ * month can fold away and the list stops growing down the page.
+ * [{key: '2026-12', label: 'December 2026', photos}]
+ */
+export function byMonth(photos) {
+  const months = [];
+  for (const p of photos ?? []) {
+    const key = String(p.taken_on ?? '').slice(0, 7);
+    let month = months.at(-1);
+    if (month?.key !== key) {
+      const [y, m] = key.split('-').map(Number);
+      month = { key, label: MONTHS[m - 1] ? `${MONTHS[m - 1]} ${y}` : 'Undated', photos: [] };
+      months.push(month);
+    }
+    month.photos.push(p);
+  }
+  return months;
+}
+
 /**
  * The logged weight nearest to when the photo was taken, for the compare view.
  * A photo without a weigh-in nearby gets nothing rather than a stale number —

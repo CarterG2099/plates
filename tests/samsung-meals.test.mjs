@@ -123,3 +123,50 @@ test('Remove takes a meal off the list without keeping it', async () => {
   assert.deepEqual(page.samsungMeals, []);
   assert.equal(page.mode, 'home');
 });
+
+// ---- one list for the household --------------------------------------------------
+
+const HER = 'her@example.com';
+
+test('a shared meal is on both lists, and only a shared one', async () => {
+  await setup();
+  const hers = await local.save('meal_combos', { ...OATS_MEAL, name: 'Her Oats', shared: true }, HER);
+  const herOwn = await local.save('meal_combos', { ...OATS_MEAL, name: 'Her Private' }, HER);
+  const herKept = await local.save('meal_combos', { name: 'Her Shake', items: [], shared: true, pending_review: false }, HER);
+  const all = await local.all('meal_combos');
+  assert.ok(food.pendingCombos(all, ME).some((c) => c.id === hers.id), 'hers to go through too');
+  assert.ok(!food.pendingCombos(all, ME).some((c) => c.id === herOwn.id), 'not one she kept to herself');
+  assert.ok(food.ownedCombos(all, ME).some((c) => c.id === herKept.id), 'kept by her, there when I log');
+  assert.ok(!food.ownedCombos(all, ME).some((c) => c.id === hers.id), 'not until it is kept');
+});
+
+test('keeping a shared meal keeps it for both: still shared, still its owner\'s', async () => {
+  const { oats } = await setup();
+  const hers = await local.save('meal_combos', { ...OATS_MEAL, name: 'Her Oats', shared: true }, HER);
+  await Alpine.store('data').refreshCore();
+  const page = Alpine.reactive(components.planPage());
+  page.openReview(page.samsungMeals.find((c) => c.id === hers.id));
+  const [r1, r2] = page.reviewing.rows;
+  r1.food = oats; r1.quantity = 80;
+  page.leaveOut(r2);
+  await page.keepReviewed();
+
+  const kept = await local.get('meal_combos', hers.id);
+  assert.equal(kept.owner_email, HER, 'the database lets either of you change it only while it is hers and shared');
+  assert.equal(kept.shared, true);
+  assert.equal(kept.pending_review, false);
+  assert.ok(food.ownedCombos(await local.all('meal_combos'), HER).some((c) => c.id === hers.id), 'and shows when she logs');
+});
+
+test('editing a shared meal later leaves it shared, and an ordinary one stays ordinary', async () => {
+  const { mine } = await setup();
+  const hers = await local.save('meal_combos', { name: 'Her Shake', items: [], shared: true, pending_review: false }, HER);
+  await food.saveCombo({ id: hers.id, name: 'Her Shake, bigger', items: [] }, ME);
+  const after = await local.get('meal_combos', hers.id);
+  assert.deepEqual([after.owner_email, after.shared, after.name], [HER, true, 'Her Shake, bigger']);
+
+  await food.saveCombo({ id: mine.id, name: 'Protein Shake', items: [] }, ME);
+  const plain = await local.get('meal_combos', mine.id);
+  assert.equal(plain.shared, undefined, 'never marked shared by being edited');
+  assert.equal(plain.owner_email, ME);
+});
