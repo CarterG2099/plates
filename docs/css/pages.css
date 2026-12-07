@@ -2686,6 +2686,7 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .ring-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; line-height: 1.15; }
 .ring-line b { font-size: var(--text-lg); font-weight: 700; }
 .ring-of { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ring-row .ring-planned { margin-top: 2px; font-variant-numeric: tabular-nums; color: var(--color-text-dim); }
 .over-tag {
   font-size: 11px;
   font-weight: 700;

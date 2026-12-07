@@ -236,6 +236,8 @@
                     <span class="ring-of" x-text="r.of"></span>
                     <span class="over-tag" :class="`is-${r.key}`" x-show="r.over" x-text="r.overText"></span>
                   </span>
+                  <!-- With a plan: what it adds to this number, and where that lands. -->
+                  <small class="ring-planned" x-show="r.planned" x-text="r.planned"></small>
                 </button>
               </template>
             </div>
