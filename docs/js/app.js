@@ -685,7 +685,7 @@ const raw = {
   goals: [], foods: [], log: [], combos: [], templates: [], weightLog: [], dayMarks: [],
   exercises: [], routines: [], routineExercises: [], sessions: [], sessionSets: [],
   progressPhotos: [],
-  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [], containers: [], cookRuns: [], ingredientNutrition: [],
+  mealPlans: [], shoppingItems: [], walmartItems: [], walmartProducts: [], ingredientMeasures: [], containers: [], cookRuns: [], ingredientNutrition: [], ingredientProducts: [],
   messages: [], messageReactions: [],
   index: workout.buildIndex([], [], ''),
   prior: new Map(),
@@ -749,7 +749,7 @@ Alpine.store('data', {
   async refreshCore() {
     const [goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
       mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
-      cookRuns, ingredientNutrition, messageRows, reactionRows] = await Promise.all([
+      cookRuns, ingredientNutrition, ingredientProducts, messageRows, reactionRows] = await Promise.all([
       local.all('goals'),
       local.all('foods'),
       local.all('food_log'),
@@ -766,13 +766,14 @@ Alpine.store('data', {
       local.all('containers'),
       local.all('cook_runs'),
       local.all('ingredient_nutrition'),
+      local.all('ingredient_products'),
       local.all('messages'),
       local.all('message_reactions'),
     ]);
 
     Object.assign(raw, { goals, foods, log, combos, templates, weightLog, progressPhotos, dayMarks,
       mealPlans, shoppingItems, walmartItems, walmartProducts, ingredientMeasures, containers,
-      cookRuns, ingredientNutrition, messages: messageRows, messageReactions: reactionRows });
+      cookRuns, ingredientNutrition, ingredientProducts, messages: messageRows, messageReactions: reactionRows });
     this.ready = true;
     this.version++;
   },
@@ -5628,7 +5629,7 @@ Alpine.data('planPage', () => ({
     this.weighing = {
       recipeId: null, term: '', servings: null, times: 1,
       containerId: null, full: '', loads: [], portions: null, error: '', saving: false,
-      runId: null, edit: null, extra: null, matching: null, looking: false, lookupError: '',
+      runId: null, edit: null, extra: null, matching: null, product: null, looking: false, lookupError: '',
     };
   },
 
@@ -5680,19 +5681,22 @@ Alpine.data('planPage', () => ({
   },
 
   get cookLines() {
-    return this.weighRecipe ? cook.linesOf(this.weighRecipe, this.weighing.times, this.cookRun) : [];
+    return this.weighRecipe
+      ? cook.linesOf(this.weighRecipe, this.weighing.times, this.cookRun, snapshot().ingredientProducts)
+      : [];
   },
 
   get cookChanges() {
     const data = snapshot();
-    return cook.changesOf(this.cookLines, this.cookRun.extras, data.ingredientNutrition, data.ingredientMeasures);
+    return cook.changesOf(this.cookLines, this.cookRun.extras, data.ingredientNutrition, data.ingredientMeasures,
+      data.ingredientProducts);
   },
 
-  /** "7 oz instead", "Skipped", or nothing for a line cooked as written. */
+  /** "7 oz used · Great Value Greek Yogurt", "Skipped", or nothing for a line cooked as written. */
   cookTag(line) {
     if (line.status === 'skipped') return 'Skipped';
-    if (line.status === 'changed') return `${cook.amountText(line.used.qty, line.used.unit, '')} used`;
-    return '';
+    const used = line.status === 'changed' ? `${cook.amountText(line.used.qty, line.used.unit, '')} used` : '';
+    return [used, line.product?.name].filter(Boolean).join(' · ');
   },
 
   /** What a change does to the pot, once it's known. */
@@ -5782,9 +5786,52 @@ Alpine.data('planPage', () => ({
     }
   },
 
+  // ---- which product you used: one of your foods in place of the generic match ----
+
+  /** Opened from a line, searching your foods for its name. */
+  openUsed(line) {
+    const w = this.weighing;
+    w.edit = null;
+    const generic = measures.nutritionOf(line.nutritionKey ?? line.key, snapshot().ingredientNutrition);
+    w.product = { i: line.i, key: line.nutritionKey ?? line.key, name: line.name, term: line.name, generic: generic?.usda_name ?? null };
+  },
+
+  get usedRows() {
+    const p = this.weighing?.product;
+    return p ? cook.productChoices(snapshot().foods, p.term).slice(0, 30) : [];
+  },
+
+  /** "61 kcal, 10.3 g protein per 100 g". */
+  usedHint(food) {
+    const per = cook.per100OfFood(food);
+    return `${Math.round(per.calories)} kcal, ${per.protein_g ?? '–'} g protein per 100 g`;
+  },
+
+  usedLabel(food) { return cook.productName(food); },
+
+  /** This batch uses it, and it's remembered for the household's next one. */
+  async pickUsed(food) {
+    const p = this.weighing.product;
+    const product = await cook.rememberProduct(p.key, food, this.email, snapshot().ingredientProducts);
+    this.weighing.product = null;
+    await this.writeRun(cook.withLine(this.cookRun, p.i, { product, done: true }));
+    await this.fillCook();
+  },
+
+  /** Back to the generic match, here and next time. */
+  async useGeneric() {
+    const p = this.weighing.product;
+    await cook.forgetProduct(p.key, snapshot().ingredientProducts);
+    this.weighing.product = null;
+    await this.writeRun(cook.withLine(this.cookRun, p.i, { product: null }));
+  },
+
   /** USDA's other matches for an ingredient, to swap the one it took. */
   async openMatch(change) {
     const w = this.weighing;
+    // A product you picked is changed where it was picked.
+    const line = change.source === 'food' && change.i != null ? this.cookLines.find((l) => l.i === change.i) : null;
+    if (line) { this.openUsed(line); return; }
     const key = change.name.toLowerCase().trim();
     w.matching = { key, name: change.name, term: change.name, results: [], busy: true, error: '' };
     await this.searchMatch();

@@ -36,6 +36,7 @@ const PULL_ORDER = [
   'containers',
   'cook_runs',
   'ingredient_nutrition',
+  'ingredient_products',
   'messages',
   'message_reactions',
 ];

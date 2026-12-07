@@ -50,7 +50,9 @@ test('lookup-usda gives the reference to members and recipes editors, read with 
 
 test('members read every row of the reference tables; writing is unchanged, and no policy asks the recipes allowlist', async () => {
   const schema = await read('../supabase/schema.sql');
-  const block = schema.slice(schema.indexOf('-- ---- shared ingredient reference'));
+  const start = schema.indexOf('-- ---- shared ingredient reference');
+  const end = schema.indexOf('\n-- ---- ', start + 1);
+  const block = schema.slice(start, end === -1 ? undefined : end);
   assert.match(block, /array\['ingredient_nutrition', 'ingredient_measures', 'walmart_products'\]/);
   assert.match(block, /create policy %1\$s_read on plates\.%1\$I for select using \(plates\.is_member\(\)\)/);
   assert.doesNotMatch(block, /_write|_update|allowed_emails|is_editor/);

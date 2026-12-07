@@ -1527,3 +1527,37 @@ create policy plates_pots_insert on storage.objects for insert to authenticated
   with check (bucket_id = 'plates-pots' and plates.is_member());
 create policy plates_pots_delete on storage.objects for delete to authenticated
   using (bucket_id = 'plates-pots' and plates.is_member());
+
+-- ---- the product a batch's ingredient was (added 2026-12-07) -----------------------
+-- Which of your foods an ingredient was when you cooked (Great Value nonfat
+-- Greek yogurt, not USDA's generic one), remembered for the household so the
+-- next batch takes it again. See cook.js. Apart from ingredient_nutrition on
+-- purpose: that is shared with the recipes app, whose figures keep the generic
+-- matches. per100 is the food's figures when it was picked, a snapshot.
+create table if not exists plates.ingredient_products (
+  id             uuid primary key,
+  owner_email    text not null default auth.email(),
+  ingredient_key text not null,
+  food_id        uuid,
+  name           text not null,
+  per100         jsonb not null,
+  updated_at     timestamptz not null default now(),
+  deleted_at     timestamptz
+);
+do $$
+declare t text;
+begin
+  foreach t in array array['ingredient_products'] loop
+    execute format('alter table plates.%I enable row level security', t);
+    execute format('drop policy if exists %1$s_read   on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_write  on plates.%1$I', t);
+    execute format('drop policy if exists %1$s_update on plates.%1$I', t);
+    execute format('create policy %1$s_read on plates.%1$I for select using (plates.can_read(owner_email))', t);
+    execute format('create policy %1$s_write on plates.%1$I for insert with check (plates.can_read(owner_email))', t);
+    execute format('create policy %1$s_update on plates.%1$I for update using (plates.can_read(owner_email)) with check (plates.can_read(owner_email))', t);
+    execute format('revoke all on plates.%I from anon, authenticated', t);
+    execute format('grant select, insert, update on plates.%I to authenticated', t);
+    execute format('grant select, insert, update, delete on plates.%I to service_role', t);
+    execute format('create index if not exists %1$s_sync_idx on plates.%1$I (updated_at)', t);
+  end loop;
+end $$;
