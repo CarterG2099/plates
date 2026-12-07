@@ -729,3 +729,33 @@ test('Cook shows no FatSecret credit under its matches or its changes', async ()
   assert.doesNotMatch(changes, /fatsecret-credit|Powered by fatsecret/i);
   assert.equal(Alpine.reactive(components.planPage()).hasFatSecretMatch, undefined);
 });
+
+const YOGURT = { ingredient_key: 'greek yogurt', usda_name: 'Yogurt, Greek, plain, nonfat',
+  per100: { calories: 59, protein_g: 10.3, carbs_g: 3.6, fat_g: 0.4, fiber_g: 0, sodium_mg: 36 } };
+
+test('a picked product missing a figure leaves the generic one in, rather than taking it out', () => {
+  const product = { food_id: 'f', name: 'Store yogurt', per100: { calories: 60, protein_g: null, carbs_g: 4, fat_g: 0, fiber_g: null, sodium_mg: null } };
+  const lines = [{ i: 0, key: 'greek yogurt', nutritionKey: 'greek yogurt', name: 'greek yogurt', qty: 200, unit: 'g',
+    status: 'as written', used: null, product }];
+  const { adjust, changes } = cook.changesOf(lines, [], [YOGURT], [], []);
+  assert.equal(adjust.protein_g, 0, 'protein unknown on the label: the generic 20.6 g stays');
+  assert.equal(adjust.sodium_mg, 0);
+  assert.equal(adjust.calories, 2, 'a figure the product does give still replaces the generic one');
+  assert.equal(changes[0].calories, 2);
+});
+
+test('a "to taste" line can be changed or skipped without holding up the batch', () => {
+  const salt = { ingredient_key: 'salt', usda_name: 'Salt, table', per100: { calories: 0, sodium_mg: 38758 } };
+  const recipe = { ingredient_items: [{ qty: null, unit: null, name: 'salt' }] };
+
+  const [changed] = cook.linesOf(recipe, 1, { lines: [{ i: 0, status: 'changed', qty: 1, unit: 'tsp' }] });
+  const res = cook.changesOf([changed], [], [salt], [], []);
+  assert.equal(res.changes[0].waiting, null, 'nothing was in the recipe for it, so only what went in counts');
+  assert.deepEqual(res.needWeights, []);
+  assert.ok(res.adjust.sodium_mg > 2000, `a teaspoon of salt went in: ${res.adjust.sodium_mg} mg`);
+
+  const [skipped] = cook.linesOf(recipe, 1, { lines: [{ i: 0, status: 'skipped' }] });
+  const none = cook.changesOf([skipped], [], [salt], [], []);
+  assert.deepEqual(none.changes, [], 'skipping what was never counted changes nothing');
+  assert.deepEqual(none.needWeights, []);
+});

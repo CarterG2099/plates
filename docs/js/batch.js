@@ -141,7 +141,7 @@ export function workOut({ recipe, servings, times, full, container, portions, ad
     totalCalories: round(total('calories')),
     cooked: round(cooked),
     portions: count,
-    portionGrams: round(cooked / count),
+    portionGrams: round(cooked / count, 1),
     perPortion,
   };
 }

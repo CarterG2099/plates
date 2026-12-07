@@ -126,7 +126,10 @@ export function changesOf(lines, extras, nutrition, learned = [], products = [])
       into = product.per100;
     }
     const figure = (m) => {
-      const inPer = into?.[m];
+      // A product that never gave a figure is not proof the food has none:
+      // the generic match's stands in, or picking it took that figure out of
+      // the batch and put nothing back.
+      const inPer = into?.[m] ?? (product ? record?.per100?.[m] : null);
       const outPer = record?.per100?.[m];
       return (inPer == null ? 0 : (put / 100) * Number(inPer)) - (outPer == null ? 0 : (out / 100) * Number(outPer));
     };
@@ -145,7 +148,11 @@ export function changesOf(lines, extras, nutrition, learned = [], products = [])
     if (line.status === 'as written' && !line.product) continue;
     const key = line.nutritionKey ?? line.key;
     const entry = { i: line.i, name: line.name };
-    const planned = grams(line.qty, line.unit, line.key, line.name);
+    // A line with no amount ("salt to taste") was never in the recipe's
+    // figures, so nothing comes out for it, and skipping it changes nothing.
+    // Asking its weight held the batch up with nothing to weigh.
+    if (line.qty == null && line.status !== 'changed') continue;
+    const planned = line.qty == null ? 0 : grams(line.qty, line.unit, line.key, line.name);
     if (line.status === 'skipped') { add({ kind: 'skipped', ...entry }, key, planned, 0); continue; }
     const used = line.status === 'changed' ? grams(line.used?.qty, line.used?.unit, line.key, line.name) : planned;
     add({ kind: line.status === 'changed' ? 'changed' : 'product', ...entry }, key, planned, used, line.product);

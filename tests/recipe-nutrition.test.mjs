@@ -238,6 +238,7 @@ test('the sheet: each line with its grams, calories and match, and what\'s still
   assert.equal(page.breakdownLineText(result.lines[3]), 'No amount, so not counted');
   assert.equal(page.breakdownLineText({ counted: true, waiting: 'weight' }), 'Waiting to learn what it weighs');
   assert.equal(page.breakdownLineText({ counted: true, waiting: 'nutrition', grams: 85 }), '85 g · not found yet — tap to search');
+  assert.equal(page.breakdownLineText({ counted: true, waiting: null, grams: 85, calories: null, match: 'Mystery' }), '85 g · calories unknown · Mystery');
 
   Alpine.store('recipes').list[0].nutrition_source = 'manual';
   Alpine.store('recipes').list[0].calories = result.perServing.calories;

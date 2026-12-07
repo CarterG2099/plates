@@ -38,7 +38,7 @@ test('the pot\'s total over its cooked weight: 9 portions of the chili', () => {
 
 test('a different number of portions shares the same pot', () => {
   const r = batch.workOut({ recipe: CHILI, servings: 6, times: 1.5, full: 6360, container: POT, portions: 8 });
-  assert.equal(r.portionGrams, 506);
+  assert.equal(r.portionGrams, 506.3);
   assert.equal(r.perPortion.calories, 504);
   assert.equal(r.perPortion.protein_g, 72);
 });
@@ -370,4 +370,12 @@ test('pot photos are private: readable only through a pot you can read, uploaded
   assert.match(block, /plates_pots_read[\s\S]*?c\.photo_path = storage\.objects\.name and plates\.can_read\(c\.owner_email\)/);
   assert.match(block, /plates_pots_insert[\s\S]*?plates\.is_member\(\)/);
   assert.doesNotMatch(block, /allowed_emails|using \(true\)/);
+});
+
+test('a small portion keeps its tenth of a gram, so logging it by grams comes out right', () => {
+  // 25 g of dressing in 10 portions: 2.5 g each, which rounded to 3 g made a
+  // 2.5 g log come to 10 kcal instead of 12.
+  const r = batch.workOut({ recipe: { calories: 120 }, servings: 1, times: 1, full: 25, container: null, portions: 10 });
+  assert.equal(r.portionGrams, 2.5);
+  assert.equal(r.perPortion.calories, 12);
 });

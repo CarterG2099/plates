@@ -281,3 +281,11 @@ test('a recipe adds up from the shared rows alone, the same arithmetic both apps
   assert.deepEqual(short.needNutrition, ['black beans']);
   assert.deepEqual(short.missing, ['one ingredient still to look up']);
 });
+
+test('a line whose match never gave calories shows them as unknown, not 0 kcal', () => {
+  const recipe = { servings_count: 2, ingredient_items: [{ qty: 100, unit: 'g', name: 'mystery' }] };
+  const res = m.workOut(recipe, [{ ingredient_key: 'mystery', usda_name: 'Mystery', per100: { calories: null, protein_g: 5 } }]);
+  assert.equal(res.lines[0].calories, null);
+  assert.equal(res.perServing.calories, null);
+  assert.equal(res.perServing.protein_g, 2.5);
+});

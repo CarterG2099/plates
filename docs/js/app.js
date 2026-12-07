@@ -2841,7 +2841,7 @@ Alpine.data('logPage', () => ({
     if (!line.counted) return 'No amount, so not counted';
     if (line.waiting === 'weight') return 'Waiting to learn what it weighs';
     if (line.waiting === 'nutrition') return `${line.grams} g · not found yet — tap to search`;
-    return `${line.grams} g · ${line.calories} kcal · ${line.match}`;
+    return `${line.grams} g · ${line.calories == null ? 'calories unknown' : `${line.calories} kcal`} · ${line.match}`;
   },
 
   async openRecipeMatch(line) {

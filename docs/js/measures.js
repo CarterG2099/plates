@@ -502,7 +502,7 @@ export function workOut(recipe, nutrition, learned = []) {
     lines.push({
       ...line,
       grams: round(g.grams, 0),
-      calories: round((g.grams / 100) * Number(record.per100?.calories ?? 0), 0),
+      calories: record.per100?.calories == null ? null : round((g.grams / 100) * Number(record.per100.calories), 0),
       match: record.usda_name,
       source: record.source ?? 'usda',
       waiting: null,
