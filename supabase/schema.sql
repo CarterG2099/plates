@@ -1570,3 +1570,36 @@ alter table plates.ingredient_products add column if not exists basis text not n
 -- new code and only the latest was kept, so Taken on a phone still showing an
 -- earlier ask marked nothing, and looked as if it had.
 alter table plates.reminder_sends add column if not exists token_hashes text[] not null default '{}';
+
+-- An older change never replaces a newer one (added 2026-12-07). The app syncs
+-- by upsert, last write wins on updated_at, but the server took any upsert: a
+-- phone that edited a row offline and came back after the laptop had edited
+-- it since put its older copy over the newer one. Skipping the update, rather
+-- than raising, lets the push carry on; the pull then brings the newer row
+-- down to the phone. Every table sync.js pulls; keep the two lists the same.
+create or replace function plates.keep_newer() returns trigger
+  language plpgsql set search_path = ''
+as $$
+begin
+  if new.updated_at < old.updated_at then return null; end if;
+  return new;
+end;
+$$;
+
+revoke execute on function plates.keep_newer() from public, anon, authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'goals', 'day_templates', 'foods', 'food_log', 'weight_log', 'meal_combos',
+    'exercises', 'routines', 'routine_exercises', 'sessions', 'session_sets',
+    'exercise_notes', 'progress_photos', 'day_marks', 'meal_plans',
+    'shopping_items', 'walmart_items', 'walmart_products', 'ingredient_measures',
+    'containers', 'cook_runs', 'ingredient_nutrition', 'ingredient_products',
+    'messages', 'message_reactions'
+  ] loop
+    execute format('drop trigger if exists %1$s_keep_newer on plates.%1$I', t);
+    execute format('create trigger %1$s_keep_newer before update on plates.%1$I for each row execute function plates.keep_newer()', t);
+  end loop;
+end $$;

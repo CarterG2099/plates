@@ -127,3 +127,28 @@ test('the sync line says when something couldn\'t be saved', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
   assert.match(src, /if \(this\.rejected\) return `Synced · \$\{this\.rejected\} not saved`;/);
 });
+
+// ---- an older change never replaces a newer one ------------------------------
+// The server's half of last-write-wins: a trigger skips an update older than
+// the row. Every table sync.js pulls needs it, or an offline phone's stale copy
+// overwrites the laptop's newer edit there.
+
+import { readFile } from 'node:fs/promises';
+
+const source = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+const names = (text) => [...text.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+
+test('every table the app syncs keeps the newer change on the server', async () => {
+  const sync = await source('../docs/js/sync.js');
+  const pulled = names(sync.match(/const PULL_ORDER = \[([\s\S]*?)\];/)[1]);
+
+  const sql = await source('../supabase/schema.sql');
+  const start = sql.indexOf('create or replace function plates.keep_newer()');
+  assert.ok(start > 0, 'keep_newer is defined');
+  const block = sql.slice(start);
+  assert.match(block, /if new\.updated_at < old\.updated_at then return null; end if;/);
+  assert.match(block, /before update on plates\.%1\$I for each row execute function plates\.keep_newer\(\)/);
+  const guarded = names(block.match(/foreach t in array array\[([\s\S]*?)\] loop/)[1]);
+
+  assert.deepEqual(guarded, pulled);
+});
