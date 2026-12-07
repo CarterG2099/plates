@@ -238,6 +238,8 @@ export async function morningMessage(db: SupabaseLike, owner: string, today: str
       .from("session_sets")
       .select("exercise_name, weight_lb, reps")
       .eq("session_id", sessions[0].id)
+      // A deleted set (a typo'd 315) was quoted back as what you put up.
+      .is("deleted_at", null)
       .not("completed_at", "is", null)
       .eq("is_warmup", false)
       .not("weight_lb", "is", null)

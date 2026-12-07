@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const d = await import('../supabase/functions/notify-reminders/due.ts');
 const { nudge, UNFINISHED_BELOW } = await import('../supabase/functions/notify-reminders/nudge.ts');
-const { compose, streaks } = await import('../supabase/functions/notify-reminders/morning.ts');
+const { compose, streaks, morningMessage } = await import('../supabase/functions/notify-reminders/morning.ts');
 
 const at = (iso) => d.localParts(new Date(iso), d.ZONE);
 
@@ -322,4 +322,61 @@ test('the service worker answers Taken without opening the app, and opens it if 
   assert.match(sw, /body: JSON\.stringify\(\{ token: taken\.token \}\)/);
   assert.match(sw, /\.catch\(\(\) => self\.clients\.openWindow\('\/#reminders'\)\)/);
   assert.match(sw, /data: \{ url: data\.url \|\| '\/#train', taken: data\.taken \?\? null \}/);
+});
+
+// ---- the morning line reads the database as it is -------------------------------
+
+test('the morning line never quotes a set that was deleted', async () => {
+  // The 315 was a typo, deleted in the app; the row stays with deleted_at set.
+  const tables = {
+    sessions: [{ id: 's1', name: 'Push', started_at: '2026-12-06T01:00:00Z', ended_at: '2026-12-06T02:00:00Z', owner_email: 'me', deleted_at: null }],
+    session_sets: [
+      { session_id: 's1', exercise_name: 'Bench Press', weight_lb: 315, reps: 5, completed_at: 'x', is_warmup: false, deleted_at: '2026-12-06T01:30:00Z' },
+      { session_id: 's1', exercise_name: 'Bench Press', weight_lb: 185, reps: 5, completed_at: 'x', is_warmup: false, deleted_at: null },
+    ],
+  };
+  // Applies only the filters the code asks for, as PostgREST would.
+  const db = {
+    from(t) {
+      let rows = tables[t].slice();
+      const q = {
+        select() { return q; },
+        eq(c, v) { rows = rows.filter((r) => r[c] === v); return q; },
+        is(c, v) { rows = rows.filter((r) => r[c] === v); return q; },
+        not(c, op, v) { rows = rows.filter((r) => r[c] !== v); return q; },
+        order(c, { ascending }) { rows.sort((a, b) => (a[c] < b[c] ? -1 : 1) * (ascending ? 1 : -1)); return q; },
+        limit(n) { rows = rows.slice(0, n); return q; },
+        then(res) { return Promise.resolve({ data: rows }).then(res); },
+      };
+      return q;
+    },
+  };
+  // The personal lines, then the last of them: the one naming a lift.
+  const real = Math.random;
+  let calls = 0;
+  Math.random = () => (++calls === 1 ? 0.1 : 0.999);
+  let said;
+  try { said = await morningMessage(db, 'me', '2026-12-07', 'America/Denver'); } finally { Math.random = real; }
+  assert.match(said, /^You put up 185 × 5 on Bench Press/);
+});
+
+test('a reminder at a time the clocks skip still goes, at the first minute after', () => {
+  const r = { kind: 'meds', at_time: '02:30', days: [0, 1, 2, 3, 4, 5, 6], enabled: true, deleted_at: null };
+  // Every minute of Sunday 8 March 2026 in Denver, when 2:00 becomes 3:00.
+  const fired = [];
+  for (let t = Date.parse('2026-03-08T07:00:00Z'); t < Date.parse('2026-03-09T07:00:00Z'); t += 60_000) {
+    const now = new Date(t);
+    const p = d.localParts(now, d.ZONE);
+    if (p.date === '2026-03-08' && d.whatIsDue(r, null, p, now) === 'first') fired.push(p.minutes);
+  }
+  assert.equal(fired[0], 180, 'at 3:00');
+
+  // And an ordinary day is as before: on time, for the catch-up window, and not after.
+  const day = [];
+  for (let t = Date.parse('2026-03-10T06:00:00Z'); t < Date.parse('2026-03-11T06:00:00Z'); t += 60_000) {
+    const now = new Date(t);
+    const p = d.localParts(now, d.ZONE);
+    if (d.whatIsDue(r, null, p, now) === 'first') day.push(p.minutes);
+  }
+  assert.deepEqual(day, Array.from({ length: d.CATCH_UP_MIN }, (_, i) => 150 + i));
 });

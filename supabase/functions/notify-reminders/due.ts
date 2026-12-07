@@ -90,16 +90,24 @@ const minutesOf = (time: string) => {
 export function whatIsDue(
   r: Reminder,
   send: Send | null,
-  local: { minutes: number; weekday: number },
+  local: { minutes: number; weekday: number; date?: string },
   now: Date,
+  zone = ZONE,
 ): "first" | "nag" | null {
   if (!r.enabled || r.deleted_at) return null;
   if (send?.taken_at || send?.skipped) return null;
 
   if (!send || send.sends === 0) {
     if (!r.days.includes(local.weekday)) return null;
-    const late = local.minutes - minutesOf(r.at_time);
-    return late >= 0 && late < CATCH_UP_MIN ? "first" : null;
+    const at = minutesOf(r.at_time);
+    const late = local.minutes - at;
+    if (late >= 0 && late < CATCH_UP_MIN) return "first";
+    // A time the clocks skip (2:30 on the night they spring forward) never
+    // comes round, so it goes at the first minute after: the wall clock went
+    // past it within the last CATCH_UP_MIN real minutes.
+    const before = localParts(new Date(now.getTime() - CATCH_UP_MIN * 60_000), zone);
+    return local.date != null && before.date === local.date && before.minutes < at && at <= local.minutes
+      ? "first" : null;
   }
 
   if (!send.last_sent_at) return null;
