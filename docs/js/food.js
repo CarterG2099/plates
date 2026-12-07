@@ -538,8 +538,12 @@ export function rankFoods(foods, log, ownerEmail) {
   const cutoff = now - RANK_WINDOW_DAYS * DAY_MS;
 
   const stats = new Map();
+  // Ever, not just inside the window: search still favours a food you logged
+  // a year ago over one you never have (see searchFoods).
+  const ever = new Set();
   for (const e of log) {
     if (e.owner_email !== ownerEmail || e.deleted_at || !e.food_id) continue;
+    ever.add(e.food_id);
 
     const at = new Date(e.logged_at).getTime();
     if (!(at >= cutoff)) continue;      // also rejects an unparseable date
@@ -566,6 +570,7 @@ export function rankFoods(foods, log, ownerEmail) {
         ...f,
         count: s?.count ?? 0,
         frecency: s?.frecency ?? 0,
+        logged: ever.has(f.id),
         lastLoggedAt: s?.last ?? null,
         ...lastAmount(f, s?.quantity ?? null, s?.unit ?? null),
       };
@@ -746,6 +751,21 @@ function matchWeight(food, q) {
   return Math.max(whole, total / terms.length);
 }
 
+/**
+ * How much a food you've logged counts for in search, over one you haven't:
+ * three times, up to six for what you're eating now.
+ *
+ * It was 1 + frecency, which fades to nothing: logged once three weeks ago
+ * was worth half again, six months ago nothing, so one of the other person's
+ * foods, or a lookup you saved and never ate, came above the one you log
+ * whenever its name matched the typing a little better. Now a word match on
+ * your food beats a prefix match on one you've never had; typing a food's
+ * exact name still finds that food first.
+ */
+export function historyBoost(food) {
+  return food.logged ? 3 + Math.min(food.frecency ?? 0, 3) : 1;
+}
+
 /** Local search. Nothing here is worth a network call. */
 export function searchFoods(ranked, term) {
   const q = fold(term.trim());
@@ -754,8 +774,11 @@ export function searchFoods(ranked, term) {
   return ranked
     .map((f) => ({ food: f, weight: matchWeight(f, q) }))
     .filter((m) => m.weight > 0)
-    .map((m) => ({ ...m.food, score: m.weight * (1 + m.food.frecency) }))
-    .sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
+    .map((m) => ({ ...m.food, exact: m.weight >= WEIGHT.exact, score: m.weight * historyBoost(m.food) }))
+    // The whole name typed, or its barcode scanned, is the one thing that
+    // isn't ambiguous, so it comes first whatever its history.
+    .sort((a, b) => (b.exact - a.exact) || (b.score - a.score) || a.name.localeCompare(b.name))
+    .map(({ exact: _, ...f }) => f);
 }
 
 /**
@@ -1119,6 +1142,26 @@ export function amountLabel(quantity, unit) {
   // "0 servings", as it always has. Never doubled on a unit already plural.
   const plural = n === 1 || u.endsWith('s') ? u : `${u}s`;
   return `${n} ${plural}`;
+}
+
+/**
+ * Where a food's figures came from, in a line for the foot of its label: who
+ * to trust, and where to look if one seems off. A batch is saved as typed in,
+ * so its brand ("Batch · Dec 3", batch.js) is what tells it apart.
+ */
+export function sourceLabel(food, members = [], me = '') {
+  if (!food) return '';
+  switch (food.source) {
+    case 'usda': return 'From USDA';
+    case 'fatsecret': return 'From FatSecret';
+    case 'off': return 'From Open Food Facts';
+    case 'label_photo': return 'Read from a label photo';
+    case 'recipe': return 'From a recipe';
+  }
+  if (String(food.brand ?? '').startsWith('Batch ·')) return 'A cooked batch';
+  if (!food.owner_email || food.owner_email === me) return 'Added by hand by you';
+  const who = members.find((m) => m.email === food.owner_email);
+  return `Added by hand by ${who?.display_name || food.owner_email.split('@')[0]}`;
 }
 
 /**

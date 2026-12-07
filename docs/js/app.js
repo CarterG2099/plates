@@ -2052,6 +2052,7 @@ Alpine.data('todayPage', () => ({
   /** From the entry's own snapshot, so it is a label for what you ate. */
 
   get editLabel() { return food.nutritionLabel(this.editMacros); },
+  get editSource() { return food.sourceLabel(this.edit?.item, Alpine.store('auth').members, Alpine.store('auth').email); },
 
   get editServingLabel() {
     if (!this.edit) return '';
@@ -2650,6 +2651,7 @@ Alpine.data('logPage', () => ({
   /** The panel, for the amount currently chosen rather than for one serving. */
 
   get sheetLabel() { return food.nutritionLabel(this.sheetMacros); },
+  get sheetSource() { return food.sourceLabel(this.sheet?.food, Alpine.store('auth').members, this.email); },
 
   /** What the panel is a label *for* — the amount, spelled the food's own way. */
   get sheetServingLabel() {

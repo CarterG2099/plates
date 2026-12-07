@@ -1189,3 +1189,50 @@ test('the weekly average trusts only days marked complete', () => {
   assert.equal(label.loggedDays, 1);
   assert.equal(label.calories, 2200, 'the 600 kcal half-day must not drag the average');
 });
+
+// ---- logged foods first in search -------------------------------------------
+
+const LOGGED_FOODS = [
+  { id: 'mine', name: 'Chicken Breast, grilled', owner_email: ME },        // "breast" is a word match
+  { id: 'never', name: 'Breaded Chicken Strips', owner_email: ME },       // "brea" is a prefix match
+  { id: 'old', name: 'Greek Yogurt', owner_email: ME },
+  { id: 'exact', name: 'Bread', owner_email: ME },
+];
+
+test('a food you have logged beats a slightly better name match you never have', async () => {
+  await atTime(NOW, () => {
+    const log = [{ food_id: 'mine', owner_email: ME, logged_at: new Date(NOW - 21 * 86_400_000).toISOString() }];
+    const hits = names(food.searchFoods(food.rankFoods(LOGGED_FOODS, log, ME), 'brea'));
+    assert.equal(hits[0], 'Chicken Breast, grilled');
+  });
+});
+
+test('a food logged long ago still counts as logged, past the six-month window', async () => {
+  await atTime(NOW, () => {
+    const log = [{ food_id: 'old', owner_email: ME, logged_at: new Date(NOW - 400 * 86_400_000).toISOString() }];
+    const ranked = food.rankFoods(LOGGED_FOODS, log, ME);
+    const old = ranked.find((f) => f.id === 'old');
+    assert.equal(old.logged, true);
+    assert.equal(old.frecency, 0, 'the default order still follows what you eat now');
+    assert.equal(food.historyBoost(old), 3);
+  });
+});
+
+test('typing a food\'s exact name still finds it first, logged or not', async () => {
+  await atTime(NOW, () => {
+    const log = [{ food_id: 'never', owner_email: ME, logged_at: new Date(NOW - 86_400_000).toISOString() }];
+    assert.equal(names(food.searchFoods(food.rankFoods(LOGGED_FOODS, log, ME), 'bread'))[0], 'Bread');
+  });
+});
+
+test('only your own logs count: the other person\'s and deleted ones don\'t', async () => {
+  await atTime(NOW, () => {
+    const at = new Date(NOW - 86_400_000).toISOString();
+    const log = [
+      { food_id: 'mine', owner_email: 'her@example.com', logged_at: at },
+      { food_id: 'old', owner_email: ME, logged_at: at, deleted_at: at },
+    ];
+    const ranked = food.rankFoods(LOGGED_FOODS, log, ME);
+    assert.deepEqual(ranked.filter((f) => f.logged), []);
+  });
+});
