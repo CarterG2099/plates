@@ -1218,9 +1218,10 @@ export async function logFood({ food, quantity, unit, ownerEmail, date, planned 
  * The name is carried alongside food_id purely so a meal still reads correctly
  * if the food behind it is removed.
  */
-export async function saveCombo({ id, name, items }, ownerEmail) {
+export async function saveCombo({ id, name, items, pending_review }, ownerEmail) {
   const row = await local.save('meal_combos', {
     ...(id ? { id } : {}),
+    ...(pending_review !== undefined ? { pending_review } : {}),
     name: name.trim(),
     items: items.map((i) => ({
       food_id: i.food_id ?? null,
@@ -1268,8 +1269,49 @@ export async function deleteCombo(id) {
 /** Yours, still alive, newest first. */
 export function ownedCombos(combos, ownerEmail) {
   return combos
-    .filter((c) => c.owner_email === ownerEmail && !c.deleted_at)
+    .filter((c) => c.owner_email === ownerEmail && !c.deleted_at && !c.pending_review)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Meals brought in from Samsung Health, waiting on the Plan tab to be gone
+ * through. Kept out of ownedCombos, so none shows when logging until it's kept.
+ */
+export function pendingCombos(combos, ownerEmail) {
+  return combos
+    .filter((c) => c.owner_email === ownerEmail && !c.deleted_at && c.pending_review)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * How much of a Plates food stands in for an imported item: as many calories
+ * as the item had, in the food's own unit, so the meal adds up the same until
+ * it's changed. A food with no calories starts at one serving.
+ */
+export function startingQuantity(food, kcal) {
+  const q = Number(kcal) > 0 ? toQuantity(food, kcal, 'kcal') : 0;
+  if (!(q > 0)) return Number(food?.serving_qty) || 1;
+  const unit = String(food?.serving_unit ?? '').trim().toLowerCase();
+  return unit === 'g' || unit === 'ml' ? Math.round(q) : round(q, 2);
+}
+
+/**
+ * Keep an imported meal as one of yours, every food in it now a Plates food.
+ * `rows` is [{food, quantity}] for the foods kept, the ones left out already
+ * dropped. The item names are the Plates foods' now, not Samsung's.
+ */
+export function keepCombo(combo, rows, ownerEmail) {
+  return saveCombo({
+    id: combo.id,
+    name: combo.name,
+    pending_review: false,
+    items: rows.map(({ food: f, quantity }) => ({
+      food_id: f.id,
+      name: f.brand ? `${f.name} · ${f.brand}` : f.name,
+      quantity,
+      unit: f.serving_unit,
+    })),
+  }, ownerEmail);
 }
 
 /**

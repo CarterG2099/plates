@@ -5651,6 +5651,7 @@ Alpine.data('planPage', () => ({
   choosingError: '',
   weighing: null,       // the batch sheet: {recipeId, term, servings, times, containerId, full, portions, error, saving}
   potForm: null,        // a container being added or changed: {id, name, grams, error}
+  reviewing: null,      // a Samsung meal being gone through: {combo, rows: [{item, food, quantity, skip}]}
 
   init() {
     this.loadRecipes();
@@ -5673,12 +5674,84 @@ Alpine.data('planPage', () => ({
    * list every time, which is the least used of the three.
    */
   get mode() {
+    if (this.reviewing) return 'review';
     if (this.planning) return 'prep';
     return this.shopping && this.plan ? 'list' : 'home';
   },
 
   openShopping() { this.shopping = true; },
   closeShopping() { this.shopping = false; },
+
+  // ---- meals from Samsung, to go through ---------------------------------------
+
+  get samsungMeals() { return food.pendingCombos(snapshot().combos, this.email); },
+
+  /** "8 foods · 481 kcal · 38 g protein": what the meal came to in Samsung. */
+  samsungLine(combo) {
+    const t = food.mealEntry(combo, new Map(), 1);
+    return [
+      Alpine.store('ui').count(combo.items?.length ?? 0, 'food'),
+      t.calories != null ? `${Math.round(t.calories)} kcal` : '',
+      t.protein_g != null ? `${Math.round(t.protein_g)} g protein` : '',
+    ].filter(Boolean).join(' · ');
+  },
+
+  openReview(combo) {
+    this.reviewing = { combo, rows: (combo.items ?? []).map((item) => ({ item, food: null, quantity: '', skip: false })) };
+  },
+  closeReview() { this.reviewing = null; },
+
+  /** What an item came to in Samsung: its per-unit calories times the amount. */
+  itemKcal(item) {
+    return item.calories == null ? null : Math.round(Number(item.calories) * Number(item.quantity));
+  },
+  itemText(item) {
+    const kcal = this.itemKcal(item);
+    return [food.amountLabel(item.quantity, item.unit), kcal != null ? `${kcal} kcal` : ''].filter(Boolean).join(' · ');
+  },
+
+  /** The food logger, opened to pick the Plates food this item becomes. */
+  async chooseFor(row) {
+    const picked = await Alpine.store('ui').chooseFood(`Which food is ${row.item.name}?`);
+    if (!picked || !this.reviewing) return;
+    row.food = picked;
+    row.quantity = food.startingQuantity(picked, this.itemKcal(row.item));
+    row.skip = false;
+  },
+  leaveOut(row) { row.skip = !row.skip; if (row.skip) row.food = null; },
+  rowKcal(row) { return row.food ? food.fromQuantity(row.food, row.quantity, 'kcal') : null; },
+  foodName(f) { return f.brand ? `${f.name} · ${f.brand}` : f.name; },
+
+  /** Every item either has its Plates food or is left out, and something is left. */
+  get reviewReady() {
+    const rows = this.reviewing?.rows ?? [];
+    return rows.every((r) => r.skip || (r.food && Number(r.quantity) > 0)) && rows.some((r) => r.food);
+  },
+
+  /** "Samsung 481 kcal · now 470 kcal" */
+  get reviewTotals() {
+    const rows = this.reviewing?.rows ?? [];
+    const was = rows.reduce((n, r) => n + (this.itemKcal(r.item) ?? 0), 0);
+    const now = rows.reduce((n, r) => n + (r.skip ? 0 : this.rowKcal(r) ?? 0), 0);
+    return `Samsung ${was} kcal · now ${Math.round(now)} kcal`;
+  },
+
+  keepReviewed: once(async function () {
+    if (!this.reviewReady) return;
+    const { combo, rows } = this.reviewing;
+    await food.keepCombo(combo, rows.filter((r) => r.food).map((r) => ({ food: r.food, quantity: Number(r.quantity) })), this.email);
+    this.reviewing = null;
+    await Alpine.store('data').refresh();
+    Alpine.store('ui').flash(`Kept ${combo.name}`);
+  }),
+
+  removeReviewed: once(async function () {
+    const { combo } = this.reviewing;
+    await food.deleteCombo(combo.id);
+    this.reviewing = null;
+    await Alpine.store('data').refresh();
+    Alpine.store('ui').flash(`Removed ${combo.name}`);
+  }),
 
   // ---- the batches: cooking now, and the ones already made ----------------------
 

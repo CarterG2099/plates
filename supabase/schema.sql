@@ -1700,3 +1700,10 @@ begin
     execute format('create trigger %1$s_synced_at before insert or update on plates.%1$I for each row execute function plates.stamp_synced()', t);
   end loop;
 end $$;
+
+-- ---- meals waiting to be gone through (added 2026-12-07) --------------------------
+-- Meals brought in from Samsung Health wait on the Plan tab until each of their
+-- foods is swapped for a Plates food and the meal is kept, or it is removed.
+-- Blank, not false, for every other meal: a bulk upsert fills a key one row
+-- leaves out with null, and null has to mean "an ordinary meal".
+alter table plates.meal_combos add column if not exists pending_review boolean;

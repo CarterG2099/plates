@@ -2427,6 +2427,15 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .plan-row { width: 100%; text-align: left; font: inherit; color: inherit; }
 .plan-row.is-live { border-color: var(--color-primary); }
 .plan-row:disabled { cursor: default; opacity: .7; }
+.plan-review-help { margin: 0; color: var(--color-text-muted); font-size: var(--text-sm); }
+.plan-review-item { display: flex; flex-direction: column; gap: var(--space-2); }
+.plan-review-item.is-skipped { opacity: .55; }
+.plan-review-item > small { color: var(--color-text-muted); }
+.plan-review-food { display: flex; flex-direction: column; gap: var(--space-1); }
+.plan-review-amount { display: flex; align-items: center; gap: var(--space-2); }
+.plan-review-amount input { width: 6rem; }
+.plan-review-actions { display: flex; gap: var(--space-2); }
+.plan-review-actions .btn { flex: 1; }
 
 /* Weighing a cooked batch: its sheet. */
 .weigh-step { display: flex; flex-direction: column; gap: var(--space-3); }
