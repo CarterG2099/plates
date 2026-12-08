@@ -2968,7 +2968,7 @@
               </template>
 
               <!-- What went in: tick each line as it goes in; tap one to say it
-                   was skipped or how much you used. Only changes are looked up. -->
+                   was skipped, how much you used, or which product. Every line counts. -->
               <template x-if="weighRecipe && !potForm && !weighing.matching && !weighing.weightFor">
                 <div class="weigh-step">
                   <span class="card-label">What went in</span>
@@ -3006,6 +3006,11 @@
                               <small x-text="line.product ? 'The one you used. Tap to change it' : 'Search, scan or pick one of your foods'"></small>
                             </button>
                             <button class="btn btn-block" x-show="line.product" @click="useGeneric(line)">Back to the generic match</button>
+                            <!-- No product: the generic match it counts as, swappable. -->
+                            <button class="setting setting-text" x-show="!line.product && line.qty != null" @click="openMatch(line)">
+                              <b x-text="lineMatch(line) || 'No nutrition yet'"></b>
+                              <small>The generic match it counts as. Tap to search another</small>
+                            </button>
                             <button class="btn btn-ghost btn-block" @click="weighing.edit = null">Cancel</button>
                           </div>
                         </template>
@@ -3013,7 +3018,10 @@
                     </template>
                     <template x-for="x in cookRun.extras ?? []" :key="x.id">
                       <div class="cook-line is-done is-extra">
-                        <span class="cook-line-text"><span x-text="`+ ${x.qty} ${x.unit} ${x.name}`"></span></span>
+                        <button class="cook-line-text" @click="openMatch(x)" :aria-label="`Change what ${x.name} counts as`">
+                          <span x-text="`+ ${x.qty} ${x.unit} ${x.name}`"></span>
+                          <small x-show="extraTag(x)" x-text="extraTag(x)"></small>
+                        </button>
                         <button class="tap" @click="removeExtra(x.id)" :aria-label="`Remove ${x.name}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                       </div>
                     </template>
@@ -3038,18 +3046,8 @@
                   </template>
                   <button class="btn btn-block" x-show="!weighing.edit && !weighing.extra" @click="newExtra()">Add an ingredient</button>
 
-                  <!-- What the changes did, each with the USDA food it was matched to. -->
-                  <div class="cook-changes" x-show="cookChanges.changes.length">
-                    <template x-for="c in cookChanges.changes" :key="c.kind + (c.i ?? c.id)">
-                      <button class="cook-change" @click="c.waiting === 'weight' ? null : openMatch(c)"
-                              :aria-label="`${c.name}: ${changeLine(c)}. Change the match`">
-                        <b x-text="`${c.kind === 'skipped' ? 'Skipped' : c.kind === 'added' ? 'Added' : 'Changed'} ${c.name}`"></b>
-                        <small x-text="changeLine(c)"></small>
-                      </button>
-                    </template>
-                    <small class="plan-hint" x-show="weighing.looking">Looking up…</small>
-                    <p class="notice notice-error" x-show="weighing.lookupError" x-text="weighing.lookupError"></p>
-                  </div>
+                  <small class="plan-hint" x-show="weighing.looking">Looking up…</small>
+                  <p class="notice notice-error" x-show="weighing.lookupError" x-text="weighing.lookupError"></p>
                 </div>
               </template>
 
@@ -3172,8 +3170,7 @@
                       </div>
                       <div class="plan-breakdown" x-text="weighResult.missing.length ? '' : [
                         `${weighResult.perPortion.calories?.toLocaleString()} kcal · ${weighResult.perPortion.protein_g ?? '–'} g protein each`,
-                        `${weighResult.cooked.toLocaleString()} g cooked, ${weighResult.servingsMade} recipe servings`,
-                        cookChanges.changes.length ? 'with your changes' : 'as written',
+                        `${weighResult.cooked.toLocaleString()} g cooked` + (weighResult.servingsMade ? `, ${weighResult.servingsMade} recipe servings` : ''),
                         `${weighResult.totalCalories.toLocaleString()} kcal in the pot`].join('\n')"></div>
                     </div>
                   </section>

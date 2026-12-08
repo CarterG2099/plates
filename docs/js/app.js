@@ -5829,7 +5829,7 @@ Alpine.data('planPage', () => ({
 
   continueCooking(c) {
     this.openWeigh();
-    this.pickWeighRecipe(c.recipe);
+    return this.pickWeighRecipe(c.recipe);
   },
 
   /**
@@ -5851,6 +5851,7 @@ Alpine.data('planPage', () => ({
     w.containerId = weigh.container_id ?? null;
     w.loads = [...(weigh.loads ?? [])];
     w.full = weigh.full ?? '';
+    return this.fillCook();
   },
 
   // ---- choosing recipes --------------------------------------------------------
@@ -5955,6 +5956,8 @@ Alpine.data('planPage', () => ({
     if (run) w.times = Number(run.times) || 1;
     w.servings = grocery.recipeYield(recipe);
     w.portions = w.servings ? Math.round(w.servings * w.times) : null;
+    // Every line counts, so any the household has no nutrition for is looked up now.
+    return this.fillCook();
   },
 
   /** Made one and a half times: the portions follow, until you set them yourself. */
@@ -5980,27 +5983,38 @@ Alpine.data('planPage', () => ({
       : [];
   },
 
-  get cookChanges() {
+  /** What went in, added up line by line: the batch's figures come from this. */
+  get cookBatch() {
     const data = snapshot();
-    return cook.changesOf(this.cookLines, this.cookRun.extras, data.ingredientNutrition, data.ingredientMeasures,
+    return cook.batchOf(this.cookLines, this.cookRun.extras, data.ingredientNutrition, data.ingredientMeasures,
       data.ingredientProducts);
   },
 
-  /** "7 oz used · Great Value Greek Yogurt", "Skipped", or nothing for a line cooked as written. */
+  /**
+   * Under each line: what it counts as. "7 oz used · Bettergoods Protein and
+   * Fiber Spaghetti · 960 kcal", "Pasta, dry, enriched · 1,050 kcal",
+   * "Skipped", or what it still needs.
+   */
   cookTag(line) {
     if (line.status === 'skipped') return 'Skipped';
     const used = line.status === 'changed' ? `${cook.amountText(line.used.qty, line.used.unit, '')} used` : '';
-    return [used, line.product?.name].filter(Boolean).join(' · ');
+    const counted = this.cookBatch.lines.find((l) => l.i === line.i);
+    return [used, this.countedText(counted)].filter(Boolean).join(' · ');
   },
 
-  /** What a change does to the pot, once it's known. */
-  changeLine(change) {
-    if (change.waiting === 'weight') return 'Needs its weight';
-    if (change.waiting === 'nutrition') {
-      return this.weighing?.looking ? 'Looking up its nutrition…' : 'No nutrition yet · tap to search';
+  /** Something added that the recipe never had, and what it counts as. */
+  extraTag(extra) {
+    return this.countedText(this.cookBatch.extras.find((x) => x.id === extra.id));
+  },
+
+  countedText(counted) {
+    if (!counted?.counted) return '';
+    if (counted.waiting === 'weight') return 'Needs its weight · tap to set how much';
+    if (counted.waiting === 'nutrition') {
+      return this.weighing?.looking ? 'Looking up its nutrition…' : 'No nutrition yet · tap to pick what you used';
     }
-    const kcal = change.calories > 0 ? `+${change.calories}` : String(change.calories);
-    return `${kcal} kcal · ${change.match}`;
+    return [counted.match, counted.calories == null ? '' : `${counted.calories.toLocaleString()} kcal`]
+      .filter(Boolean).join(' · ');
   },
 
   async writeRun(next) {
@@ -6067,16 +6081,16 @@ Alpine.data('planPage', () => ({
     w.lookupError = '';
     try {
       const data = snapshot();
-      const { needWeights } = this.cookChanges;
+      const { needWeights } = this.cookBatch;
       if (needWeights.length) {
         await grocery.learnMeasures(needWeights.filter((n) => measures.LEARNABLE.includes(n.unit)), this.email, data.ingredientMeasures);
         await Alpine.store('data').refreshCore();
       }
-      const missed = await cook.learnNutrition(this.cookChanges.needNutrition, this.email, snapshot().ingredientNutrition);
+      const missed = await cook.learnNutrition(this.cookBatch.needNutrition, this.email, snapshot().ingredientNutrition);
       await Alpine.store('data').refreshCore();
-      if (missed.length) w.lookupError = `No nutrition found for ${missed.join(', ')}. Tap it to search another name.`;
+      if (missed.length) w.lookupError = `No nutrition found for ${missed.join(', ')}. Tap it to pick what you used.`;
     } catch (e) {
-      w.lookupError = `Couldn't look that up: ${e.message ?? e}. Tap a change to try again.`;
+      w.lookupError = `Couldn't look that up: ${e.message ?? e}. Tap a line to try again.`;
     } finally {
       w.looking = false;
     }
@@ -6125,17 +6139,24 @@ Alpine.data('planPage', () => ({
     this.weighing.edit = null;
     await cook.forgetProduct(line.nutritionKey ?? line.key, snapshot().ingredientProducts);
     await this.writeRun(cook.withLine(this.cookRun, line.i, { product: null }));
+    await this.fillCook();
   },
 
-  /** USDA's other matches for an ingredient, to swap the one it took. */
-  async openMatch(change) {
+  /**
+   * USDA's other matches for an ingredient with no product picked, to swap the
+   * one it took: `item` is a line ({nutritionKey, name}) or something added ({name}).
+   */
+  async openMatch(item) {
     const w = this.weighing;
-    // A product you picked is changed where it was picked.
-    const line = change.source === 'food' && change.i != null ? this.cookLines.find((l) => l.i === change.i) : null;
-    if (line) return this.openUsed(line);
-    const key = change.name.toLowerCase().trim();
-    w.matching = { key, name: change.name, term: change.name, results: [], busy: true, error: '' };
+    w.edit = null;
+    const key = (item.nutritionKey ?? item.key ?? item.name).toLowerCase().trim();
+    w.matching = { key, name: item.name, term: item.name, results: [], busy: true, error: '' };
     await this.searchMatch();
+  },
+
+  /** The generic match a line counts as, when no product was picked. */
+  lineMatch(line) {
+    return line.product ? '' : this.cookBatch.lines.find((l) => l.i === line.i)?.match ?? '';
   },
 
   async searchMatch() {
@@ -6189,37 +6210,37 @@ Alpine.data('planPage', () => ({
   get weighResult() {
     const w = this.weighing;
     if (!w) return null;
+    // A recipe whose ingredients were never read is weighed on its own figures.
+    const pot = this.cookLines.length ? this.cookBatch : null;
+    const waiting = pot?.waiting ?? [];
+    if (waiting.length) {
+      if (w.looking) return { missing: ['its ingredients looked up'] };
+      const names = (kind) => waiting.filter((l) => l.waiting === kind).map((l) => l.name).join(', ');
+      return {
+        missing: [names('nutrition') && `nutrition for ${names('nutrition')}`, names('weight') && `the weight of ${names('weight')}`]
+          .filter(Boolean),
+      };
+    }
     return batch.workOut({
       recipe: this.weighRecipe, servings: w.servings, times: w.times,
       full: this.weighFull, container: this.weighContainer, portions: w.portions,
-      adjust: this.weighRecipe ? this.cookChanges.adjust : {},
+      totals: pot?.totals ?? null,
     });
   },
 
   async saveWeighed() {
     const w = this.weighing;
     const result = this.weighResult;
-    if (result.missing.length) { w.error = `Still needs ${result.missing.join(', ')}.`; return; }
+    if (result.missing.length) { w.error = `Still needs ${result.missing.join(' and ')}.`; return; }
     w.saving = true;
     try {
       const recipe = this.weighRecipe;
-      const changes = this.cookChanges;
-      const waiting = changes.changes.filter((c) => c.waiting);
-      if (waiting.length) {
-        // Nothing is still looking: say which, and what to do, not to wait.
-        const needs = (kind) => waiting.filter((c) => c.waiting === kind).map((c) => c.name).join(', ');
-        w.error = w.looking
-          ? 'Some changes are still being worked out. Wait for them, or set them back to as written.'
-          : [needs('nutrition') && `No nutrition yet for ${needs('nutrition')}: tap it under the changes to search.`,
-            needs('weight') && `Still needs the weight of ${needs('weight')}.`].filter(Boolean).join(' ');
-        w.saving = false;
-        return;
-      }
       const run = this.cookRun;
+      const changed = this.cookLines.some((l) => l.status !== 'as written' || l.product) || (run.extras ?? []).length > 0;
       // Corrected: the same food, still dated the day it was cooked, still its maker's.
       const made = w.foodId ? snapshot().foods.find((f) => f.id === w.foodId) : null;
       const saved = await batch.saveBatch({
-        recipe, result, email: made?.owner_email ?? this.email, changed: changes.changes.length > 0,
+        recipe, result, email: made?.owner_email ?? this.email, changed,
         ...(made ? { id: made.id, date: new Date(run.started_at ?? Date.now()) } : {}),
       });
       // The cook is finished: it has its batch, and isn't picked up again. It

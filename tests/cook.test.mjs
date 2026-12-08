@@ -77,58 +77,71 @@ test('a line\'s record is merged in: ticked, skipped, or what was used', () => {
   assert.deepEqual(lines[2].used, { qty: 7, unit: 'oz' });
 });
 
-// ---- what the changes add up to ------------------------------------------------------
+// ---- what went into the pot ----------------------------------------------------------
 
-test('skipping, using less and adding are each worked out in grams and priced per 100 g', () => {
+const ALL = [
+  ...NUTRITION,
+  { ingredient_key: 'chicken breast', usda_name: 'Chicken, breast, raw', per100: per(120, 22.5, 0), updated_at: '2026-12-01' },
+  { ingredient_key: 'salt', usda_name: 'Salt, table', per100: per(0, 0, 0), updated_at: '2026-12-01' },
+];
+
+test('the pot is every line added up in grams and priced per 100 g: skipped counts nothing, a change its own amount, an addition too', () => {
   let run = { lines: [] };
-  run = cook.withLine(run, 1, { status: 'skipped' });                       // 3 poblanos, 360 g
+  run = cook.withLine(run, 1, { status: 'skipped' });                       // 3 poblanos
   run = cook.withLine(run, 2, { status: 'changed', qty: 7, unit: 'oz' });   // 7 oz, not 12
   const extras = [{ id: 'x', name: 'Cheddar cheese', qty: 50, unit: 'g' }];
-  const r = cook.changesOf(cook.linesOf(chili(1), 1.5, run), extras, NUTRITION);
+  const r = cook.batchOf(cook.linesOf(chili(1), 1.5, run), extras, ALL);
 
-  assert.deepEqual(r.changes.map((c) => [c.kind, c.name, c.grams, c.calories]), [
-    ['skipped', 'poblano pepper', -360, -144],
-    ['changed', 'diced green chile', -142, -30],
-    ['added', 'Cheddar cheese', 50, 202],
+  assert.deepEqual(r.lines.map((l) => [l.name, l.counted, l.grams, l.calories, l.match ?? null]), [
+    ['chicken breast', true, 2041, 2449, 'Chicken, breast, raw'],
+    ['poblano pepper', false, 0, 0, null],
+    ['diced green chile', true, 198, 42, 'Peppers, chili, green, canned'],
+    ['salt', true, 9, 0, 'Salt, table'],
   ]);
-  assert.equal(r.adjust.calories, Math.round((-144 - 29.77 + 201.5) * 10) / 10);
-  assert.equal(r.adjust.protein_g, Math.round((-7.2 - 0.99 + 12.5) * 10) / 10);
-  assert.equal(r.adjust.fiber_g, -5.4, 'only what the ingredient has a figure for');
-  assert.equal(r.adjust.sugars_g, 0, 'a figure none of them has is no change, not NaN');
-  assert.equal(r.changes[0].match, 'Peppers, hot chili, green, raw');
-  assert.deepEqual([r.needWeights, r.needNutrition], [[], []]);
+  assert.deepEqual(r.extras.map((x) => [x.name, x.grams, x.calories]), [['Cheddar cheese', 50, 202]]);
+  const chicken = 4.5 * 453.59237;
+  const chile = 7 * 28.349523125;
+  assert.equal(r.totals.calories, Math.round((chicken * 1.2 + chile * 0.21 + 50 * 4.03) * 10) / 10);
+  assert.equal(r.totals.protein_g, Math.round((chicken * 0.225 + chile * 0.007 + 50 * 0.25) * 10) / 10);
+  assert.equal(r.totals.fiber_g, null, 'a figure one of them doesn\'t give is unknown, not a smaller total');
+  assert.deepEqual([r.waiting, r.needWeights, r.needNutrition], [[], [], []]);
 });
 
 test('a line measured in cans is priced as the canned food, as the recipe\'s own total is', () => {
-  const lines = cook.linesOf(chili(1), 1, { lines: [{ i: 2, status: 'skipped' }] });
+  const lines = cook.linesOf(chili(1), 1, null);
   assert.equal(lines[2].nutritionKey, 'canned diced green chile');
   assert.equal(lines[0].nutritionKey, 'chicken breast');
-  const r = cook.changesOf(lines, [], []);
-  assert.deepEqual(r.needNutrition, ['canned diced green chile']);
+  const r = cook.batchOf(lines, [], []);
+  assert.ok(r.needNutrition.includes('canned diced green chile'));
   assert.equal(m.nutritionKey('Canned  Corn', 'can'), 'canned corn', 'already canned stays as it is');
   assert.equal(m.nutritionKey('salsa verde', 'jar'), 'salsa verde');
 });
 
-test('lines cooked as written cost nothing and need nothing', () => {
-  const r = cook.changesOf(cook.linesOf(chili(1), 1, { lines: [{ i: 0, done: true }] }), [], []);
-  assert.deepEqual(r.changes, []);
-  assert.equal(r.adjust.calories, 0);
+test('a line not ticked yet counts as written: ticking keeps your place, only Skip takes it out', () => {
+  const ticked = cook.batchOf(cook.linesOf(chili(1), 1, { lines: [{ i: 0, done: true }] }), [], ALL);
+  const none = cook.batchOf(cook.linesOf(chili(1), 1, null), [], ALL);
+  assert.ok(ticked.lines.every((l) => l.counted));
+  assert.equal(ticked.totals.calories, none.totals.calories);
 });
 
-test('a change waits for a weight or nutrition nobody has yet, and adds nothing meanwhile', () => {
+test('a line waits for a weight or nutrition nobody has yet, and the pot has no total meanwhile', () => {
   const recipe = { ...chili(1), ingredient_items: [{ qty: 1, unit: 'package', name: 'taco seasoning' }, { qty: 2, unit: 'cup', name: 'quark' }] };
-  let run = cook.withLine({ lines: [] }, 0, { status: 'skipped' });
-  run = cook.withLine(run, 1, { status: 'changed', qty: 3, unit: 'cup' });
-  const r = cook.changesOf(cook.linesOf(recipe, 1, run), [], NUTRITION);
-  assert.deepEqual(r.changes.map((c) => [c.name, c.waiting]), [['taco seasoning', 'weight'], ['quark', 'weight']]);
+  const run = cook.withLine({ lines: [] }, 1, { status: 'changed', qty: 3, unit: 'cup' });
+  const r = cook.batchOf(cook.linesOf(recipe, 1, run), [], NUTRITION);
+  assert.deepEqual(r.lines.map((l) => [l.name, l.waiting]), [['taco seasoning', 'weight'], ['quark', 'weight']]);
+  assert.deepEqual(r.waiting.map((l) => l.name), ['taco seasoning', 'quark']);
   assert.deepEqual(r.needWeights, [{ key: 'taco seasoning', name: 'taco seasoning', unit: 'package' }, { key: 'quark', name: 'quark', unit: 'cup' }]);
-  assert.equal(r.adjust.calories, 0);
+  assert.equal(r.totals.calories, null);
 
-  const learned = [{ ingredient_key: 'quark', unit: 'cup', grams: 240 }];
-  const known = cook.changesOf(cook.linesOf(recipe, 1, run), [], NUTRITION, learned);
-  assert.deepEqual(known.changes[1].waiting, 'nutrition', 'weighed, but not yet looked up');
-  assert.equal(known.changes[1].grams, 240);
-  assert.deepEqual(known.needNutrition, ['quark']);
+  const learned = [{ ingredient_key: 'quark', unit: 'cup', grams: 240 }, { ingredient_key: 'taco seasoning', unit: 'package', grams: 28 }];
+  const known = cook.batchOf(cook.linesOf(recipe, 1, run), [], NUTRITION, learned);
+  assert.equal(known.lines[1].waiting, 'nutrition', 'weighed, but not yet looked up');
+  assert.equal(known.lines[1].grams, 720);
+  assert.deepEqual(known.needNutrition, ['taco seasoning', 'quark']);
+  assert.equal(known.totals.calories, null);
+
+  const skipped = cook.batchOf(cook.linesOf(recipe, 1, { lines: [{ i: 0, status: 'skipped' }, { i: 1, status: 'skipped' }] }), [], []);
+  assert.deepEqual([skipped.waiting, skipped.needWeights, skipped.needNutrition], [[], [], []], 'a skipped line needs nothing');
 });
 
 test('the latest remembered nutrition for an ingredient wins, and removed ones are ignored', () => {
@@ -141,15 +154,22 @@ test('the latest remembered nutrition for an ingredient wins, and removed ones a
   assert.equal(m.nutritionOf('leek', rows), null);
 });
 
-test('the batch\'s portions carry the changes; a figure the recipe never had stays unknown', () => {
-  const adjust = { calories: -90, protein_g: 9, fiber_g: 5 };
-  const r = batch.workOut({ recipe: chili(1), servings: 6, times: 1.5, full: 4050, container: null, portions: 9, adjust });
-  assert.equal(r.totalCalories, 4032 - 90);
+test('the batch\'s portions are the pot\'s totals shared out; a figure nothing gave stays unknown', () => {
+  const totals = { calories: 3942, protein_g: 585, fiber_g: null };
+  const r = batch.workOut({ recipe: chili(1), servings: 6, times: 1.5, full: 4050, container: null, portions: 9, totals });
+  assert.equal(r.totalCalories, 3942);
   assert.equal(r.perPortion.calories, 438);
   assert.equal(r.perPortion.protein_g, 65);
   assert.equal(r.perPortion.fiber_g, null);
-  const floor = batch.workOut({ recipe: chili(1), servings: 6, times: 1, full: 100, portions: 1, adjust: { fat_g: -1000 } });
-  assert.equal(floor.perPortion.fat_g, 0, 'never below nothing');
+  assert.equal(r.perPortion.sugars_g, null);
+  assert.deepEqual(batch.workOut({ recipe: chili(1), servings: 6, times: 1, full: 100, portions: 1, totals: { calories: null } }).missing,
+    ['every ingredient\'s calories']);
+
+  // A recipe whose ingredients were never read is weighed on its own figures.
+  const unread = batch.workOut({ recipe: chili(1), servings: 6, times: 1.5, full: 4050, container: null, portions: 9 });
+  assert.equal(unread.totalCalories, 448 * 9);
+  assert.equal(unread.perPortion.calories, 448);
+  assert.equal(unread.perPortion.fiber_g, null);
 });
 
 test('units for what was used: the line\'s own first', () => {
@@ -245,16 +265,32 @@ function planPage(recipe) {
 
 const POBLANO = [{ fdc_id: '9', name: 'Peppers, hot chili, green, raw', per100: per(40, 2) }];
 
-test('cooking it: tick lines, skip one, and the batch is worked out with the change and finishes the cook', withLookups(
+/** The household already has these ingredients' nutrition. */
+async function remember(rows) {
+  for (const row of rows) {
+    const existing = m.nutritionOf(row.ingredient_key, await local.all('ingredient_nutrition'));
+    await local.save('ingredient_nutrition', { ...(existing ? { id: existing.id } : {}), fdc_id: null, source: 'usda', ...row }, ME);
+  }
+  await Alpine.store('data').refreshCore();
+}
+
+const CHICKEN_G = 453.59237;
+const OZ = 28.349523125;
+
+test('cooking it: every line counts, a skipped one doesn\'t, and the batch is what went in; it finishes the cook', withLookups(
   (name, body) => (name === 'lookup-usda' ? { results: body.query === 'poblano pepper' ? POBLANO : [] } : {}),
   async (calls) => {
+    await remember(ALL.filter((r) => r.ingredient_key !== 'poblano pepper'));
     const recipe = chili(101);
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
+    assert.deepEqual(calls.map((c) => c.body.query), ['poblano pepper'], 'what nobody has is looked up on opening');
     assert.equal(page.weighing.runId, null, 'nothing saved until something is ticked');
     page.stepTimes(0.5);
     assert.equal(page.cookLines[0].text, '4.5 lb chicken breast');
+    assert.equal(page.cookTag(page.cookLines[0]), 'Chicken, breast, raw · 2,449 kcal', 'each line says what it counts as');
+    assert.equal(page.cookTag(page.cookLines[1]), 'Peppers, hot chili, green, raw · 144 kcal');
 
     await page.toggleCookLine(page.cookLines[0]);
     const runId = page.weighing.runId;
@@ -267,22 +303,21 @@ test('cooking it: tick lines, skip one, and the batch is worked out with the cha
     assert.deepEqual([page.weighing.edit.qty, page.weighing.edit.unit], [3, 'g'], 'a count with no unit offers grams');
     await page.saveCookLine('skipped');
     assert.equal(page.weighing.edit, null);
-    assert.deepEqual(calls.map((c) => c.body.query), ['poblano pepper'], 'only the change is looked up');
     assert.equal(page.cookTag(page.cookLines[1]), 'Skipped');
-    assert.equal(page.changeLine(page.cookChanges.changes[0]), '-144 kcal · Peppers, hot chili, green, raw');
 
     page.weighing.full = '4050';
-    assert.equal(page.weighResult.totalCalories, 4032 - 144);
+    const pot = 4.5 * CHICKEN_G * 1.2 + 12 * OZ * 0.21;
+    assert.equal(page.weighResult.totalCalories, Math.round(Math.round(pot * 10) / 10));
 
     await page.saveWeighed();
     const food = (await local.all('foods')).find((f) => f.name === recipe.title);
     assert.match(food.serving_text, /as cooked$/);
-    assert.equal(food.calories, Math.round(((4032 - 144) / 9) * 10) / 10);
+    assert.equal(food.calories, Math.round((Math.round(pot * 10) / 10 / 9) * 10) / 10);
     const finished = (await local.all('cook_runs')).find((r) => r.id === runId);
     assert.equal(finished.food_id, food.id, 'the cook has its batch');
 
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
     assert.equal(page.weighing.runId, null, 'a finished cook is not picked up again');
   },
 ));
@@ -290,12 +325,13 @@ test('cooking it: tick lines, skip one, and the batch is worked out with the cha
 test('a cook started elsewhere is picked up with its times; used-this-much and as-written both tick the line', withLookups(
   () => ({ results: [] }),
   async () => {
+    await remember(ALL);
     const recipe = chili(102);
     const run = await cook.saveRun({ recipe_id: 102, times: 2, lines: [{ i: 0, done: true }], extras: [] }, 'aana@example.com');
     await Alpine.store('data').refreshCore();
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
     assert.deepEqual([page.weighing.runId, page.weighing.times, page.weighing.portions], [run.id, 2, 12]);
     assert.equal(page.cookLines[0].text, '6 lb chicken breast');
 
@@ -305,13 +341,13 @@ test('a cook started elsewhere is picked up with its times; used-this-much and a
     assert.ok(page.weighing.edit, 'no amount, nothing saved');
     page.weighing.edit.qty = '14';
     await page.saveCookLine('changed');
-    assert.equal(page.cookTag(page.cookLines[2]), '14 oz used');
+    assert.equal(page.cookTag(page.cookLines[2]), '14 oz used · Peppers, chili, green, canned · 83 kcal');
     assert.equal(page.cookLines[2].done, true);
 
     page.editCookLine(page.cookLines[2]);
     assert.equal(page.weighing.edit.qty, 14, 'opens on what was used');
     await page.saveCookLine('as written');
-    assert.deepEqual([page.cookLines[2].status, page.cookTag(page.cookLines[2])], ['as written', '']);
+    assert.deepEqual([page.cookLines[2].status, page.cookTag(page.cookLines[2])], ['as written', 'Peppers, chili, green, canned · 95 kcal']);
 
     page.stepTimes(-0.5);
     const stored = (await local.all('cook_runs')).find((r) => r.id === run.id);
@@ -321,13 +357,15 @@ test('a cook started elsewhere is picked up with its times; used-this-much and a
   },
 ));
 
-test('an added ingredient is priced, can be removed, and a missing one blocks saving until it is known', withLookups(
+test('an added ingredient counts, can be removed, and one with no nutrition blocks saving until it has some', withLookups(
   (name, body) => ({ results: body.query === 'cheddar' ? [{ fdc_id: '5', name: 'Cheese, cheddar', per100: per(403, 25) }] : [] }),
   async () => {
+    await remember(ALL);
     const recipe = chili(103);
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
+    const before = page.cookBatch.totals.calories;
     page.newExtra();
     page.weighing.extra.name = '  ';
     await page.saveExtra();
@@ -336,38 +374,42 @@ test('an added ingredient is priced, can be removed, and a missing one blocks sa
     page.weighing.extra.qty = '50';
     await page.saveExtra();
     assert.equal(page.cookRun.extras.length, 1);
-    assert.equal(page.cookChanges.changes[0].calories, 202);
+    assert.equal(page.extraTag(page.cookRun.extras[0]), 'Cheese, cheddar · 202 kcal');
+    assert.equal(page.cookBatch.totals.calories, Math.round((before + 201.5) * 10) / 10);
 
     page.newExtra();
     page.weighing.extra.name = 'mystery spice';
     page.weighing.extra.qty = '5';
     await page.saveExtra();
     assert.match(page.weighing.lookupError, /No nutrition found for mystery spice/);
+    assert.equal(page.extraTag(page.cookRun.extras[1]), 'No nutrition yet · tap to pick what you used');
 
     page.weighing.full = '4000';
+    assert.deepEqual(page.weighResult.missing, ['nutrition for mystery spice']);
     await page.saveWeighed();
-    assert.equal(page.weighing.error, 'No nutrition yet for mystery spice: tap it under the changes to search.');
+    assert.equal(page.weighing.error, 'Still needs nutrition for mystery spice.');
     assert.equal((await local.all('foods')).some((f) => f.name === recipe.title), false);
 
     await page.removeExtra(page.cookRun.extras[1].id);
     assert.deepEqual(page.cookRun.extras.map((x) => x.name), ['cheddar']);
+    assert.deepEqual(page.weighResult.missing, []);
   },
 ));
 
-test('the match a change took can be swapped for another USDA food', withLookups(
+test('the generic match a line counts as can be swapped for another USDA food', withLookups(
   (name, body) => ({ results: body.query === 'parsnip' ? PARSNIP : [] }),
   async () => {
     const recipe = { ...chili(104), ingredient_items: [{ qty: 200, unit: 'g', name: 'parsnip' }] };
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
-    page.editCookLine(page.cookLines[0]);
-    await page.saveCookLine('skipped');
-    const change = page.cookChanges.changes[0];
+    await page.pickWeighRecipe(recipe);
+    assert.equal(page.cookTag(page.cookLines[0]), 'Parsnips, raw · 150 kcal', 'the best match was taken on opening');
+    assert.equal(page.lineMatch(page.cookLines[0]), 'Parsnips, raw');
 
-    await page.openMatch(change);
+    page.editCookLine(page.cookLines[0]);
+    await page.openMatch(page.cookLines[0]);
+    assert.equal(page.weighing.edit, null);
     assert.deepEqual(page.weighing.matching.results.map((r) => r.name), ['Parsnips, raw', 'Parsnips, cooked']);
-    assert.match(page.changeLine(change), /Parsnips, raw$/, 'the best match was taken first');
     page.weighing.matching.term = 'nothing';
     await page.searchMatch();
     assert.match(page.weighing.matching.error, /Nothing found/);
@@ -375,65 +417,57 @@ test('the match a change took can be swapped for another USDA food', withLookups
     await page.searchMatch();
     await page.pickMatch(page.weighing.matching.results[1]);
     assert.equal(page.weighing.matching, null);
-    assert.match(page.changeLine(page.cookChanges.changes[0]), /Parsnips, cooked$/);
+    assert.equal(page.cookTag(page.cookLines[0]), 'Parsnips, cooked · 142 kcal');
   },
 ));
 
-test('a lookup that fails says so and can be tried again', withLookups(() => new Error('offline'), async () => {
+test('a lookup that fails says so, and the line says it needs picking, not that it is still looking', withLookups(() => new Error('offline'), async () => {
   const recipe = { ...chili(105), ingredient_items: [{ qty: 200, unit: 'g', name: 'zucchini' }, { qty: 100, unit: 'g', name: 'kohlrabi' }] };
   const page = planPage(recipe);
   page.openWeigh();
-  page.pickWeighRecipe(recipe);
-  page.editCookLine(page.cookLines[1]);
-  await page.saveCookLine('skipped');
+  await page.pickWeighRecipe(recipe);
   assert.match(page.weighing.lookupError, /Couldn't look that up: offline/);
   assert.equal(page.weighing.looking, false);
-  assert.equal(page.changeLine(page.cookChanges.changes[0]), 'No nutrition yet · tap to search', 'nothing is looking any more');
+  assert.equal(page.cookTag(page.cookLines[1]), 'No nutrition yet · tap to pick what you used', 'nothing is looking any more');
+  page.weighing.full = '500';
+  assert.deepEqual(page.weighResult.missing, ['nutrition for zucchini, kohlrabi']);
   page.weighing.looking = true;
-  assert.equal(page.changeLine(page.cookChanges.changes[0]), 'Looking up its nutrition…', 'while it is');
+  assert.equal(page.cookTag(page.cookLines[1]), 'Looking up its nutrition…', 'while it is');
+  assert.deepEqual(page.weighResult.missing, ['its ingredients looked up']);
 }));
 
-// A product picked for "high-protein spaghetti" swaps out the generic match's
-// figures, but USDA has no such thing: the row said it was still looking and
-// Save said to wait, forever. It now says to tap it, and a plainer search fixes it.
-const SPAGHETTI = [{ fdc_id: '7', name: 'Pasta, dry, enriched', per100: per(371, 13) }];
-
-test('a picked product whose generic match USDA can\'t find says to search for one, and saves once it is picked', withLookups(
-  (name, body) => ({ results: body.query === 'spaghetti' ? SPAGHETTI : [] }),
-  async () => {
-    const recipe = { ...chili(110), title: 'Pesto pasta 110', ingredient_items: [{ qty: 283, unit: 'g', name: 'high-protein spaghetti' }] };
-    const page = planPage(recipe);
-    page.openWeigh();
-    page.pickWeighRecipe(recipe);
+// A product picked for "high-protein spaghetti" took the generic match's
+// figures out of the recipe's total before putting its own in, so it needed
+// one; USDA had none, and the batch couldn't be saved. A picked product is
+// now just what that line counts as.
+test('a picked product is what its line counts as: no generic match is looked up or needed', withLookups(
+  () => ({ results: [] }),
+  async (calls) => {
+    const recipe = { ...chili(110), title: 'Pesto pasta 110', ingredient_items: [{ qty: 10, unit: 'oz', name: 'high-protein spaghetti', size: { qty: 283, unit: 'g' } }] };
     const box = await local.save('foods', { id: 'f-bettergoods', name: 'Protein and Fiber Spaghetti', brand: 'Bettergoods',
       serving_qty: 1, serving_unit: 'serving', serving_size: 56, serving_size_unit: 'g', calories: 190, protein_g: 10 }, ME);
+    // Picked for the last batch, so it's taken again.
+    await cook.rememberProduct('high-protein spaghetti', box, ME, await local.all('ingredient_products'));
     await Alpine.store('data').refreshCore();
-    await page.useFood(page.cookLines[0].i, page.cookLines[0].nutritionKey, box);
-    assert.match(page.weighing.lookupError, /No nutrition found for high-protein spaghetti/);
 
-    const change = page.cookChanges.changes[0];
-    assert.equal(change.waiting, 'nutrition');
-    assert.equal(page.changeLine(change), 'No nutrition yet · tap to search');
+    const page = planPage(recipe);
+    page.openWeigh();
+    await page.pickWeighRecipe(recipe);
+    assert.deepEqual(calls, [], 'nothing looked up');
+    assert.equal(page.weighing.lookupError, '');
+    assert.equal(page.cookTag(page.cookLines[0]), 'Bettergoods Protein and Fiber Spaghetti · 960 kcal');
+    assert.equal(page.lineMatch(page.cookLines[0]), '', 'no generic match to swap');
 
     page.weighing.full = '1200';
-    await page.saveWeighed();
-    assert.equal(page.weighing.error, 'No nutrition yet for high-protein spaghetti: tap it under the changes to search.');
-    assert.equal((await local.all('foods')).some((f) => f.name === recipe.title), false, 'nothing saved');
-
-    await page.openMatch(change);
-    assert.match(page.weighing.matching.error, /Nothing found/);
-    page.weighing.matching.term = 'spaghetti';
-    await page.searchMatch();
-    await page.pickMatch(page.weighing.matching.results[0]);
-    assert.match(page.changeLine(page.cookChanges.changes[0]), /Bettergoods/);
-
+    page.weighing.portions = 4;
+    assert.equal(page.weighResult.totalCalories, 960);
     await page.saveWeighed();
     assert.equal(page.weighing, null, 'saved, and the sheet closed');
-    assert.ok((await local.all('foods')).some((f) => f.name === recipe.title), 'the batch is saved');
+    const food = (await local.all('foods')).find((f) => f.name === recipe.title);
+    assert.equal(food.calories, 240.1, '960.2 kcal in four');
+    assert.equal(food.protein_g, Math.round((283 * 10 / 56 / 4) * 10) / 10);
   },
 ));
-
-// ---- the USDA function's ingredient mode --------------------------------------------------
 
 test('an ingredient from USDA is its figures per 100 g, unscaled, with calories from kJ when that is all there is', () => {
   const food = {
@@ -490,51 +524,48 @@ test('one of your foods is its figures per 100 g, or per 100 ml, from whatever s
   assert.equal(cook.productName({ name: 'Great Value Butter', brand: 'Great Value' }), 'Great Value Butter', 'the brand once');
 });
 
-test('a product you used counts in place of the generic match, however much went in', () => {
+test('a product you used is what its line counts as, however much went in, with no generic match needed', () => {
   const product = TUB_PRODUCT;
-  const as = (fields) => cook.changesOf(cook.linesOf(GREEK, 1, { lines: [{ i: 0, ...fields }] }), [], GENERIC_GREEK);
+  const as = (fields, nutrition = GENERIC_GREEK) => cook.batchOf(cook.linesOf(GREEK, 1, { lines: [{ i: 0, ...fields }] }), [], nutrition);
 
   const same = as({ product });
-  assert.deepEqual(same.changes.map((c) => [c.kind, c.grams, c.calories, c.match, c.source]),
-    [['product', 0, -4, 'Great Value Greek Plain Nonfat Yogurt', 'food']], 'the same 200 g, of the tub not USDA\'s');
-  assert.equal(same.adjust.calories, -4.4);
-  assert.equal(same.adjust.protein_g, -0.6);
+  assert.deepEqual(same.lines.map((l) => [l.grams, l.calories, l.match, l.source]),
+    [[200, 118, 'Great Value Greek Plain Nonfat Yogurt', 'food']], '200 g of the tub, not USDA\'s');
+  assert.equal(same.totals.calories, 117.6);
+  assert.equal(same.totals.protein_g, 20);
 
-  assert.deepEqual(as({ product, status: 'changed', qty: 300, unit: 'g' }).changes.map((c) => [c.kind, c.grams, c.calories]),
-    [['changed', 100, 54]], '300 g of the tub for 200 g of generic');
-  assert.deepEqual(as({ product, status: 'skipped' }).changes.map((c) => [c.kind, c.calories, c.match]),
-    [['skipped', -122, 'Yogurt, Greek, plain, nonfat']], 'skipped, it was never in');
+  assert.deepEqual(as({ product, status: 'changed', qty: 300, unit: 'g' }).lines.map((l) => [l.grams, l.calories]),
+    [[300, 176]], '300 g of the tub');
+  assert.deepEqual(as({ product, status: 'skipped' }).lines.map((l) => [l.counted, l.calories]), [[false, 0]], 'skipped, it was never in');
 
-  const unknown = cook.changesOf(cook.linesOf(GREEK, 1, { lines: [{ i: 0, product }] }), [], []);
-  assert.deepEqual([unknown.changes[0].waiting, unknown.needNutrition], ['nutrition', ['greek yogurt']],
-    'what it replaces has to be known first');
+  const nothingKnown = as({ product }, []);
+  assert.deepEqual([nothingKnown.waiting, nothingKnown.needNutrition, nothingKnown.totals.calories], [[], [], 117.6],
+    'the generic match isn\'t needed, known or not');
 
   const remembered = [{ ingredient_key: 'greek yogurt', ...product, updated_at: '2026-12-07' }];
-  const extra = cook.changesOf([], [{ id: 'x', name: 'Greek yogurt', qty: 100, unit: 'g' }], [], [], remembered);
-  assert.deepEqual(extra.changes.map((c) => [c.kind, c.calories, c.match, c.waiting]), [['added', 59, product.name, null]],
+  const extra = cook.batchOf([], [{ id: 'x', name: 'Greek yogurt', qty: 100, unit: 'g' }], [], [], remembered);
+  assert.deepEqual(extra.extras.map((x) => [x.calories, x.match, x.waiting]), [[59, product.name, null]],
     'an added one is the household\'s product, with nothing to look up');
 });
 
 test('a product measured by volume goes in by what a cup of the ingredient weighs', () => {
   const KEFIR = { ...chili(0), ingredient_items: [{ qty: 200, unit: 'g', name: 'kefir' }] };
-  const generic = [{ ingredient_key: 'kefir', usda_name: 'Kefir, lowfat, plain', per100: per(41, 3.8), updated_at: '2026-12-01' }];
   const product = { food_id: 'f-kefir', name: 'Lifeway Plain Kefir', basis: 'ml', per100: per(54.17, 4.58) };
   const lines = cook.linesOf(KEFIR, 1, { lines: [{ i: 0, product }] });
 
-  const unweighed = cook.changesOf(lines, [], generic);
-  assert.deepEqual(unweighed.changes.map((c) => c.waiting), ['weight']);
+  const unweighed = cook.batchOf(lines, [], []);
+  assert.deepEqual(unweighed.lines.map((l) => l.waiting), ['weight']);
   assert.deepEqual(unweighed.needWeights, [{ key: 'kefir', name: 'kefir', unit: 'cup' }], 'asked like any other weight');
-  assert.equal(unweighed.adjust.calories, 0);
+  assert.equal(unweighed.totals.calories, null);
 
   // A cup weighs 243 g, so 100 ml is 102.7 g: 200 g of it is 194.7 ml.
-  const r = cook.changesOf(lines, [], generic, [{ ingredient_key: 'kefir', unit: 'cup', grams: 243, updated_at: '2026-12-01' }]);
-  assert.deepEqual(r.changes.map((c) => [c.kind, c.grams, c.calories]), [['product', 0, Math.round(200 * 0.5417 / (243 / 236.588) - 82)]]);
+  const r = cook.batchOf(lines, [], [], [{ ingredient_key: 'kefir', unit: 'cup', grams: 243, updated_at: '2026-12-01' }]);
+  assert.deepEqual(r.lines.map((l) => [l.grams, l.calories]), [[200, Math.round(200 * 0.5417 / (243 / 236.588))]]);
   assert.deepEqual(r.needWeights, []);
   // Milk's cup is one the app already knows.
   const milk = { ...chili(0), ingredient_items: [{ qty: 200, unit: 'g', name: 'milk' }] };
-  const known = cook.changesOf(cook.linesOf(milk, 1, { lines: [{ i: 0, product }] }), [],
-    [{ ingredient_key: 'milk', usda_name: 'Milk, whole', per100: per(61), updated_at: '2026-12-01' }]);
-  assert.equal(known.changes[0].calories, Math.round(200 * 0.5417 / (244 / 236.588) - 122));
+  const known = cook.batchOf(cook.linesOf(milk, 1, { lines: [{ i: 0, product }] }), [], []);
+  assert.equal(known.lines[0].calories, Math.round(200 * 0.5417 / (244 / 236.588)));
 });
 
 test('the household\'s last pick is taken for a line, unless this cook set its own', () => {
@@ -546,7 +577,8 @@ test('the household\'s last pick is taken for a line, unless this cook set its o
   assert.equal(cook.linesOf(GREEK, 1, { lines: [] }, remembered.slice(0, 1))[0].product.basis, 'g', 'an older pick is by weight');
   assert.equal(cook.linesOf(GREEK, 1, { lines: [{ i: 0, product: null }] }, remembered)[0].product, null, 'generic this time');
   assert.equal(cook.linesOf(GREEK, 1, { lines: [] })[0].product, null, 'none picked, the generic match');
-  assert.deepEqual(cook.changesOf(cook.linesOf(GREEK, 1, { lines: [] }), [], GENERIC_GREEK).changes, [], 'and costs nothing');
+  assert.equal(cook.batchOf(cook.linesOf(GREEK, 1, { lines: [] }), [], GENERIC_GREEK).lines[0].match, 'Yogurt, Greek, plain, nonfat',
+    'and it counts as that');
 });
 
 const logger = () => Alpine.reactive(components.logPage());
@@ -566,8 +598,9 @@ test('the product you used is chosen in the food logger: a food of yours comes b
     const recipe = { ...GREEK, id: 107, title: 'Protein whipped cream 107' };
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
     assert.equal(page.cookLines[0].product, null);
+    assert.equal(page.cookTag(page.cookLines[0]), 'Yogurt, Greek, plain, nonfat · 122 kcal', 'the generic match until one is picked');
 
     page.editCookLine(page.cookLines[0]);
     const picking = page.openUsed(page.cookLines[0]);
@@ -592,14 +625,12 @@ test('the product you used is chosen in the food logger: a food of yours comes b
 
     assert.equal(page.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt');
     assert.equal(page.cookLines[0].done, true, 'picking it ticks it off');
-    assert.equal(page.cookTag(page.cookLines[0]), 'Great Value Greek Plain Nonfat Yogurt');
-    assert.equal(page.changeLine(page.cookChanges.changes[0]), '-4 kcal · Great Value Greek Plain Nonfat Yogurt',
-      'the generic match was looked up to take it out');
+    assert.equal(page.cookTag(page.cookLines[0]), 'Great Value Greek Plain Nonfat Yogurt · 118 kcal', 'the tub, in its place');
     const kept = (await local.all('ingredient_products')).filter((r) => r.ingredient_key === 'greek yogurt');
     assert.deepEqual(kept.map((r) => [r.food_id, r.name, r.basis, r.owner_email]), [['f-tub', 'Great Value Greek Plain Nonfat Yogurt', 'g', ME]]);
 
-    // Tapping its change asks the logger again, not USDA.
-    const again = page.openMatch(page.cookChanges.changes[0]);
+    // Changing it asks the logger again.
+    const again = page.openUsed(page.cookLines[0]);
     assert.equal(page.weighing.matching, null);
     assert.ok(ui.choosing);
     ui.closeLog();
@@ -610,12 +641,12 @@ test('the product you used is chosen in the food logger: a food of yours comes b
     const next = { ...GREEK, id: 108, title: 'Tzatziki 108' };
     const other = planPage(next);
     other.openWeigh();
-    other.pickWeighRecipe(next);
+    await other.pickWeighRecipe(next);
     assert.equal(other.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt', 'the next batch takes it again');
 
     await other.useGeneric(other.cookLines[0]);
     assert.equal(other.cookLines[0].product, null);
-    assert.deepEqual(other.cookChanges.changes, []);
+    assert.equal(other.cookTag(other.cookLines[0]), 'Yogurt, Greek, plain, nonfat · 122 kcal', 'back to the generic match');
     assert.deepEqual((await local.all('ingredient_products')).filter((r) => r.ingredient_key === 'greek yogurt'), [],
       'and it is forgotten for next time');
     assert.equal(page.cookLines[0].product.name, 'Great Value Greek Plain Nonfat Yogurt', 'a cook that picked it keeps it');
@@ -629,7 +660,7 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     const recipe = { ...chili(109), ingredient_items: [{ qty: 500, unit: 'g', name: 'chicken breast' }] };
     const page = planPage(recipe);
     page.openWeigh();
-    page.pickWeighRecipe(recipe);
+    await page.pickWeighRecipe(recipe);
     const logged = (await local.all('food_log')).length;
 
     // Freshness Guaranteed's label: 140 kcal and 25 g protein in 4 oz (112 g).
@@ -645,7 +676,7 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     const saved = (await local.all('foods')).find((f) => f.brand === 'Freshness Guaranteed');
     assert.ok(saved, 'saved as one of your foods, as logging it would have');
     assert.equal(page.cookLines[0].product.name, 'Freshness Guaranteed Boneless, Skinless Chicken Breasts');
-    assert.equal(page.changeLine(page.cookChanges.changes[0]), `+${5 * 125 - 600} kcal · Freshness Guaranteed Boneless, Skinless Chicken Breasts`);
+    assert.equal(page.cookTag(page.cookLines[0]), `Freshness Guaranteed Boneless, Skinless Chicken Breasts · ${5 * 125} kcal`);
     assert.equal((await local.all('food_log')).length, logged, 'nothing was logged');
 
     // The + logs a food in one tap; asked to choose, it chooses it.
@@ -668,7 +699,7 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     const food = await local.get('foods', 'f-plain');
     assert.deepEqual([food.serving_size, food.serving_size_unit], [150, 'g'], 'kept on the food, for everywhere else too');
     assert.equal(page.cookLines[0].product.name, 'Chicken breast, unweighed');
-    assert.equal(page.cookChanges.changes[0].calories, Math.round(500 - 600), '150 kcal in 150 g, for 500 g');
+    assert.equal(page.cookBatch.lines[0].calories, 500, '150 kcal in 150 g, for 500 g');
   },
 ));
 
@@ -717,7 +748,11 @@ test('the sheet\'s checklist, its line editor, added ingredients and the match p
   assert.match(sheet, /@click="newExtra\(\)">Add an ingredient/);
   assert.match(sheet, /@click="saveExtra\(\)"/);
   assert.match(sheet, /@click="removeExtra\(x\.id\)"/);
-  assert.match(sheet, /x-for="c in cookChanges\.changes"[\s\S]*?openMatch\(c\)/);
+  // Each line says what it counts as; there is no separate list of changes.
+  assert.match(sheet, /x-for="line in cookLines"[\s\S]*?x-text="cookTag\(line\)"/);
+  assert.doesNotMatch(sheet, /cookChanges|cook-changes|changeLine/);
+  assert.match(sheet, /<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?x-show="!line\.product && line\.qty != null" @click="openMatch\(line\)"[\s\S]*?x-text="lineMatch\(line\) \|\| 'No nutrition yet'"/);
+  assert.match(sheet, /x-for="x in cookRun\.extras \?\? \[\]"[\s\S]*?@click="openMatch\(x\)"[\s\S]*?x-text="extraTag\(x\)"/);
   assert.match(sheet, /@click="pickMatch\(r\)"/);
   assert.match(sheet, /<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?@click="openUsed\(line\)"[\s\S]*?x-show="line\.product" @click="useGeneric\(line\)"/);
   assert.match(sheet, /<template x-if="weighing\.weightFor">[\s\S]*?x-model="weighing\.weightFor\.size"[\s\S]*?@click="saveWeightFor\(\)"/);
@@ -743,7 +778,7 @@ test('the food logger can be opened to choose a food: the batch sheet steps asid
 
 // ---- FatSecret's matches ---------------------------------------------------------------
 
-test('a match remembers whether it was USDA\'s or FatSecret\'s, and a change says so', async () => {
+test('a match remembers whether it was USDA\'s or FatSecret\'s, and a line says so', async () => {
   const rows = await local.all('ingredient_nutrition');
   await cook.rememberNutrition('za\'atar', { fatsecret_id: '77', name: 'Za\'atar', per100: per(300, 10), source: 'fatsecret' }, ME, rows);
   await cook.rememberNutrition('sumac', { fdc_id: '5', name: 'Sumac, ground', per100: per(250, 4), source: 'usda' }, ME, rows);
@@ -755,35 +790,36 @@ test('a match remembers whether it was USDA\'s or FatSecret\'s, and a change say
   assert.equal(of('mace').source, 'usda', 'a result that doesn\'t say is USDA\'s, as they all were');
 
   const extras = [{ id: 'z', name: 'za\'atar', qty: 10, unit: 'g' }, { id: 'c', name: 'Cheddar cheese', qty: 10, unit: 'g' }];
-  const r = cook.changesOf(cook.linesOf(chili(1), 1, { lines: [] }), extras, [...NUTRITION, of('za\'atar')]);
-  assert.deepEqual(r.changes.map((c) => [c.name, c.source]), [['za\'atar', 'fatsecret'], ['Cheddar cheese', 'usda']],
+  const r = cook.batchOf([], extras, [...NUTRITION, of('za\'atar')]);
+  assert.deepEqual(r.extras.map((x) => [x.name, x.source]), [['za\'atar', 'fatsecret'], ['Cheddar cheese', 'usda']],
     'an older row with no source is USDA\'s');
 });
 
 // Carter took FatSecret's credit off Cook (2026-12-04) while he decides where it
 // goes; each match still records its source for when it comes back.
-test('Cook shows no FatSecret credit under its matches or its changes', async () => {
+test('Cook shows no FatSecret credit under its matches or its lines', async () => {
   const html = await read('../docs/index.html');
   const picker = html.slice(html.indexOf('<template x-if="weighing.matching">'), html.indexOf('<!-- The pot:'));
-  const changes = html.slice(html.indexOf('<div class="cook-changes"'), html.indexOf('<template x-if="weighing.matching">'));
-  assert.ok(picker.length && changes.length, 'both parts found');
+  const lines = html.slice(html.indexOf('<!-- What went in:'), html.indexOf('<template x-if="weighing.matching">'));
+  assert.ok(picker.length && lines.length, 'both parts found');
   assert.doesNotMatch(picker, /fatsecret-credit|Powered by fatsecret/i);
-  assert.doesNotMatch(changes, /fatsecret-credit|Powered by fatsecret/i);
+  assert.doesNotMatch(lines, /fatsecret-credit|Powered by fatsecret/i);
   assert.equal(Alpine.reactive(components.planPage()).hasFatSecretMatch, undefined);
 });
 
 const YOGURT = { ingredient_key: 'greek yogurt', usda_name: 'Yogurt, Greek, plain, nonfat',
   per100: { calories: 59, protein_g: 10.3, carbs_g: 3.6, fat_g: 0.4, fiber_g: 0, sodium_mg: 36 } };
 
-test('a picked product missing a figure leaves the generic one in, rather than taking it out', () => {
+test('a picked product missing a figure takes the generic match\'s, when there is one, rather than none', () => {
   const product = { food_id: 'f', name: 'Store yogurt', per100: { calories: 60, protein_g: null, carbs_g: 4, fat_g: 0, fiber_g: null, sodium_mg: null } };
   const lines = [{ i: 0, key: 'greek yogurt', nutritionKey: 'greek yogurt', name: 'greek yogurt', qty: 200, unit: 'g',
     status: 'as written', used: null, product }];
-  const { adjust, changes } = cook.changesOf(lines, [], [YOGURT], [], []);
-  assert.equal(adjust.protein_g, 0, 'protein unknown on the label: the generic 20.6 g stays');
-  assert.equal(adjust.sodium_mg, 0);
-  assert.equal(adjust.calories, 2, 'a figure the product does give still replaces the generic one');
-  assert.equal(changes[0].calories, 2);
+  const { totals, lines: [line] } = cook.batchOf(lines, [], [YOGURT], [], []);
+  assert.equal(totals.protein_g, 20.6, 'protein unknown on the label: the generic 20.6 g stands in');
+  assert.equal(totals.sodium_mg, 72);
+  assert.equal(totals.calories, 120, 'a figure the product does give is the one used');
+  assert.equal(line.calories, 120);
+  assert.equal(cook.batchOf(lines, [], [], [], []).totals.protein_g, null, 'with no generic match either, it is unknown');
 });
 
 test('a "to taste" line can be changed or skipped without holding up the batch', () => {
@@ -791,13 +827,15 @@ test('a "to taste" line can be changed or skipped without holding up the batch',
   const recipe = { ingredient_items: [{ qty: null, unit: null, name: 'salt' }] };
 
   const [changed] = cook.linesOf(recipe, 1, { lines: [{ i: 0, status: 'changed', qty: 1, unit: 'tsp' }] });
-  const res = cook.changesOf([changed], [], [salt], [], []);
-  assert.equal(res.changes[0].waiting, null, 'nothing was in the recipe for it, so only what went in counts');
+  const res = cook.batchOf([changed], [], [salt], [], []);
+  assert.equal(res.lines[0].waiting, null, 'what went in counts');
   assert.deepEqual(res.needWeights, []);
-  assert.ok(res.adjust.sodium_mg > 2000, `a teaspoon of salt went in: ${res.adjust.sodium_mg} mg`);
+  assert.ok(res.totals.sodium_mg > 2000, `a teaspoon of salt went in: ${res.totals.sodium_mg} mg`);
 
-  const [skipped] = cook.linesOf(recipe, 1, { lines: [{ i: 0, status: 'skipped' }] });
-  const none = cook.changesOf([skipped], [], [salt], [], []);
-  assert.deepEqual(none.changes, [], 'skipping what was never counted changes nothing');
-  assert.deepEqual(none.needWeights, []);
+  for (const record of [{ lines: [{ i: 0, status: 'skipped' }] }, { lines: [] }]) {
+    const [line] = cook.linesOf(recipe, 1, record);
+    const none = cook.batchOf([line], [], [], [], []);
+    assert.deepEqual([none.lines[0].counted, none.waiting, none.needWeights, none.needNutrition], [false, [], [], []],
+      'no amount, nothing to count or look up');
+  }
 });

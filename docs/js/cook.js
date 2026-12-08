@@ -1,22 +1,18 @@
 /**
  * cook.js — what actually went into a batch, line by line.
  *
- * A recipe's calories are for the recipe as written. Cooking it, a line gets
- * skipped (no poblanos at Walmart), measured differently (7 oz of green chiles,
- * not 6), or something goes in that the recipe never had. The cook record
- * holds those, and the batch's totals are the recipe's own plus what each
- * change adds or takes away. Lines cooked as written cost nothing to look up,
- * so only a change needs an ingredient's nutrition, and a small change can only
- * move the total a little.
- *
- * Each change is worked out in grams: the recipe's amount and yours through the
- * same weights the shopping list uses (measures.js), then USDA's figures per
- * 100 g for that ingredient, remembered for the household so each ingredient
+ * A recipe's figures are for the recipe as written, with generic ingredients.
+ * Cooking it, a line gets skipped (no poblanos at Walmart), measured
+ * differently (7 oz of green chiles, not 6), made with a particular product
+ * (Bettergoods protein spaghetti), or something goes in that the recipe never
+ * had. The cook record holds those, and the batch is what went in, added up
+ * line by line: each line in grams, through the same weights the shopping list
+ * uses (measures.js), times the product's figures per 100 g or else the
+ * generic match's from USDA, remembered for the household so each ingredient
  * is looked up once.
  *
- * A line can also say which product it was: one of your foods (Great Value
- * nonfat Greek yogurt) in place of the generic match, for that batch's
- * figures. The pick is remembered for the household (ingredient_products) and
+ * The product a line was is one of your foods (Great Value nonfat Greek
+ * yogurt), used in place of the generic match. The pick is remembered for the household (ingredient_products) and
  * taken again next time; the recipes app never reads it, so its figures, and
  * anyone cooking from it, keep the generic matches.
  *
@@ -83,19 +79,24 @@ export function linesOf(recipe, times, run, products = []) {
 }
 
 /**
- * What the changes add up to.
+ * What went into the pot, added up line by line: each line at the amount used,
+ * as the product picked for it or else its generic match, then anything added
+ * that the recipe never had. A skipped line counts nothing, and a line with no
+ * amount ("salt to taste") nothing either, as it never had a weight to count.
+ * Lines not ticked yet count as written: ticking keeps your place, and only
+ * Skip takes one out.
  *
- * Returns {adjust, changes, needWeights, needNutrition}: `adjust` is each
- * figure's total difference from the recipe as written; `changes` one entry per
- * changed, skipped or added line, or one made with a product you picked
- * (kind 'product'), with its grams and calories either way;
- * `needWeights` the [{key, name, unit}] nobody knows the weight of yet, and
- * `needNutrition` the ingredient keys with no nutrition remembered. A change
- * waiting on either adds nothing until it is known, and says so.
+ * Returns {totals, lines, extras, waiting, needWeights, needNutrition}:
+ * `totals` each figure for the whole pot, null where a counted line can't give
+ * it, and all null while any line is waiting; `lines` and `extras` each with its grams, calories, `match` (what its
+ * figures came from) and what it is `waiting` for ('weight' or 'nutrition'),
+ * if anything; `waiting` those still holding the total up; `needWeights`
+ * [{key, name, unit}] and `needNutrition` [key] for the lookups. A line with a
+ * product picked never needs the generic match.
  */
-export function changesOf(lines, extras, nutrition, learned = [], products = []) {
-  const adjust = Object.fromEntries(MACROS.map((m) => [m, 0]));
-  const changes = [];
+export function batchOf(lines, extras, nutrition, learned = [], products = []) {
+  const sums = Object.fromEntries(MACROS.map((m) => [m, 0]));
+  const unknown = new Set();
   const needWeights = [];
   const needNutrition = [];
 
@@ -105,69 +106,68 @@ export function changesOf(lines, extras, nutrition, learned = [], products = [])
     return g.grams ?? null;
   };
 
-  // `out` grams of the generic match come out of the recipe's total and `put`
-  // grams go in: of the product when one was picked, else the same match.
-  const add = (entry, key, out, put, product = null) => {
-    if (out == null || put == null) { changes.push({ ...entry, grams: null, waiting: 'weight' }); return; }
-    const record = product && out === 0 ? null : nutritionOf(key, nutrition);
-    if (!record && !(product && out === 0)) {
+  // `weightKey` is what the weights are learned under, `key` the nutrition's.
+  const count = (weightKey, key, name, qty, unit, product) => {
+    const g = grams(qty, unit, weightKey, name);
+    if (g == null) return { grams: null, calories: null, waiting: 'weight' };
+    const record = nutritionOf(key, nutrition);
+    if (!product && !record) {
       needNutrition.push(key);
-      changes.push({ ...entry, grams: round(put - out), waiting: 'nutrition' });
-      return;
+      return { grams: round(g), calories: null, waiting: 'nutrition' };
     }
-    let into = record?.per100;
+    let per = product ? product.per100 : record.per100;
     if (product?.basis === 'ml') {
       // Per 100 ml: as much of it as weighs 100 g, by what a cup of the
       // ingredient weighs, which is learned like any other weight.
-      const ml100 = grams(100, 'ml', key, entry.name);
-      if (ml100 == null) { changes.push({ ...entry, grams: round(put - out), waiting: 'weight' }); return; }
-      into = Object.fromEntries(MACROS.map((m) => [m, product.per100?.[m] == null ? null : Number(product.per100[m]) * (100 / ml100)]));
-    } else if (product) {
-      into = product.per100;
+      const ml100 = grams(100, 'ml', weightKey, name);
+      if (ml100 == null) return { grams: round(g), calories: null, waiting: 'weight' };
+      per = Object.fromEntries(MACROS.map((m) => [m, per?.[m] == null ? null : Number(per[m]) * (100 / ml100)]));
     }
     const figure = (m) => {
       // A product that never gave a figure is not proof the food has none:
-      // the generic match's stands in, or picking it took that figure out of
-      // the batch and put nothing back.
-      const inPer = into?.[m] ?? (product ? record?.per100?.[m] : null);
-      const outPer = record?.per100?.[m];
-      return (inPer == null ? 0 : (put / 100) * Number(inPer)) - (outPer == null ? 0 : (out / 100) * Number(outPer));
+      // the generic match's stands in when there is one.
+      const v = per?.[m] ?? (product ? record?.per100?.[m] : null);
+      return v == null ? null : (g / 100) * Number(v);
     };
-    for (const m of MACROS) adjust[m] += figure(m);
-    changes.push({
-      ...entry,
-      grams: round(put - out),
-      calories: round(figure('calories')),
+    for (const m of MACROS) {
+      const v = figure(m);
+      if (v == null) unknown.add(m);
+      else sums[m] += v;
+    }
+    const kcal = figure('calories');
+    return {
+      grams: round(g),
+      calories: kcal == null ? null : round(kcal),
       match: product ? product.name : record.usda_name,
       source: product ? 'food' : record.source ?? 'usda',
       waiting: null,
-    });
+    };
   };
 
+  const out = [];
   for (const line of lines) {
-    if (line.status === 'as written' && !line.product) continue;
     const key = line.nutritionKey ?? line.key;
-    const entry = { i: line.i, name: line.name };
-    // A line with no amount ("salt to taste") was never in the recipe's
-    // figures, so nothing comes out for it, and skipping it changes nothing.
-    // Asking its weight held the batch up with nothing to weigh.
-    if (line.qty == null && line.status !== 'changed') continue;
-    const planned = line.qty == null ? 0 : grams(line.qty, line.unit, line.key, line.name);
-    if (line.status === 'skipped') { add({ kind: 'skipped', ...entry }, key, planned, 0); continue; }
-    const used = line.status === 'changed' ? grams(line.used?.qty, line.used?.unit, line.key, line.name) : planned;
-    add({ kind: line.status === 'changed' ? 'changed' : 'product', ...entry }, key, planned, used, line.product);
+    const base = { i: line.i, name: line.name };
+    if (line.status === 'skipped') { out.push({ ...base, counted: false, grams: 0, calories: 0, waiting: null }); continue; }
+    const [qty, unit] = line.status === 'changed' ? [line.used?.qty, line.used?.unit] : [line.qty, line.unit];
+    if (qty == null) { out.push({ ...base, counted: false, grams: null, calories: null, waiting: null }); continue; }
+    out.push({ ...base, counted: true, ...count(line.key, key, line.name, qty, unit, line.product) });
   }
+  const added = [];
   for (const extra of extras ?? []) {
     const key = ingredientKey(extra.name);
     if (!key) continue;
-    add({ kind: 'added', id: extra.id, name: extra.name }, key, 0, grams(extra.qty, extra.unit, key, extra.name),
-      productSnapshot(nutritionOf(key, products)));
+    const product = productSnapshot(nutritionOf(key, products));
+    added.push({ id: extra.id, name: extra.name, counted: true, ...count(key, key, extra.name, extra.qty, extra.unit, product) });
   }
 
-  for (const m of MACROS) adjust[m] = round(adjust[m], 1);
+  // Nothing is a total while a line is still unknown: a part isn't the pot.
+  const waiting = [...out, ...added].filter((l) => l.waiting);
   return {
-    adjust,
-    changes,
+    totals: Object.fromEntries(MACROS.map((m) => [m, waiting.length || unknown.has(m) ? null : round(sums[m], 1)])),
+    lines: out,
+    extras: added,
+    waiting,
     needWeights: uniqueNeeds(needWeights),
     needNutrition: [...new Set(needNutrition)],
   };

@@ -111,35 +111,39 @@ export function weighedTotal(loads, current) {
  * it was made (1.5 for one and a half), so the pot holds servings × times of
  * the recipe's per-serving figures. `full` is the pot weighed full, and the
  * container's empty weight comes off it; with no container, `full` is the food
- * alone (weighed with the scale zeroed on the pot). `adjust` is each figure's
- * difference from the recipe as written, from what changed while cooking.
+ * alone (weighed with the scale zeroed on the pot). `totals` is each figure for
+ * the whole pot, added up from what went in (cook.batchOf); without it, for a
+ * recipe whose ingredients were never read, the recipe's own figures are used.
  */
-export function workOut({ recipe, servings, times, full, container, portions, adjust = {} }) {
+export function workOut({ recipe, servings, times, full, container, portions, totals = null }) {
   const made = Number(servings) * Number(times);
   const cooked = Number(full) - (container ? Number(container.grams) : 0);
   const count = Math.round(Number(portions));
   const missing = [
-    !(recipe?.calories != null && recipe.calories !== '') && 'the recipe\'s calories',
-    !(made > 0) && 'how many servings it makes',
+    !totals && !(recipe?.calories != null && recipe.calories !== '') && 'the recipe\'s calories',
+    totals && totals.calories == null && 'every ingredient\'s calories',
+    !totals && !(made > 0) && 'how many servings it makes',
     !(Number(full) > 0) && 'the weight',
     Number(full) > 0 && !(cooked > 0) && 'a weight heavier than the empty pot',
     !(count >= 1) && 'how many portions',
   ].filter(Boolean);
   if (missing.length) return { missing };
 
-  // Each figure for the whole pot, with what was changed while cooking (see
-  // cook.js), then a portion's share of it. A figure the recipe never had
-  // stays unknown rather than becoming zero, whatever the changes add.
-  const total = (m) => Math.max(0, Number(recipe[m]) * made + (Number(adjust[m]) || 0));
+  // Each figure for the whole pot, then a portion's share of it. A figure
+  // nothing gave stays unknown rather than becoming zero.
+  const pot = (m) => {
+    const v = totals ? totals[m] : recipe[m] == null || recipe[m] === '' ? null : Number(recipe[m]) * made;
+    return v == null ? null : Math.max(0, Number(v));
+  };
   const perPortion = {};
   for (const m of MACROS) {
-    const v = recipe[m];
-    perPortion[m] = v == null || v === '' ? null : round(total(m) / count, 1);
+    const v = pot(m);
+    perPortion[m] = v == null ? null : round(v / count, 1);
   }
   return {
     missing: [],
-    servingsMade: round(made, 2),
-    totalCalories: round(total('calories')),
+    servingsMade: made > 0 ? round(made, 2) : null,
+    totalCalories: round(pot('calories')),
     cooked: round(cooked),
     portions: count,
     portionGrams: round(cooked / count, 1),
