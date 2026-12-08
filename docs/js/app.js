@@ -5996,7 +5996,9 @@ Alpine.data('planPage', () => ({
   /** What a change does to the pot, once it's known. */
   changeLine(change) {
     if (change.waiting === 'weight') return 'Needs its weight';
-    if (change.waiting === 'nutrition') return 'Looking up its nutrition…';
+    if (change.waiting === 'nutrition') {
+      return this.weighing?.looking ? 'Looking up its nutrition…' : 'No nutrition yet · tap to search';
+    }
     const kcal = change.calories > 0 ? `+${change.calories}` : String(change.calories);
     return `${kcal} kcal · ${change.match}`;
   },
@@ -6202,8 +6204,14 @@ Alpine.data('planPage', () => ({
     try {
       const recipe = this.weighRecipe;
       const changes = this.cookChanges;
-      if (changes.changes.some((c) => c.waiting)) {
-        w.error = 'Some changes are still being worked out. Wait for them, or set them back to as written.';
+      const waiting = changes.changes.filter((c) => c.waiting);
+      if (waiting.length) {
+        // Nothing is still looking: say which, and what to do, not to wait.
+        const needs = (kind) => waiting.filter((c) => c.waiting === kind).map((c) => c.name).join(', ');
+        w.error = w.looking
+          ? 'Some changes are still being worked out. Wait for them, or set them back to as written.'
+          : [needs('nutrition') && `No nutrition yet for ${needs('nutrition')}: tap it under the changes to search.`,
+            needs('weight') && `Still needs the weight of ${needs('weight')}.`].filter(Boolean).join(' ');
         w.saving = false;
         return;
       }

@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v317';
+const CACHE_VERSION = 'plates-v318';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [

@@ -346,7 +346,7 @@ test('an added ingredient is priced, can be removed, and a missing one blocks sa
 
     page.weighing.full = '4000';
     await page.saveWeighed();
-    assert.match(page.weighing.error, /still being worked out/);
+    assert.equal(page.weighing.error, 'No nutrition yet for mystery spice: tap it under the changes to search.');
     assert.equal((await local.all('foods')).some((f) => f.name === recipe.title), false);
 
     await page.removeExtra(page.cookRun.extras[1].id);
@@ -388,8 +388,50 @@ test('a lookup that fails says so and can be tried again', withLookups(() => new
   await page.saveCookLine('skipped');
   assert.match(page.weighing.lookupError, /Couldn't look that up: offline/);
   assert.equal(page.weighing.looking, false);
-  assert.equal(page.changeLine(page.cookChanges.changes[0]), 'Looking up its nutrition…');
+  assert.equal(page.changeLine(page.cookChanges.changes[0]), 'No nutrition yet · tap to search', 'nothing is looking any more');
+  page.weighing.looking = true;
+  assert.equal(page.changeLine(page.cookChanges.changes[0]), 'Looking up its nutrition…', 'while it is');
 }));
+
+// A product picked for "high-protein spaghetti" swaps out the generic match's
+// figures, but USDA has no such thing: the row said it was still looking and
+// Save said to wait, forever. It now says to tap it, and a plainer search fixes it.
+const SPAGHETTI = [{ fdc_id: '7', name: 'Pasta, dry, enriched', per100: per(371, 13) }];
+
+test('a picked product whose generic match USDA can\'t find says to search for one, and saves once it is picked', withLookups(
+  (name, body) => ({ results: body.query === 'spaghetti' ? SPAGHETTI : [] }),
+  async () => {
+    const recipe = { ...chili(110), title: 'Pesto pasta 110', ingredient_items: [{ qty: 283, unit: 'g', name: 'high-protein spaghetti' }] };
+    const page = planPage(recipe);
+    page.openWeigh();
+    page.pickWeighRecipe(recipe);
+    const box = await local.save('foods', { id: 'f-bettergoods', name: 'Protein and Fiber Spaghetti', brand: 'Bettergoods',
+      serving_qty: 1, serving_unit: 'serving', serving_size: 56, serving_size_unit: 'g', calories: 190, protein_g: 10 }, ME);
+    await Alpine.store('data').refreshCore();
+    await page.useFood(page.cookLines[0].i, page.cookLines[0].nutritionKey, box);
+    assert.match(page.weighing.lookupError, /No nutrition found for high-protein spaghetti/);
+
+    const change = page.cookChanges.changes[0];
+    assert.equal(change.waiting, 'nutrition');
+    assert.equal(page.changeLine(change), 'No nutrition yet · tap to search');
+
+    page.weighing.full = '1200';
+    await page.saveWeighed();
+    assert.equal(page.weighing.error, 'No nutrition yet for high-protein spaghetti: tap it under the changes to search.');
+    assert.equal((await local.all('foods')).some((f) => f.name === recipe.title), false, 'nothing saved');
+
+    await page.openMatch(change);
+    assert.match(page.weighing.matching.error, /Nothing found/);
+    page.weighing.matching.term = 'spaghetti';
+    await page.searchMatch();
+    await page.pickMatch(page.weighing.matching.results[0]);
+    assert.match(page.changeLine(page.cookChanges.changes[0]), /Bettergoods/);
+
+    await page.saveWeighed();
+    assert.equal(page.weighing, null, 'saved, and the sheet closed');
+    assert.ok((await local.all('foods')).some((f) => f.name === recipe.title), 'the batch is saved');
+  },
+));
 
 // ---- the USDA function's ingredient mode --------------------------------------------------
 
