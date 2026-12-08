@@ -1985,7 +1985,7 @@
               <span class="workout-title" x-text="session.name || 'Workout'"></span>
             </div>
 
-            <div class="timer">
+            <div class="timer" x-init="watchTimer($el)">
               <div>
                 <div class="t" x-text="elapsed"></div>
                 <small>Elapsed</small>
@@ -2014,10 +2014,23 @@
 
             <!-- Sets done vs planned. One thin line, no numbers — the cards
                  below already carry every number this could repeat. -->
-            <div class="session-progress" x-show="progress.total" role="progressbar"
-                 :aria-valuenow="progress.done" :aria-valuemax="progress.total"
-                 :aria-label="`${progress.done} of ${progress.total} sets done`">
-              <div class="session-progress-fill" :style="`width:${progress.pct}%`"></div>
+            <div class="session-pin">
+              <div class="session-progress" x-show="progress.total" role="progressbar"
+                   :aria-valuenow="progress.done" :aria-valuemax="progress.total"
+                   :aria-label="`${progress.done} of ${progress.total} sets done`">
+                <div class="session-progress-fill" :style="`width:${progress.pct}%`"></div>
+              </div>
+              <!-- The rest clock, slim, once the timer bar has scrolled away.
+                   It floats over the cards rather than pushing them down, so
+                   showing it moves nothing being read. -->
+              <div class="rest-pin" x-show="restPinned" x-cloak>
+                <span class="rest-pin-clock"><b x-text="restClock"></b> <small>Rest</small></span>
+                <div class="rest-pin-controls">
+                  <button class="chip" @click="addRest(-30)" aria-label="Thirty seconds less rest">−30</button>
+                  <button class="chip" @click="addRest(30)" aria-label="Thirty seconds more rest">+30</button>
+                  <button class="chip" @click="endRest()" aria-label="Skip rest">Skip</button>
+                </div>
+              </div>
             </div>
 
             <!-- data-card: what $dragCard measures and moves. -->

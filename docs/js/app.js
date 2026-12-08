@@ -3980,6 +3980,8 @@ Alpine.data('trainPage', () => ({
   restLeft: 0,
   tick: 0,          // bumped by an interval so the timers re-render
   ticker: null,     // that interval, stopped when Train closes
+  timerOff: false,  // the timer bar has scrolled out of view
+  timerWatch: null, // what watches it, stopped when Train closes
 
   init() {
     // The drawn figure keys off primary_muscle, and exercises imported from Hevy
@@ -4015,6 +4017,7 @@ Alpine.data('trainPage', () => ({
 
   destroy() {
     clearInterval(this.ticker);
+    this.timerWatch?.disconnect();
     // A rest still running buzzes when it's up, even from another tab, as it
     // did while the ticker was left behind.
     const left = this.restEndsAt ? this.restEndsAt - Date.now() : 0;
@@ -5061,6 +5064,21 @@ Alpine.data('trainPage', () => ({
   },
 
   get restClock() { return workout.formatClock(this.restLeft); },
+
+  /**
+   * Watch the timer bar, so a slim copy of the rest clock can pin to the top
+   * once it has scrolled away: checking the rest shouldn't mean scrolling up.
+   * Run again each time the workout is shown, as its bar is a new element.
+   */
+  watchTimer(el) {
+    this.timerWatch?.disconnect();
+    this.timerOff = false;
+    this.timerWatch = new IntersectionObserver(([entry]) => { this.timerOff = !entry.isIntersecting; });
+    this.timerWatch.observe(el);
+  },
+
+  /** The slim rest bar: only while resting, and only with the timer bar out of view. */
+  get restPinned() { return Boolean(this.restEndsAt) && this.timerOff; },
 
   // ---- misc ----------------------------------------------------------------
 

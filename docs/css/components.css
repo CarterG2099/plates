@@ -1254,10 +1254,14 @@ button.chat-who-sub { align-self: flex-start; padding: 0; border: 0; background:
    the whole story. The box-shadow is a page-coloured halo so the cards
    scrolling underneath vanish behind it instead of grazing it. */
 
-.session-progress {
+/* What pins: the bar, and the slim rest clock hung under it. */
+.session-pin {
   position: sticky;
   top: var(--inset-top);
   z-index: 4;   /* over the cards; a dragged card (z 5) still passes above */
+}
+
+.session-progress {
   height: 4px;
   border-radius: var(--radius-pill);
   background: var(--color-border);
@@ -1269,6 +1273,39 @@ button.chat-who-sub { align-self: flex-start; padding: 0; border: 0; background:
   border-radius: inherit;
   background: var(--color-primary);
 }
+
+/* The rest clock once the timer bar has scrolled away. Absolute, so it lies
+   over the cards instead of taking a row: appearing mid-scroll, a row would
+   push down the very card being read. One line, chip height. */
+.rest-pin {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-md);
+}
+.rest-pin-clock { white-space: nowrap; }
+.rest-pin-clock b {
+  font-family: var(--font-sans);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-carbs);      /* as the timer bar's rest clock */
+}
+.rest-pin-clock small {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  color: var(--color-text-dim);
+}
+.rest-pin-controls { display: flex; gap: var(--space-1); flex-wrap: nowrap; }
+.rest-pin-controls .chip { white-space: nowrap; padding: var(--space-1) var(--space-2); letter-spacing: 0; }
 
 .notice-busy {
   display: flex;

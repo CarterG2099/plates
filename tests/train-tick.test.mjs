@@ -106,3 +106,67 @@ test('an open workout makes sync check every 15 seconds, and finishing it slows 
   }
   assert.deepEqual(delays, [15_000, 60_000]);
 });
+
+// ---- the rest clock pinned to the top ------------------------------------------------
+
+/** Stands in for the browser's IntersectionObserver: `seen(false)` is the timer bar scrolling away. */
+function watching() {
+  const made = [];
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback; this.watched = []; this.stopped = false; made.push(this); }
+    observe(el) { this.watched.push(el); }
+    disconnect() { this.stopped = true; }
+  };
+  return { made, seen: (visible) => made.at(-1).callback([{ isIntersecting: visible }]) };
+}
+
+test('the slim rest bar shows only while resting with the timer bar scrolled away', async () => {
+  const { train } = await workoutWithOneSet();
+  const io = watching();
+  const bar = { id: 'timer' };
+  train.watchTimer(bar);
+  assert.deepEqual(io.made[0].watched, [bar], 'the timer bar is what is watched');
+  assert.equal(train.restPinned, false);
+
+  io.seen(false);
+  assert.equal(train.restPinned, false, 'scrolled away, but no rest running');
+  train.addRest(90);
+  assert.equal(train.restPinned, true, 'resting, timer bar out of view');
+  assert.equal(train.restClock, '1:30');
+  train.addRest(-30);
+  assert.equal(train.restClock, '1:00', 'its buttons are the timer bar\'s own');
+
+  io.seen(true);
+  assert.equal(train.restPinned, false, 'back in view, the timer bar is enough');
+  io.seen(false);
+  train.endRest();
+  assert.equal(train.restPinned, false, 'the rest is over');
+  clearInterval(train.ticker);
+});
+
+test('showing the workout again watches its new timer bar, and closing Train stops watching', async () => {
+  const { train } = await workoutWithOneSet();
+  const io = watching();
+  train.watchTimer({});
+  io.seen(false);
+  train.watchTimer({});
+  assert.equal(io.made[0].stopped, true, 'the old bar is no longer watched');
+  assert.equal(train.timerOff, false, 'a new bar starts in view');
+  train.destroy();
+  assert.equal(io.made[1].stopped, true);
+});
+
+test('the slim rest bar pins with the progress bar and floats over the cards', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../docs/css/components.css', import.meta.url), 'utf8');
+  assert.match(html, /<div class="timer" x-init="watchTimer\(\$el\)">/);
+  const start = html.indexOf('<div class="session-pin">');
+  const pin = html.slice(start, html.indexOf('<div class="cardstack"', start));
+  assert.match(pin, /class="session-progress"/);
+  assert.match(pin, /<div class="rest-pin" x-show="restPinned" x-cloak>[\s\S]*?x-text="restClock"/);
+  assert.match(pin, /@click="addRest\(-30\)"[\s\S]*?@click="addRest\(30\)"[\s\S]*?@click="endRest\(\)"/);
+  assert.doesNotMatch(pin, /elapsed/, 'no workout duration in it');
+  assert.match(css, /\.session-pin \{\s*position: sticky;/);
+  assert.match(css, /\.rest-pin \{\s*position: absolute;/, 'over the cards, not a row that pushes them down');
+});
