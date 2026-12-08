@@ -83,8 +83,9 @@ export function linesOf(recipe, times, run, products = []) {
  * as the product picked for it or else its generic match, then anything added
  * that the recipe never had. A skipped line counts nothing, and a line with no
  * amount ("salt to taste") nothing either, as it never had a weight to count.
- * Lines not ticked yet count as written: ticking keeps your place, and only
- * Skip takes one out.
+ * Only ticked lines went in, so a line left unticked counts nothing and needs
+ * nothing looked up; with none ticked at all, the checklist wasn't used and
+ * every line counts as written.
  *
  * Returns {totals, lines, extras, waiting, needWeights, needNutrition}:
  * `totals` each figure for the whole pot, null where a counted line can't give
@@ -145,10 +146,14 @@ export function batchOf(lines, extras, nutrition, learned = [], products = []) {
   };
 
   const out = [];
+  const ticking = lines.some((l) => l.done);
   for (const line of lines) {
     const key = line.nutritionKey ?? line.key;
     const base = { i: line.i, name: line.name };
-    if (line.status === 'skipped') { out.push({ ...base, counted: false, grams: 0, calories: 0, waiting: null }); continue; }
+    if (line.status === 'skipped' || (ticking && !line.done)) {
+      out.push({ ...base, counted: false, grams: 0, calories: 0, waiting: null });
+      continue;
+    }
     const [qty, unit] = line.status === 'changed' ? [line.used?.qty, line.used?.unit] : [line.qty, line.unit];
     if (qty == null) { out.push({ ...base, counted: false, grams: null, calories: null, waiting: null }); continue; }
     out.push({ ...base, counted: true, ...count(line.key, key, line.name, qty, unit, line.product) });

@@ -77,6 +77,9 @@ test('a line\'s record is merged in: ticked, skipped, or what was used', () => {
   assert.deepEqual(lines[2].used, { qty: 7, unit: 'oz' });
 });
 
+const CHICKEN_G = 453.59237;
+const OZ = 28.349523125;
+
 // ---- what went into the pot ----------------------------------------------------------
 
 const ALL = [
@@ -117,11 +120,21 @@ test('a line measured in cans is priced as the canned food, as the recipe\'s own
   assert.equal(m.nutritionKey('salsa verde', 'jar'), 'salsa verde');
 });
 
-test('a line not ticked yet counts as written: ticking keeps your place, only Skip takes it out', () => {
+test('only ticked lines went in: an unticked one counts nothing and needs nothing; with none ticked, all count', () => {
   const ticked = cook.batchOf(cook.linesOf(chili(1), 1, { lines: [{ i: 0, done: true }] }), [], ALL);
+  assert.deepEqual(ticked.lines.map((l) => l.counted), [true, false, false, false]);
+  assert.equal(ticked.totals.calories, Math.round(3 * CHICKEN_G * 1.2 * 10) / 10);
+
+  // Nobody has the pasta water's nutrition, but it was left out, so it holds nothing up.
+  const water = { ...chili(1), ingredient_items: [...ITEMS, { qty: 1, unit: 'cup', name: 'reserved pasta water' }] };
+  const left = cook.batchOf(cook.linesOf(water, 1, { lines: [0, 1, 2, 3].map((i) => ({ i, done: true })) }), [], ALL);
+  assert.deepEqual([left.waiting, left.needNutrition, left.needWeights], [[], [], []]);
+  assert.notEqual(left.totals.calories, null);
+  const ticking = cook.batchOf(cook.linesOf(water, 1, { lines: [0, 1, 2, 3, 4].map((i) => ({ i, done: true })) }), [], ALL);
+  assert.deepEqual(ticking.needNutrition, ['reserved pasta water'], 'ticked, it has to be known');
+
   const none = cook.batchOf(cook.linesOf(chili(1), 1, null), [], ALL);
-  assert.ok(ticked.lines.every((l) => l.counted));
-  assert.equal(ticked.totals.calories, none.totals.calories);
+  assert.ok(none.lines.every((l) => l.counted), 'the checklist wasn\'t used: as written');
 });
 
 test('a line waits for a weight or nutrition nobody has yet, and the pot has no total meanwhile', () => {
@@ -274,8 +287,6 @@ async function remember(rows) {
   await Alpine.store('data').refreshCore();
 }
 
-const CHICKEN_G = 453.59237;
-const OZ = 28.349523125;
 
 test('cooking it: every line counts, a skipped one doesn\'t, and the batch is what went in; it finishes the cook', withLookups(
   (name, body) => (name === 'lookup-usda' ? { results: body.query === 'poblano pepper' ? POBLANO : [] } : {}),
@@ -305,6 +316,7 @@ test('cooking it: every line counts, a skipped one doesn\'t, and the batch is wh
     assert.equal(page.weighing.edit, null);
     assert.equal(page.cookTag(page.cookLines[1]), 'Skipped');
 
+    for (const line of page.cookLines.slice(2)) await page.toggleCookLine(line);
     page.weighing.full = '4050';
     const pot = 4.5 * CHICKEN_G * 1.2 + 12 * OZ * 0.21;
     assert.equal(page.weighResult.totalCalories, Math.round(Math.round(pot * 10) / 10));
