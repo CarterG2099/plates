@@ -1,0 +1,373 @@
+/**
+ * Plates as a Claude connector (supabase/functions/plates-mcp): the tools,
+ * the protocol around them, and the sign-in check in front.
+ *
+ * The same .ts files Deno runs, imported here; the database is a stand-in
+ * that applies only the filters the code asks for (helpers/fake-postgrest.mjs).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeDb } from './helpers/fake-postgrest.mjs';
+
+const tools = await import('../supabase/functions/plates-mcp/tools.ts');
+const mcp = await import('../supabase/functions/plates-mcp/mcp.ts');
+const http = await import('../supabase/functions/plates-mcp/http.ts');
+
+const ME = 'carter@example.com';
+const HER = 'aana@example.com';
+// Noon in Denver on 8 December (Denver is UTC-7 in winter).
+const NOW = new Date('2026-12-08T19:00:00.000Z');
+
+const food = (id, extra = {}) => ({
+  id, owner_email: ME, name: 'Greek Yogurt', brand: null, serving_qty: 1, serving_unit: 'cup',
+  serving_size: null, serving_size_unit: null, calories: 150, protein_g: 20, carbs_g: 8, fat_g: 0, fiber_g: null,
+  deleted_at: null, ...extra,
+});
+const entry = (id, logged_at, extra = {}) => ({
+  id, owner_email: ME, logged_at, description: 'Oats', quantity: 1, unit: 'serving', is_planned: false,
+  calories: 300, protein_g: 10, carbs_g: 50, fat_g: 5, fiber_g: 8, deleted_at: null, ...extra,
+});
+
+function world(extra = {}) {
+  const tables = {
+    members: [{ email: ME, display_name: 'Carter' }, { email: HER, display_name: 'Aana Braithwaite' }],
+    share_grants: [{ grantor_email: HER, grantee_email: ME }],
+    goals: [
+      { owner_email: ME, phase: 'maintain', starts_on: '2026-01-01', ends_on: '2026-11-30', calorie_target: 2600, protein_target_g: 160, deleted_at: null },
+      { owner_email: ME, phase: 'cut', starts_on: '2026-12-01', ends_on: null, calorie_target: 2200, protein_target_g: 180, carbs_target_g: 200, fat_target_g: 70, target_weight_lb: 165, deleted_at: null },
+    ],
+    food_log: [
+      entry('a', '2026-12-08T14:00:00.000Z'),                                         // 7:00 on the 8th
+      entry('b', '2026-12-09T06:30:00.000Z', { description: 'Late snack', calories: 200, protein_g: null }), // 23:30 on the 8th
+      entry('c', '2026-12-08T06:30:00.000Z', { description: 'Yesterday' }),            // 23:30 on the 7th
+      entry('d', '2026-12-08T18:00:00.000Z', { description: 'Lunch plan', is_planned: true, calories: 600 }),
+      entry('e', '2026-12-08T15:00:00.000Z', { description: 'Deleted', deleted_at: '2026-12-08T16:00:00.000Z' }),
+      entry('h', '2026-12-08T15:00:00.000Z', { owner_email: HER, description: 'Her eggs', calories: 140 }),
+    ],
+    weight_log: [
+      { id: 'w1', owner_email: ME, measured_at: '2026-12-08T13:30:00.000Z', weight_lb: 181.4, deleted_at: null },
+      { id: 'w2', owner_email: ME, measured_at: '2026-12-01T13:30:00.000Z', weight_lb: 183, deleted_at: null },
+    ],
+    sessions: [
+      { id: 's1', owner_email: ME, name: 'Upper A', started_at: '2026-12-08T01:00:00.000Z', ended_at: '2026-12-08T02:05:00.000Z', deleted_at: null },
+      { id: 's2', owner_email: ME, name: 'Upper A', started_at: '2026-12-01T01:00:00.000Z', ended_at: null, deleted_at: null },
+    ],
+    session_sets: [
+      { session_id: 's1', owner_email: ME, exercise_name: 'Bench Press', set_index: 0, weight_lb: 95, reps: 10, is_warmup: true, completed_at: 'x', deleted_at: null },
+      { session_id: 's1', owner_email: ME, exercise_name: 'Bench Press', set_index: 1, weight_lb: 185, reps: 5, is_warmup: false, completed_at: 'x', deleted_at: null },
+      { session_id: 's1', owner_email: ME, exercise_name: 'Bench Press', set_index: 2, weight_lb: 225, reps: 3, is_warmup: false, completed_at: null, deleted_at: null },
+      { session_id: 's1', owner_email: ME, exercise_name: 'Treadmill', set_index: 3, weight_lb: null, reps: null, is_warmup: false, completed_at: 'x', distance_m: 3218.688, duration_s: 1500, deleted_at: null },
+      { session_id: 's2', owner_email: ME, exercise_name: 'Incline Bench Press', set_index: 0, weight_lb: 135, reps: 8, is_warmup: false, completed_at: 'x', deleted_at: null },
+    ],
+    foods: [
+      food('f1'),
+      food('f2', { name: 'Yogurt Cup', brand: 'Chobani', serving_unit: 'container', serving_size: 150, serving_size_unit: 'g', calories: 120, protein_g: 12 }),
+      food('f3', { owner_email: HER, name: 'Creamy Yogurt', calories: 100 }),
+      food('f4', { name: 'Old Yogurt', deleted_at: '2026-01-01' }),
+      food('f5', { name: 'Rolled Oats', serving_qty: 40, serving_unit: 'g', calories: 150, protein_g: 5, fat_g: null }),
+    ],
+    ...extra,
+  };
+  const db = fakeDb(tables);
+  return { db, tables, ctx: { db, me: ME, now: NOW } };
+}
+
+const run = (name, args, ctx) => tools.TOOLS.find((t) => t.name === name).run(args, ctx);
+
+// ---- days in Denver ------------------------------------------------------------------
+
+test('a day is Denver\'s, edge to edge, across the clocks changing', () => {
+  assert.equal(tools.dayOf(new Date('2026-12-09T06:30:00Z')), '2026-12-08', '23:30 in Denver is still the 8th');
+  assert.deepEqual(tools.dayBounds('2026-12-08'), ['2026-12-08T07:00:00.000Z', '2026-12-09T07:00:00.000Z']);
+  assert.deepEqual(tools.dayBounds('2026-03-08'), ['2026-03-08T07:00:00.000Z', '2026-03-09T06:00:00.000Z'], 'the spring-forward day is 23 hours');
+  assert.deepEqual(tools.dayBounds('2026-07-04'), ['2026-07-04T06:00:00.000Z', '2026-07-05T06:00:00.000Z']);
+});
+
+test('logging to another day keeps the time of day it is now, in Denver', () => {
+  assert.equal(tools.loggedAt('2026-12-08', NOW), NOW.toISOString(), 'today: now');
+  assert.equal(tools.loggedAt('2026-12-05', NOW), '2026-12-05T19:00:00.000Z', 'noon on the 5th');
+  assert.equal(tools.loggedAt('2026-07-01', NOW), '2026-07-01T18:00:00.000Z', 'noon in summer time');
+});
+
+// ---- whose ----------------------------------------------------------------------------
+
+test('a question is about you unless it names someone, by email, name or first name', async () => {
+  const { ctx } = world();
+  assert.equal((await tools.resolvePerson(ctx, undefined)).email, ME);
+  assert.equal((await tools.resolvePerson(ctx, 'me')).name, 'Carter');
+  assert.equal((await tools.resolvePerson(ctx, 'AANA@example.com')).email, HER);
+  assert.equal((await tools.resolvePerson(ctx, 'aana')).email, HER);
+  await assert.rejects(tools.resolvePerson(ctx, 'bob'), /No Plates member called "bob"/);
+});
+
+test('list_people says who shares with you, and never asks for the PIN hash', async () => {
+  const { ctx, tables } = world();
+  tables.members[0].photo_pin_hash = 'secret';
+  const people = await run('list_people', {}, ctx);
+  assert.deepEqual(people, [
+    { name: 'Carter', email: ME, you: true, shares_with_you: false },
+    { name: 'Aana Braithwaite', email: HER, you: false, shares_with_you: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify(people), /secret/);
+});
+
+// ---- reading -----------------------------------------------------------------------------
+
+test('get_day: eaten and planned apart, totals against the target, unknown kept unknown', async () => {
+  const { ctx } = world();
+  const d = await run('get_day', {}, ctx);
+  assert.equal(d.date, '2026-12-08');
+  assert.deepEqual(d.eaten.map((e) => e.food), ['Oats', 'Late snack'], 'not yesterday\'s, not deleted, not hers');
+  assert.equal(d.eaten[1].time, '23:30');
+  assert.deepEqual(d.planned.map((e) => e.food), ['Lunch plan']);
+  assert.equal(d.totals_eaten.calories, 500, 'the plan isn\'t counted');
+  assert.equal(d.totals_eaten.protein_g, 10);
+  assert.deepEqual(d.totals_eaten.unknown_in_some_entries, ['protein_g'], 'a missing protein figure says so');
+  assert.equal(d.targets.calories, 2200, 'the cut that started on the 1st');
+  assert.deepEqual(d.left, { calories: 1700, protein_g: 170 });
+  assert.deepEqual(d.weigh_ins, [{ time: '06:30', lb: 181.4 }]);
+  assert.deepEqual(d.workouts, [], 'Upper A started at 18:00 on the 7th');
+
+  const before = await run('get_day', { date: '2026-12-07' }, ctx);
+  assert.deepEqual(before.eaten.map((e) => e.food), ['Yesterday']);
+  assert.equal(before.workouts[0].name, 'Upper A');
+  assert.equal(before.targets.calories, 2200, 'the cut began on the 1st');
+});
+
+test('get_day for someone else reads their rows', async () => {
+  const { ctx } = world();
+  const d = await run('get_day', { person: 'Aana' }, ctx);
+  assert.equal(d.person, 'Aana Braithwaite');
+  assert.deepEqual(d.eaten.map((e) => e.food), ['Her eggs']);
+});
+
+test('get_food_history: a row per day, planned food left out, and a range it refuses', async () => {
+  const { ctx } = world();
+  const h = await run('get_food_history', { from: '2026-12-06', to: '2026-12-08' }, ctx);
+  assert.deepEqual(h.days.map((d) => [d.date, d.entries, d.calories, d.calorie_target]), [
+    ['2026-12-06', 0, 0, 2200], ['2026-12-07', 1, 300, 2200], ['2026-12-08', 2, 500, 2200],
+  ]);
+  assert.equal((await run('get_food_history', {}, ctx)).days.length, 14, 'two weeks by default');
+  await assert.rejects(run('get_food_history', { from: '2026-01-01', to: '2026-12-08' }, ctx), /At most 120 days/);
+  await assert.rejects(run('get_food_history', { from: '2026-12-08', to: '2026-12-01' }, ctx), /from comes after to/);
+  await assert.rejects(run('get_food_history', { from: 'last week' }, ctx), /must look like 2026-12-08/);
+});
+
+test('get_weight: readings oldest first, with the goal weight', async () => {
+  const { ctx } = world();
+  const w = await run('get_weight', {}, ctx);
+  assert.deepEqual(w.weigh_ins.map((x) => [x.date, x.lb]), [['2026-12-01', 183], ['2026-12-08', 181.4]]);
+  assert.equal(w.goal_lb, 165);
+});
+
+test('get_workouts: sets by exercise, warm-ups marked, cardio in miles, unticked sets left out', async () => {
+  const { ctx } = world();
+  const { workouts } = await run('get_workouts', {}, ctx);
+  assert.deepEqual(workouts.map((w) => [w.date, w.minutes]), [['2026-12-07', 65], ['2026-11-30', null]]);
+  const [bench, treadmill] = workouts[0].exercises;
+  assert.deepEqual(bench, {
+    exercise: 'Bench Press', sets: ['95 lb × 10 (warm-up)', '185 lb × 5'],
+    heaviest: '185 lb × 5', estimated_1rm_lb: 216,
+  }, 'the 225 was never ticked');
+  assert.deepEqual(treadmill, { exercise: 'Treadmill', sets: ['2 mi in 25 min'] });
+});
+
+test('get_exercise_history matches part of a name and gives each workout\'s best', async () => {
+  const { ctx } = world();
+  const h = await run('get_exercise_history', { exercise: 'bench' }, ctx);
+  assert.deepEqual(h.matched.sort(), ['Bench Press', 'Incline Bench Press']);
+  assert.deepEqual(h.sessions.map((s) => [s.date, s.exercise, s.heaviest]), [
+    ['2026-12-07', 'Bench Press', '185 lb × 5'], ['2026-11-30', 'Incline Bench Press', '135 lb × 8'],
+  ]);
+  await assert.rejects(run('get_exercise_history', { exercise: '%' }, ctx), /Which exercise/);
+});
+
+test('get_goals: the one in force now, and the ones before', async () => {
+  const { ctx } = world();
+  const g = await run('get_goals', {}, ctx);
+  assert.equal(g.current.phase, 'cut');
+  assert.equal(g.current.calories, 2200);
+  assert.equal(g.current.goal_weight_lb, 165);
+  assert.deepEqual(g.history.map((x) => x.phase), ['cut', 'maintain']);
+});
+
+test('search_foods: every word in the name or brand, yours first, most logged first', async () => {
+  const { ctx, tables } = world();
+  tables.food_log.push(entry('x1', '2026-12-05T15:00:00.000Z', { food_id: 'f2' }), entry('x2', '2026-12-06T15:00:00.000Z', { food_id: 'f2' }));
+  const found = await run('search_foods', { query: 'yogurt' }, ctx);
+  assert.deepEqual(found.map((f) => f.id), ['f2', 'f1', 'f3'], 'not the deleted one; hers last');
+  assert.equal(found[0].logged_last_90_days, 2);
+  assert.equal(found[0].serving_weighs, '150 g');
+  assert.deepEqual((await run('search_foods', { query: 'chobani yogurt' }, ctx)).map((f) => f.id), ['f2']);
+  assert.deepEqual((await run('search_foods', { query: 'yogurt cup' }, ctx)).map((f) => f.id), ['f2'], 'every word, not any');
+  assert.deepEqual(await run('search_foods', { query: 'yogurt,brand.ilike.%' }, ctx), [], 'filter syntax in a search is just text');
+});
+
+// ---- logging -------------------------------------------------------------------------------
+
+test('log_food: scaled from the food, unknown kept unknown, always your own entry', async () => {
+  const { ctx, db } = world();
+  const r = await run('log_food', { food_id: 'f5', quantity: 60 }, ctx);
+  const row = db.writes.at(-1).row;
+  assert.equal(row.owner_email, ME);
+  assert.equal(row.logged_at, NOW.toISOString());
+  assert.equal(row.is_planned, false);
+  assert.deepEqual([row.quantity, row.unit, row.calories, row.protein_g, row.fat_g], [60, 'g', 225, 7.5, null]);
+  assert.match(row.id, /^[0-9a-f-]{36}$/, 'the id is made here, as the app makes them');
+  assert.equal(r.id, row.id);
+  assert.match(r.logged, /Rolled Oats, 60 g · 225 kcal/);
+});
+
+test('log_food: a food someone else saved still logs as yours', async () => {
+  const { ctx, db } = world();
+  await run('log_food', { food_id: 'f3' }, ctx);
+  const row = db.writes.at(-1).row;
+  assert.equal(row.owner_email, ME);
+  assert.equal(row.calories, 100);
+});
+
+test('log_food: grams through what a serving weighs, and the amounts it refuses', async () => {
+  const { ctx, db } = world();
+  await run('log_food', { food_id: 'f2', grams: 225, date: '2026-12-07', planned: true }, ctx);
+  const row = db.writes.at(-1).row;
+  assert.deepEqual([row.quantity, row.unit, row.calories, row.is_planned], [1.5, 'container', 180, true]);
+  assert.equal(row.logged_at, '2026-12-07T19:00:00.000Z');
+  assert.equal(row.description, 'Yogurt Cup · Chobani');
+
+  await run('log_food', { food_id: 'f1' }, ctx);
+  assert.equal(db.writes.at(-1).row.quantity, 1, 'one serving when no amount is given');
+  await assert.rejects(run('log_food', { food_id: 'f1', grams: 100 }, ctx), /measured in cup and doesn't say what that weighs/);
+  await assert.rejects(run('log_food', { food_id: 'f1', quantity: 1, grams: 100 }, ctx), /not both/);
+  await assert.rejects(run('log_food', { food_id: 'f1', quantity: -1 }, ctx), /more than 0/);
+  await assert.rejects(run('log_food', { food_id: 'f4' }, ctx), /No food with that id/, 'a deleted food');
+});
+
+test('log_quick_food: its own numbers, a gap left blank, calories required', async () => {
+  const { ctx, db } = world();
+  await run('log_quick_food', { description: 'Chipotle bowl', calories: 850, protein_g: 52 }, ctx);
+  const row = db.writes.at(-1).row;
+  assert.deepEqual([row.description, row.calories, row.protein_g, row.carbs_g, row.food_id, row.owner_email],
+    ['Chipotle bowl', 850, 52, null, null, ME]);
+  await assert.rejects(run('log_quick_food', { description: 'x' }, ctx), /How many calories/);
+  await assert.rejects(run('log_quick_food', { description: 'x', calories: 100, fat_g: -2 }, ctx), /fat_g must be a number/);
+  await assert.rejects(run('log_quick_food', { description: '  ', calories: 100 }, ctx), /What was it called/);
+});
+
+test('log_weight: pounds, today unless told, nonsense refused', async () => {
+  const { ctx, db } = world();
+  await run('log_weight', { weight_lb: 180.25 }, ctx);
+  const row = db.writes.at(-1).row;
+  assert.deepEqual([row.weight_lb, row.measured_at, row.owner_email], [180.3, NOW.toISOString(), ME]);
+  await assert.rejects(run('log_weight', { weight_lb: 1800 }, ctx), /body weight in pounds/);
+});
+
+test('remove_food_entry: soft, and only your own', async () => {
+  const { ctx, tables, db } = world();
+  const r = await run('remove_food_entry', { id: 'a' }, ctx);
+  assert.equal(r.removed, 'Oats');
+  assert.equal(tables.food_log.find((e) => e.id === 'a').deleted_at, NOW.toISOString(), 'kept, marked deleted');
+  await assert.rejects(run('remove_food_entry', { id: 'h' }, ctx), /Only your own/);
+  await assert.rejects(run('remove_food_entry', { id: 'a' }, ctx), /No entry with that id/, 'already removed');
+  assert.equal(db.writes.filter((w) => w.kind === 'update').length, 1);
+});
+
+// ---- the protocol ----------------------------------------------------------------------------
+
+test('initialize agrees a protocol version, and a notification gets no reply', async () => {
+  const { ctx } = world();
+  const r = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, ctx);
+  assert.equal(r.result.protocolVersion, '2025-06-18');
+  assert.deepEqual(r.result.serverInfo.name, 'plates');
+  const newer = await mcp.answer({ jsonrpc: '2.0', id: 2, method: 'initialize', params: { protocolVersion: '2099-01-01' } }, ctx);
+  assert.equal(newer.result.protocolVersion, mcp.VERSIONS[0]);
+  assert.equal(await mcp.answer({ jsonrpc: '2.0', method: 'notifications/initialized' }, ctx), null);
+});
+
+test('tools/list names every tool, reads marked read-only and writes not', async () => {
+  const { ctx } = world();
+  const { result } = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx);
+  const byName = Object.fromEntries(result.tools.map((t) => [t.name, t]));
+  assert.deepEqual(Object.keys(byName).sort(), ['get_day', 'get_exercise_history', 'get_food_history', 'get_goals',
+    'get_weight', 'get_workouts', 'list_people', 'log_food', 'log_quick_food', 'log_weight', 'remove_food_entry', 'search_foods']);
+  for (const t of result.tools) {
+    assert.equal(t.annotations.readOnlyHint, !/^(log|remove)_/.test(t.name), t.name);
+    assert.equal(t.inputSchema.type, 'object');
+    assert.equal(t.run, undefined, 'the code itself isn\'t sent');
+  }
+  assert.equal(byName.remove_food_entry.annotations.destructiveHint, true);
+});
+
+test('tools/call: a result as text, a refusal as an error Claude can read, a fault named', async () => {
+  const { ctx } = world();
+  const okay = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_weight', arguments: {} } }, ctx);
+  assert.equal(JSON.parse(okay.result.content[0].text).goal_lb, 165);
+  const refused = await mcp.answer({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'log_weight', arguments: { weight_lb: 5 } } }, ctx);
+  assert.equal(refused.result.isError, true);
+  assert.match(refused.result.content[0].text, /body weight in pounds/);
+
+  const broken = world();
+  const failing = { ...broken.ctx, db: fakeDb(broken.tables, { refuse: (t, op) => t === 'food_log' && op.kind === 'insert' }) };
+  const r = await mcp.answer({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'log_quick_food', arguments: { description: 'x', calories: 1 } } }, failing);
+  assert.equal(r.result.isError, true);
+  assert.match(r.result.content[0].text, /Plates couldn't do that: refused by the database/);
+
+  const missing = await mcp.answer({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'drop_tables' } }, ctx);
+  assert.equal(missing.error.code, -32602);
+  assert.equal((await mcp.answer({ jsonrpc: '2.0', id: 5, method: 'resources/list' }, ctx)).error.code, -32601);
+  assert.equal((await mcp.answer({ id: 6, method: 'ping' }, ctx)).error.code, -32600);
+});
+
+test('a batch gets a batch back, without replies to its notifications', async () => {
+  const { ctx } = world();
+  const r = await mcp.answerBody([
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    { jsonrpc: '2.0', id: 7, method: 'ping' },
+  ], ctx);
+  assert.deepEqual(r, [{ jsonrpc: '2.0', id: 7, result: {} }]);
+});
+
+// ---- signing in ------------------------------------------------------------------------------
+
+const RESOURCE = 'https://ref.supabase.co/functions/v1/plates-mcp';
+function deps(who) {
+  const { db } = world();
+  return {
+    resource: RESOURCE,
+    issuer: 'https://ref.supabase.co/auth/v1',
+    connect: async (token) => (token === 'good' ? { db, me: ME, now: NOW, member: true }
+      : token === 'stranger' ? { db, me: 'x@y.z', member: false } : null),
+  };
+}
+const post = (body, token) => new Request(RESOURCE, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+});
+
+test('no sign-in: a 401 that tells Claude where to sign in', async () => {
+  for (const token of [undefined, 'forged']) {
+    const res = await http.handle(post({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, token), deps());
+    assert.equal(res.status, 401);
+    assert.equal(res.headers.get('WWW-Authenticate'), `Bearer resource_metadata="${RESOURCE}/.well-known/oauth-protected-resource"`);
+  }
+  const meta = await http.handle(new Request(`${RESOURCE}/.well-known/oauth-protected-resource`), deps());
+  assert.deepEqual(await meta.json(), {
+    resource: RESOURCE, authorization_servers: ['https://ref.supabase.co/auth/v1'],
+    bearer_methods_supported: ['header'], resource_name: 'Plates',
+  });
+});
+
+test('signed in but not a member: refused before anything is read', async () => {
+  const res = await http.handle(post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_day' } }, 'stranger'), deps());
+  assert.equal(res.status, 403);
+});
+
+test('a member gets answers; a notification gets 202; GET and bad JSON are turned away', async () => {
+  const res = await http.handle(post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_goals', arguments: {} } }, 'good'), deps());
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse((await res.json()).result.content[0].text).current.phase, 'cut');
+  assert.equal((await http.handle(post({ jsonrpc: '2.0', method: 'notifications/initialized' }, 'good'), deps())).status, 202);
+  assert.equal((await http.handle(new Request(RESOURCE, { method: 'GET' }), deps())).status, 405);
+  assert.equal((await http.handle(post('{nope', 'good'), deps())).status, 400);
+  assert.equal((await http.handle(new Request(RESOURCE, { method: 'OPTIONS' }), deps())).status, 204);
+});
