@@ -628,6 +628,103 @@ test('a tap on a photo opens it full screen, still covered', (t) => {
   page.closeChat();
 });
 
+// Like holding for 2x speed in a video player and sliding to keep it on: the
+// photo stays uncovered with the finger off the screen, until the next touch.
+test('full screen, a hold that slides down keeps the photo uncovered until the next touch', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { page } = openChatPage();
+  page.chatViewing = photo;
+  const down = (dy) => ({ clientX: 100, clientY: 100 + dy });
+
+  page.chatHold('viewer', down(0));
+  page.chatHoldMove(down(page.keepSwipePx - 1));
+  page.chatRelease();
+  assert.equal(page.chatRevealed, null, 'a short slide is still an ordinary hold');
+  assert.equal(page.chatKept, false);
+
+  page.chatHold('viewer', down(0));
+  page.chatHoldMove(down(-page.keepSwipePx));
+  page.chatRelease();
+  assert.equal(page.chatRevealed, null, 'sliding up does not keep it');
+
+  page.chatHold('viewer', down(0));
+  t.mock.timers.tick(page.keepAfterMs);
+  page.chatHoldMove(down(page.keepSwipePx));
+  assert.equal(page.chatKept, true);
+  page.chatRelease();
+  page.chatRelease();
+  assert.equal(page.chatRevealed, 'viewer', 'still uncovered with the finger off, and off the edge');
+
+  assert.equal(page.chatCoverKept(), true, 'the next touch covers it');
+  assert.equal(page.chatRevealed, null);
+  assert.equal(page.chatKept, false);
+  assert.equal(page.chatCoverKept(), false, 'and a touch with nothing kept does nothing');
+
+  page.chatHold('pending', down(0));
+  t.mock.timers.tick(page.keepAfterMs);
+  page.chatHoldMove(down(page.keepSwipePx * 2));
+  page.chatRelease();
+  assert.equal(page.chatRevealed, null, 'only the full-screen photo can be kept');
+  page.closeChat();
+});
+
+test('full screen, a quick swipe down closes the photo instead', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { page } = openChatPage();
+  page.chatViewing = photo;
+  page.chatHold('viewer', at0);
+  t.mock.timers.tick(page.keepAfterMs - 1);
+  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx / 2 });
+  assert.equal(page.chatViewing?.id, photo.id, 'not before it has gone far enough');
+  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx });
+  assert.equal(page.chatViewing, null);
+  assert.equal(page.chatRevealed, null);
+  assert.equal(page.chatKept, false);
+  page.closeChat();
+});
+
+test('a kept photo covers again when Plates goes to the background', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { page } = openChatPage();
+  page.chatViewing = photo;
+  page.chatHold('viewer', at0);
+  t.mock.timers.tick(page.keepAfterMs);
+  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx });
+  page.chatRelease();
+  assert.equal(page.chatRevealed, 'viewer');
+  const listeners = {};
+  const { addEventListener: add, removeEventListener: remove } = document;
+  document.addEventListener = (type, fn) => { listeners[type] = fn; };
+  document.removeEventListener = () => {};
+  Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+  try {
+    page.init();
+    listeners.visibilitychange();
+  } finally {
+    delete document.visibilityState;
+    document.addEventListener = add;
+    document.removeEventListener = remove;
+  }
+  assert.equal(page.chatRevealed, null);
+  assert.equal(page.chatKept, false);
+  page.closeChat();
+});
+
+test('the viewer wires the keep: a slide on the photo, any touch covers, opening starts covered', async () => {
+  const html = await read('../docs/index.html');
+  const css = await read('../docs/css/components.css');
+  const viewer = html.slice(html.indexOf('<div class="chat-viewer" '), html.indexOf('<div class="chat-viewer-photo"'));
+  assert.match(viewer, /x-init="chatCoverKept\(\)"/, 'reopening never starts uncovered');
+  assert.match(viewer, /@pointerdown\.capture="chatCoverKept\(\) && \$event\.stopPropagation\(\)"/,
+    'a touch anywhere covers, and that touch does not start a new hold');
+  assert.match(html, /chatHold\('viewer', \$event\)" @pointermove="chatHoldMove\(\$event\)"/);
+  assert.match(css, /\.chat-viewer-photo \{ touch-action: none; \}/, 'or the phone takes the slide as a scroll and cancels the hold');
+  const viewerCss = css.slice(css.indexOf('\n.chat-viewer {'), css.indexOf('\n.chat-viewer-head'));
+  for (const rule of [/overflow: hidden;/, /overscroll-behavior: contain;/, /touch-action: none;/]) {
+    assert.match(viewerCss, rule, 'the viewer never scrolls, nor what is behind it');
+  }
+});
+
 test('moving the finger is a scroll: it covers the photo and cancels the tap', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { page } = openChatPage();

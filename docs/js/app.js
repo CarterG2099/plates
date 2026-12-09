@@ -7122,6 +7122,7 @@ Alpine.data('statsPage', () => ({
   init() {
     this.relockOnHide = () => {
       if (document.visibilityState === 'hidden') {
+        this.chatCoverKept();
         if (!this.pickerHeld) this.relockPhotos();
       } else if (this.pickerHeld) {
         // Back without a change event = the pick was cancelled. The event, if
@@ -7691,6 +7692,11 @@ Alpine.data('statsPage', () => ({
   chatTimeFor: null,   // id of the message whose time a tap is showing
   chatMenu: null,      // the message a long-press lifted: reactions, Copy, Unsend
   chatRevealed: null,  // what a held finger is uncovering: a message id, 'pending' or 'viewer'
+  chatKept: false,     // the full-screen photo, swiped down to stay uncovered
+  keepSwipePx: 60,     // how far down a slide goes to keep it, or to close
+  keepAfterMs: 250,    // held this long first, a slide keeps; sooner, it closes
+  _holdY: null,
+  _holdAt: 0,
   chatTheyType: false,
   chatTyping: null,    // the typing channel while the conversation is open
   _press: null,        // the gesture in progress on a bubble
@@ -7814,8 +7820,43 @@ Alpine.data('statsPage', () => ({
   },
 
   /** Hold on the pending photo or the full-screen one: uncovered until let go. */
-  chatHold(what) { this.chatRevealed = what; },
-  chatRelease() { this.chatRevealed = null; },
+  chatHold(what, event) {
+    this.chatRevealed = what;
+    this._holdY = event?.clientY ?? null;
+    this._holdAt = Date.now();
+  },
+  chatRelease() {
+    if (this.chatKept) return;
+    this.chatRevealed = null;
+  },
+
+  /**
+   * Full screen, sliding down means one of two things. Straight away, it is a
+   * swipe that closes the photo. After holding a moment, it keeps the photo
+   * uncovered once the finger lifts, the way a held 2x speed stays on in a
+   * video player; the next touch anywhere on the viewer covers it again.
+   */
+  chatHoldMove(event) {
+    if (this.chatRevealed !== 'viewer' || this.chatKept || this._holdY == null) return;
+    if ((event?.clientY ?? 0) - this._holdY < this.keepSwipePx) return;
+    if (Date.now() - this._holdAt < this.keepAfterMs) {
+      this._holdY = null;
+      this.chatRevealed = null;
+      this.chatViewing = null;
+      return;
+    }
+    this.chatKept = true;
+    navigator.vibrate?.(15);
+  },
+
+  /** Covers a kept photo; true when there was one, so that touch does nothing else. */
+  chatCoverKept() {
+    if (!this.chatKept) return false;
+    this.chatKept = false;
+    this.chatRevealed = null;
+    this._holdY = null;
+    return true;
+  },
 
   async chatCopy(m) {
     this.chatMenu = null;

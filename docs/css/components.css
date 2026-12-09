@@ -1102,6 +1102,22 @@ button.chat-who-sub { align-self: flex-start; padding: 0; border: 0; background:
   pointer-events: none;
 }
 .is-revealed > .chat-hold-hint { display: none; }
+/* Full screen, sliding down is the keep gesture, not a scroll. */
+.chat-viewer-photo { touch-action: none; }
+.chat-kept {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 /* Reactions tuck over the bubble's lower edge. */
 .chat-reactions { display: flex; gap: 4px; margin-top: -10px; padding: 0 10px; position: relative; }
@@ -1208,6 +1224,11 @@ button.chat-who-sub { align-self: flex-start; padding: 0; border: 0; background:
   gap: var(--space-3);
   padding: var(--inset-top) var(--space-3) calc(var(--inset-bottom) + var(--space-3));
   background: var(--chat-ground);
+  /* Nothing in it scrolls, and a slide on it never scrolls what is behind:
+     that showed a scroll bar and cancelled the hold and the swipe. */
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: none;
 }
 .chat-viewer-head { display: flex; align-items: center; gap: var(--space-3); padding-top: var(--space-3); font-size: var(--text-sm); color: var(--chat-muted); }
 .chat-viewer-photo { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; border-radius: 16px; }
