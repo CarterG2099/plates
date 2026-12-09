@@ -758,6 +758,9 @@ test('the viewer wires the keep: a slide on the photo, any touch covers, opening
     'a touch anywhere covers, and that touch does not start a new hold');
   assert.match(html, /chatHold\('viewer', \$event\)" @pointermove="chatHoldMove\(\$event\)"/);
   assert.match(viewer, /@dragstart\.prevent/, 'a long press must not pick the picture up and drag it');
+  const photoTag = html.slice(html.indexOf('<div class="chat-viewer-photo"'));
+  assert.match(photoTag.slice(0, photoTag.indexOf('>')), /@touchstart\.prevent/,
+    'dragstart alone did not stop it: Android starts the drag from the touch itself');
   assert.match(html, /<video :src="chatPhotoUrl\(chatViewing\) \|\| null"[^>]*draggable="false"/);
   assert.match(css, /\.chat-viewer-photo \{ touch-action: none; \}/, 'or the phone takes the slide as a scroll and cancels the hold');
   const viewerCss = css.slice(css.indexOf('\n.chat-viewer {'), css.indexOf('\n.chat-viewer-head'));

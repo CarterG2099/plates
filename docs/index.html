@@ -4527,7 +4527,8 @@
         <!-- A photo full screen: blurred until held, with the reactions,
              its caption, and Unsend on your own. A quick swipe down closes it;
              a hold that then slides down keeps it uncovered until the next
-             touch. -->
+             touch. The photo cancels its touches' own default, or Android's
+             long press picks the picture up and drags it. -->
         <template x-if="chatViewing && chatOpen && !photosLocked">
           <div class="chat-viewer" role="dialog" aria-label="Photo"
                x-init="chatCoverKept()" @pointerdown.capture="chatCoverKept() && $event.stopPropagation()"
@@ -4540,7 +4541,8 @@
             </div>
             <div class="chat-viewer-photo" :class="chatRevealed === 'viewer' && 'is-revealed'"
                  @pointerdown="chatHold('viewer', $event)" @pointermove="chatHoldMove($event)" @pointerup="chatRelease()"
-                 @pointercancel="chatRelease()" @pointerleave="chatRelease()" @contextmenu.prevent>
+                 @pointercancel="chatRelease()" @pointerleave="chatRelease()" @contextmenu.prevent
+                 @touchstart.prevent>
               <template x-if="!chatIsVideo(chatViewing)">
                 <img :src="chatPhotoUrl(chatViewing) || null" alt="Photo, blurred. Hold to see it." draggable="false">
               </template>
