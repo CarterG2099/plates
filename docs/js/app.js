@@ -7697,6 +7697,7 @@ Alpine.data('statsPage', () => ({
   keepAfterMs: 250,    // held this long first, a slide keeps; sooner, it closes
   _holdY: null,
   _holdAt: 0,
+  _keepTick: null,
   chatTheyType: false,
   chatTyping: null,    // the typing channel while the conversation is open
   _press: null,        // the gesture in progress on a bubble
@@ -7824,6 +7825,12 @@ Alpine.data('statsPage', () => ({
     this.chatRevealed = what;
     this._holdY = event?.clientY ?? null;
     this._holdAt = Date.now();
+    clearTimeout(this._keepTick);
+    // A tick when sliding down would keep it, well before the phone's own
+    // long-press buzz, which starts dragging the picture instead.
+    this._keepTick = setTimeout(() => {
+      if (this.chatRevealed === 'viewer' && !this.chatKept) navigator.vibrate?.(10);
+    }, this.keepAfterMs);
   },
   chatRelease() {
     if (this.chatKept) return;

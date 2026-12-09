@@ -668,6 +668,45 @@ test('full screen, a hold that slides down keeps the photo uncovered until the n
   page.closeChat();
 });
 
+test('full screen, a held photo ticks once when sliding down would keep it', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { page } = openChatPage();
+  page.chatViewing = photo;
+  const buzzes = [];
+  const real = navigator.vibrate;
+  navigator.vibrate = (ms) => { buzzes.push(ms); return true; };
+  try {
+    page.chatHold('viewer', at0);
+    t.mock.timers.tick(page.keepAfterMs - 1);
+    assert.equal(buzzes.length, 0);
+    t.mock.timers.tick(1);
+    assert.equal(buzzes.length, 1, 'the tick says a slide down now keeps it');
+    assert.ok(page.keepAfterMs < 400, 'well before the phone\'s own long-press');
+    page.chatRelease();
+
+    page.chatHold('viewer', at0);
+    page.chatRelease();
+    t.mock.timers.tick(page.keepAfterMs * 2);
+    assert.equal(buzzes.length, 1, 'no tick after letting go');
+
+    page.chatHold('viewer', at0);
+    t.mock.timers.tick(page.keepAfterMs / 2);
+    page.chatRelease();
+    page.chatHold('viewer', at0);
+    t.mock.timers.tick(page.keepAfterMs);
+    assert.equal(buzzes.length, 2, 'a quick second press ticks once, on its own time');
+    page.chatRelease();
+
+    page.chatHold('pending', at0);
+    t.mock.timers.tick(page.keepAfterMs * 2);
+    page.chatRelease();
+    assert.equal(buzzes.length, 2, 'only full screen can be kept, so only it ticks');
+  } finally {
+    navigator.vibrate = real;
+  }
+  page.closeChat();
+});
+
 test('full screen, a quick swipe down closes the photo instead', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const { page } = openChatPage();
@@ -718,6 +757,8 @@ test('the viewer wires the keep: a slide on the photo, any touch covers, opening
   assert.match(viewer, /@pointerdown\.capture="chatCoverKept\(\) && \$event\.stopPropagation\(\)"/,
     'a touch anywhere covers, and that touch does not start a new hold');
   assert.match(html, /chatHold\('viewer', \$event\)" @pointermove="chatHoldMove\(\$event\)"/);
+  assert.match(viewer, /@dragstart\.prevent/, 'a long press must not pick the picture up and drag it');
+  assert.match(html, /<video :src="chatPhotoUrl\(chatViewing\) \|\| null"[^>]*draggable="false"/);
   assert.match(css, /\.chat-viewer-photo \{ touch-action: none; \}/, 'or the phone takes the slide as a scroll and cancels the hold');
   const viewerCss = css.slice(css.indexOf('\n.chat-viewer {'), css.indexOf('\n.chat-viewer-head'));
   for (const rule of [/overflow: hidden;/, /overscroll-behavior: contain;/, /touch-action: none;/]) {

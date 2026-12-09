@@ -4530,7 +4530,8 @@
              touch. -->
         <template x-if="chatViewing && chatOpen && !photosLocked">
           <div class="chat-viewer" role="dialog" aria-label="Photo"
-               x-init="chatCoverKept()" @pointerdown.capture="chatCoverKept() && $event.stopPropagation()">
+               x-init="chatCoverKept()" @pointerdown.capture="chatCoverKept() && $event.stopPropagation()"
+               @dragstart.prevent @selectstart.prevent @contextmenu.prevent>
             <div class="chat-viewer-head">
               <button class="chat-icon" @click="chatViewing = null" aria-label="Close">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
@@ -4544,7 +4545,7 @@
                 <img :src="chatPhotoUrl(chatViewing) || null" alt="Photo, blurred. Hold to see it." draggable="false">
               </template>
               <template x-if="chatIsVideo(chatViewing)">
-                <video :src="chatPhotoUrl(chatViewing) || null" playsinline loop preload="metadata"
+                <video :src="chatPhotoUrl(chatViewing) || null" playsinline loop preload="metadata" draggable="false"
                        aria-label="Video, blurred. Hold to play it."
                        x-effect="chatPlay($el, chatRevealed === 'viewer')"></video>
               </template>
