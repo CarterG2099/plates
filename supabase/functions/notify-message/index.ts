@@ -66,7 +66,8 @@ Deno.serve(async (req) => {
 
   let sent = 0;
   for (const sub of subs ?? []) {
-    const result = await sendPush(sub, payload, vapid);
+    // High, or a phone asleep in a pocket may not show it until long after.
+    const result = await sendPush(sub, payload, vapid, 3600, "high");
     if (result.ok) { sent++; continue; }
     if (result.gone) {
       await db.from("push_subscriptions").update({ failed_at: new Date().toISOString() }).eq("id", sub.id);

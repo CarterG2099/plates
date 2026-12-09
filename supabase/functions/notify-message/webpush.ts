@@ -140,6 +140,9 @@ export async function sendPush(
   payload: string,
   vapid: { publicKey: string; privateKey: string; subject: string },
   ttlSeconds = 3600,
+  // "high" is delivered at once to a phone that is asleep; "normal" can wait
+  // for Android's next wake-up, which may be many minutes away.
+  urgency: "very-low" | "low" | "normal" | "high" = "normal",
 ): Promise<SendResult> {
   const body = await encryptPayload(sub, payload);
   const res = await fetch(sub.endpoint, {
@@ -148,6 +151,7 @@ export async function sendPush(
       "Content-Encoding": "aes128gcm",
       "Content-Type": "application/octet-stream",
       "TTL": String(ttlSeconds),
+      "Urgency": urgency,
       "Authorization": await vapidHeader(sub.endpoint, vapid),
     },
     body,

@@ -18,7 +18,9 @@ import { readFileSync } from 'node:fs';
 // Strip the TypeScript. The file is types-in-signatures only, no TS runtime
 // features, so this is enough to import it — and it keeps the function itself
 // written in the TS the rest of supabase/functions uses.
-const src = readFileSync(new URL('../supabase/functions/notify-idle-workouts/webpush.ts', import.meta.url), 'utf8')
+const src0 = readFileSync(new URL('../supabase/functions/notify-idle-workouts/webpush.ts', import.meta.url), 'utf8');
+const src = src0
+  .replace(/urgency: "very-low" \| "low" \| "normal" \| "high" = /, 'urgency = ')
   .replace(/^export interface [\s\S]*?^}/gm, '')
   .replace(/: JsonWebKey/g, '')
   .replace(/: Promise<SendResult>/g, '')
@@ -194,4 +196,33 @@ test('base64url helpers round-trip bytes that need padding and substitution', ()
     assert.deepEqual(b64urlToBytes(bytesToB64url(bytes)), bytes);
   }
   assert.match(bytesToB64url(Uint8Array.of(251, 255, 190)), /^[A-Za-z0-9_-]+$/);
+});
+
+async function sentHeaders(...args) {
+  const { sub } = await fakeSubscription();
+  const vapid = await vapidKeys();
+  const real = globalThis.fetch;
+  let headers = null;
+  globalThis.fetch = async (_url, init) => { headers = init.headers; return new Response(null, { status: 201 }); };
+  try {
+    await mod.sendPush(sub, '{"title":"Plates"}', vapid, ...args);
+  } finally {
+    globalThis.fetch = real;
+  }
+  return headers;
+}
+
+test('a push says how urgent it is: normal unless asked, high when asked', async () => {
+  assert.equal((await sentHeaders()).Urgency, 'normal');
+  const high = await sentHeaders(3600, 'high');
+  assert.equal(high.Urgency, 'high');
+  assert.equal(high.TTL, '3600');
+});
+
+// A message notification that waits for Android's next wake-up arrives long
+// after the message, or not before it's read: Aana's photos, 2026-12-09.
+test('message notifications go out as high urgency, on the same push code', async () => {
+  const index = readFileSync(new URL('../supabase/functions/notify-message/index.ts', import.meta.url), 'utf8');
+  assert.match(index, /sendPush\(sub, payload, vapid, \d+, "high"\)/);
+  assert.equal(readFileSync(new URL('../supabase/functions/notify-message/webpush.ts', import.meta.url), 'utf8'), src0);
 });
