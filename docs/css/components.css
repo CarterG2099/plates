@@ -1102,22 +1102,8 @@ button.chat-who-sub { align-self: flex-start; padding: 0; border: 0; background:
   pointer-events: none;
 }
 .is-revealed > .chat-hold-hint { display: none; }
-/* Full screen, sliding down is the keep gesture, not a scroll. */
+/* Full screen, every slide and pinch is Plates' own, never a scroll or a zoom of the page. */
 .chat-viewer-photo { touch-action: none; }
-.chat-kept {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, .55);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-  pointer-events: none;
-}
 
 /* Reactions tuck over the bubble's lower edge. */
 .chat-reactions { display: flex; gap: 4px; margin-top: -10px; padding: 0 10px; position: relative; }

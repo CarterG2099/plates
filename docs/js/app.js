@@ -7122,7 +7122,7 @@ Alpine.data('statsPage', () => ({
   init() {
     this.relockOnHide = () => {
       if (document.visibilityState === 'hidden') {
-        this.chatCoverKept();
+        this.viewerReset();
         if (!this.pickerHeld) this.relockPhotos();
       } else if (this.pickerHeld) {
         // Back without a change event = the pick was cancelled. The event, if
@@ -7692,12 +7692,13 @@ Alpine.data('statsPage', () => ({
   chatTimeFor: null,   // id of the message whose time a tap is showing
   chatMenu: null,      // the message a long-press lifted: reactions, Copy, Unsend
   chatRevealed: null,  // what a held finger is uncovering: a message id, 'pending' or 'viewer'
-  chatKept: false,     // the full-screen photo, swiped down to stay uncovered
-  keepSwipePx: 60,     // how far down a slide goes to keep it, or to close
-  keepAfterMs: 250,    // held this long first, a slide keeps; sooner, it closes
-  _holdY: null,
-  _holdAt: 0,
-  _keepTick: null,
+  viewerZoom: { scale: 1, x: 0, y: 0 },  // the full-screen photo's pinch and pan
+  viewerMaxZoom: 4,
+  viewerDoubleTapZoom: 2.5,
+  viewerSwipePx: 80,   // how far down a swipe goes to close it
+  _viewerPts: null,    // fingers on the full-screen photo, by pointer id
+  _viewerGesture: null,
+  _viewerTap: null,
   chatTheyType: false,
   chatTyping: null,    // the typing channel while the conversation is open
   _press: null,        // the gesture in progress on a bubble
@@ -7820,49 +7821,141 @@ Alpine.data('statsPage', () => ({
     return opened.failed ? '🔒 This message can’t be unlocked on this phone.' : (opened.text ?? '');
   },
 
-  /** Hold on the pending photo or the full-screen one: uncovered until let go. */
-  chatHold(what, event) {
-    this.chatRevealed = what;
-    this._holdY = event?.clientY ?? null;
-    this._holdAt = Date.now();
-    clearTimeout(this._keepTick);
-    // A tick when sliding down would keep it, well before the phone's own
-    // long-press buzz, which starts dragging the picture instead.
-    this._keepTick = setTimeout(() => {
-      if (this.chatRevealed === 'viewer' && !this.chatKept) navigator.vibrate?.(10);
-    }, this.keepAfterMs);
-  },
-  chatRelease() {
-    if (this.chatKept) return;
-    this.chatRevealed = null;
+  /** Hold on the pending photo: uncovered until let go. */
+  chatHold(what) { this.chatRevealed = what; },
+  chatRelease() { this.chatRevealed = null; },
+
+  // ---- the full-screen photo ----------------------------------------------------
+  //
+  // A tap uncovers it and it stays uncovered; another tap covers it again.
+  // Pinch zooms, one finger moves it around while zoomed, a double tap jumps
+  // in and back out, and a swipe down closes it when not zoomed. Every gesture
+  // is Plates' own: the photo cancels the phone's, whose long press lifted the
+  // picture and dragged it around.
+
+  /** Opening, closing, or leaving Plates: covered, and back to fitting the screen. */
+  viewerReset() {
+    clearTimeout(this._viewerTap?.timer);
+    this._viewerTap = null;
+    this._viewerPts = new Map();
+    this._viewerGesture = null;
+    this.viewerZoom = { scale: 1, x: 0, y: 0 };
+    if (this.chatRevealed === 'viewer') this.chatRevealed = null;
   },
 
-  /**
-   * Full screen, sliding down means one of two things. Straight away, it is a
-   * swipe that closes the photo. After holding a moment, it keeps the photo
-   * uncovered once the finger lifts, the way a held 2x speed stays on in a
-   * video player; the next touch anywhere on the viewer covers it again.
-   */
-  chatHoldMove(event) {
-    if (this.chatRevealed !== 'viewer' || this.chatKept || this._holdY == null) return;
-    if ((event?.clientY ?? 0) - this._holdY < this.keepSwipePx) return;
-    if (Date.now() - this._holdAt < this.keepAfterMs) {
-      this._holdY = null;
-      this.chatRevealed = null;
-      this.chatViewing = null;
+  get viewerStyle() {
+    const { scale, x, y } = this.viewerZoom;
+    return scale === 1 && !x && !y ? '' : `transform: translate(${x}px, ${y}px) scale(${scale})`;
+  },
+
+  /** Keeps a zoomed photo's edges from coming in past the frame's. */
+  viewerClamp(zoom, box) {
+    const maxX = ((zoom.scale - 1) * (box?.w ?? 0)) / 2;
+    const maxY = ((zoom.scale - 1) * (box?.h ?? 0)) / 2;
+    const clamp = (v, m) => Math.min(m, Math.max(-m, v));
+    return { scale: zoom.scale, x: clamp(zoom.x, maxX), y: clamp(zoom.y, maxY) };
+  },
+
+  viewerDown(event) {
+    const el = event?.currentTarget;
+    this._viewerPts ??= new Map();
+    this._viewerPts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const r = el?.getBoundingClientRect?.();
+    const box = { w: r?.width ?? 0, h: r?.height ?? 0, left: r?.left ?? 0, top: r?.top ?? 0 };
+    const pts = [...this._viewerPts.values()];
+    if (pts.length === 1) {
+      this._viewerGesture = { kind: 'one', x0: pts[0].x, y0: pts[0].y, moved: false, from: { ...this.viewerZoom }, box };
+    } else if (pts.length === 2) {
+      const [a, b] = pts;
+      this._viewerGesture = {
+        kind: 'pinch', box, from: { ...this.viewerZoom },
+        dist0: Math.hypot(b.x - a.x, b.y - a.y) || 1,
+        mid0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      };
+    }
+  },
+
+  viewerMove(event) {
+    if (!this._viewerPts?.has(event.pointerId)) return;
+    this._viewerPts.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const g = this._viewerGesture;
+    if (!g) return;
+    const pts = [...this._viewerPts.values()];
+    if (g.kind === 'pinch' && pts.length >= 2) {
+      const [a, b] = pts;
+      const scale = Math.min(this.viewerMaxZoom, Math.max(1, g.from.scale * (Math.hypot(b.x - a.x, b.y - a.y) / g.dist0)));
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      this.viewerZoom = this.viewerClamp({ scale, x: g.from.x + mid.x - g.mid0.x, y: g.from.y + mid.y - g.mid0.y }, g.box);
       return;
     }
-    this.chatKept = true;
-    navigator.vibrate?.(15);
+    if (g.kind !== 'one') return;
+    const dx = event.clientX - g.x0;
+    const dy = event.clientY - g.y0;
+    if (Math.hypot(dx, dy) > 10) g.moved = true;
+    if (g.from.scale > 1) {
+      this.viewerZoom = this.viewerClamp({ scale: g.from.scale, x: g.from.x + dx, y: g.from.y + dy }, g.box);
+    }
   },
 
-  /** Covers a kept photo; true when there was one, so that touch does nothing else. */
-  chatCoverKept() {
-    if (!this.chatKept) return false;
-    this.chatKept = false;
-    this.chatRevealed = null;
-    this._holdY = null;
-    return true;
+  viewerUp(event, cancelled = false) {
+    const g = this._viewerGesture;
+    const point = this._viewerPts?.get(event.pointerId);
+    this._viewerPts?.delete(event.pointerId);
+    if (!g) return;
+    if (g.kind === 'pinch') {
+      // The finger left on the glass carries on as a move, not as a tap.
+      if (this._viewerPts.size === 0) this._viewerGesture = null;
+      else {
+        const [rest] = [...this._viewerPts.values()];
+        this._viewerGesture = { kind: 'one', x0: rest.x, y0: rest.y, moved: true, from: { ...this.viewerZoom }, box: g.box };
+      }
+      return;
+    }
+    this._viewerGesture = null;
+    if (cancelled || !point) return;
+    const dx = point.x - g.x0;
+    const dy = point.y - g.y0;
+    if (g.from.scale === 1 && dy >= this.viewerSwipePx && dy > Math.abs(dx)) {
+      this.chatViewing = null;
+      this.viewerReset();
+      return;
+    }
+    if (!g.moved) this.viewerTap(point, g.box);
+  },
+
+  viewerTap(point, box) {
+    const now = Date.now();
+    const last = this._viewerTap;
+    if (last && now - last.at < this.doubleTapMs) {
+      clearTimeout(last.timer);
+      this._viewerTap = null;
+      // In to where the finger is, or back out to fit.
+      if (this.viewerZoom.scale > 1) this.viewerZoom = { scale: 1, x: 0, y: 0 };
+      else {
+        const s = this.viewerDoubleTapZoom;
+        const cx = (box?.w ?? 0) / 2;
+        const cy = (box?.h ?? 0) / 2;
+        this.viewerZoom = this.viewerClamp({ scale: s, x: (cx - (point.x - (box?.left ?? 0))) * (s - 1), y: (cy - (point.y - (box?.top ?? 0))) * (s - 1) }, box);
+      }
+      this.chatRevealed = 'viewer';
+      return;
+    }
+    clearTimeout(last?.timer);
+    if (this.chatRevealed !== 'viewer') {
+      // Uncovering can't wait: a second tap only zooms what is already showing.
+      this.chatRevealed = 'viewer';
+      this._viewerTap = { at: now, timer: null };
+      return;
+    }
+    // Covering waits a beat, in case this is the first of a double tap.
+    this._viewerTap = {
+      at: now,
+      timer: setTimeout(() => {
+        this._viewerTap = null;
+        this.chatRevealed = null;
+        this.viewerZoom = { scale: 1, x: 0, y: 0 };
+      }, this.doubleTapMs),
+    };
   },
 
   async chatCopy(m) {

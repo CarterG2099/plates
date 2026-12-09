@@ -621,115 +621,119 @@ test('a tap on a photo opens it full screen, still covered', (t) => {
   t.mock.timers.tick(page.doubleTapMs);
   assert.equal(page.chatViewing?.id, photo.id);
   assert.equal(page.chatRevealed, null);
-  page.chatHold('viewer');
+  page.closeChat();
+});
+
+// The full-screen photo, driven the way a phone drives it: pointer events on a
+// 400 x 600 frame at the top left of the screen.
+const frame = { getBoundingClientRect: () => ({ width: 400, height: 600, left: 0, top: 0 }) };
+const finger = (id, x, y) => ({ pointerId: id, clientX: x, clientY: y, currentTarget: frame });
+
+function openViewer(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { page } = openChatPage();
+  page.chatViewing = photo;
+  page.viewerReset();
+  const tap = (x = 200, y = 300) => { page.viewerDown(finger(1, x, y)); page.viewerUp(finger(1, x, y)); };
+  return { page, tap };
+}
+
+test('full screen, a tap uncovers the photo and it stays; another tap covers it', (t) => {
+  const { page, tap } = openViewer(t);
+  assert.equal(page.chatRevealed, null);
+  tap();
+  assert.equal(page.chatRevealed, 'viewer', 'uncovered at once, nothing to hold');
+  t.mock.timers.tick(5000);
+  assert.equal(page.chatRevealed, 'viewer', 'and still uncovered with no finger on it');
+  tap();
+  assert.equal(page.chatRevealed, 'viewer', 'covering waits a beat for a double tap');
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.equal(page.chatRevealed, null);
+  page.closeChat();
+});
+
+test('full screen, a double tap zooms in to where it was tapped, and back out', (t) => {
+  const { page, tap } = openViewer(t);
+  tap(100, 150); tap(100, 150);
+  const z = page.viewerZoom;
+  assert.equal(z.scale, page.viewerDoubleTapZoom);
+  assert.ok(z.x > 0 && z.y > 0, 'a tap up and left of the middle moves the picture down and right');
   assert.equal(page.chatRevealed, 'viewer');
-  page.chatRelease();
-  assert.equal(page.chatRevealed, null);
+  assert.match(page.viewerStyle, /translate\(.+px, .+px\) scale\(2\.5\)/);
+  t.mock.timers.tick(page.doubleTapMs);
+  tap(); tap();
+  assert.deepEqual(page.viewerZoom, { scale: 1, x: 0, y: 0 });
+  assert.equal(page.viewerStyle, '');
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.equal(page.chatRevealed, 'viewer', 'zooming back out does not cover it');
   page.closeChat();
 });
 
-// Like holding for 2x speed in a video player and sliding to keep it on: the
-// photo stays uncovered with the finger off the screen, until the next touch.
-test('full screen, a hold that slides down keeps the photo uncovered until the next touch', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const { page } = openChatPage();
-  page.chatViewing = photo;
-  const down = (dy) => ({ clientX: 100, clientY: 100 + dy });
-
-  page.chatHold('viewer', down(0));
-  page.chatHoldMove(down(page.keepSwipePx - 1));
-  page.chatRelease();
-  assert.equal(page.chatRevealed, null, 'a short slide is still an ordinary hold');
-  assert.equal(page.chatKept, false);
-
-  page.chatHold('viewer', down(0));
-  page.chatHoldMove(down(-page.keepSwipePx));
-  page.chatRelease();
-  assert.equal(page.chatRevealed, null, 'sliding up does not keep it');
-
-  page.chatHold('viewer', down(0));
-  t.mock.timers.tick(page.keepAfterMs);
-  page.chatHoldMove(down(page.keepSwipePx));
-  assert.equal(page.chatKept, true);
-  page.chatRelease();
-  page.chatRelease();
-  assert.equal(page.chatRevealed, 'viewer', 'still uncovered with the finger off, and off the edge');
-
-  assert.equal(page.chatCoverKept(), true, 'the next touch covers it');
-  assert.equal(page.chatRevealed, null);
-  assert.equal(page.chatKept, false);
-  assert.equal(page.chatCoverKept(), false, 'and a touch with nothing kept does nothing');
-
-  page.chatHold('pending', down(0));
-  t.mock.timers.tick(page.keepAfterMs);
-  page.chatHoldMove(down(page.keepSwipePx * 2));
-  page.chatRelease();
-  assert.equal(page.chatRevealed, null, 'only the full-screen photo can be kept');
+test('full screen, a pinch zooms, within limits, and is never taken as a tap', (t) => {
+  const { page, tap } = openViewer(t);
+  tap();
+  t.mock.timers.tick(page.doubleTapMs);
+  page.viewerDown(finger(1, 150, 300)); page.viewerDown(finger(2, 250, 300));
+  page.viewerMove(finger(1, 100, 300)); page.viewerMove(finger(2, 300, 300));
+  assert.equal(page.viewerZoom.scale, 2, 'fingers twice as far apart, twice the size');
+  page.viewerMove(finger(1, -1000, 300)); page.viewerMove(finger(2, 1400, 300));
+  assert.equal(page.viewerZoom.scale, page.viewerMaxZoom);
+  page.viewerMove(finger(1, 199, 300)); page.viewerMove(finger(2, 201, 300));
+  assert.equal(page.viewerZoom.scale, 1, 'never smaller than the screen');
+  page.viewerMove(finger(1, 100, 300)); page.viewerMove(finger(2, 300, 300));
+  page.viewerUp(finger(2, 300, 300));
+  const x = page.viewerZoom.x;
+  page.viewerMove(finger(1, 80, 300));
+  assert.equal(page.viewerZoom.x, x - 20, 'the finger left on the glass carries on moving it');
+  page.viewerUp(finger(1, 80, 300));
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.equal(page.chatRevealed, 'viewer', 'lifting the fingers is not a tap');
+  assert.equal(page.viewerZoom.scale, 2);
   page.closeChat();
 });
 
-test('full screen, a held photo ticks once when sliding down would keep it', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const { page } = openChatPage();
-  page.chatViewing = photo;
-  const buzzes = [];
-  const real = navigator.vibrate;
-  navigator.vibrate = (ms) => { buzzes.push(ms); return true; };
-  try {
-    page.chatHold('viewer', at0);
-    t.mock.timers.tick(page.keepAfterMs - 1);
-    assert.equal(buzzes.length, 0);
-    t.mock.timers.tick(1);
-    assert.equal(buzzes.length, 1, 'the tick says a slide down now keeps it');
-    assert.ok(page.keepAfterMs < 400, 'well before the phone\'s own long-press');
-    page.chatRelease();
-
-    page.chatHold('viewer', at0);
-    page.chatRelease();
-    t.mock.timers.tick(page.keepAfterMs * 2);
-    assert.equal(buzzes.length, 1, 'no tick after letting go');
-
-    page.chatHold('viewer', at0);
-    t.mock.timers.tick(page.keepAfterMs / 2);
-    page.chatRelease();
-    page.chatHold('viewer', at0);
-    t.mock.timers.tick(page.keepAfterMs);
-    assert.equal(buzzes.length, 2, 'a quick second press ticks once, on its own time');
-    page.chatRelease();
-
-    page.chatHold('pending', at0);
-    t.mock.timers.tick(page.keepAfterMs * 2);
-    page.chatRelease();
-    assert.equal(buzzes.length, 2, 'only full screen can be kept, so only it ticks');
-  } finally {
-    navigator.vibrate = real;
-  }
+test('full screen, one finger moves a zoomed photo about, but not off its edges', (t) => {
+  const { page, tap } = openViewer(t);
+  tap(); tap();
+  t.mock.timers.tick(page.doubleTapMs);
+  const before = { ...page.viewerZoom };
+  page.viewerDown(finger(1, 200, 300)); page.viewerMove(finger(1, 180, 290));
+  assert.equal(page.viewerZoom.x, before.x - 20);
+  assert.equal(page.viewerZoom.y, before.y - 10);
+  page.viewerMove(finger(1, 5000, 5000));
+  assert.equal(page.viewerZoom.x, (page.viewerZoom.scale - 1) * 400 / 2, 'the left edge stops at the frame');
+  assert.equal(page.viewerZoom.y, (page.viewerZoom.scale - 1) * 600 / 2);
+  page.viewerMove(finger(1, 200, 5000));
+  page.viewerUp(finger(1, 200, 5000));
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.ok(page.chatViewing, 'a downward move while zoomed is a pan, not a close');
+  assert.equal(page.chatRevealed, 'viewer', 'nor a tap');
   page.closeChat();
 });
 
-test('full screen, a quick swipe down closes the photo instead', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const { page } = openChatPage();
-  page.chatViewing = photo;
-  page.chatHold('viewer', at0);
-  t.mock.timers.tick(page.keepAfterMs - 1);
-  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx / 2 });
-  assert.equal(page.chatViewing?.id, photo.id, 'not before it has gone far enough');
-  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx });
+test('full screen, a swipe down closes it; a short or sideways one does not', (t) => {
+  const { page } = openViewer(t);
+  const swipe = (dx, dy) => { page.viewerDown(finger(1, 200, 300)); page.viewerMove(finger(1, 200 + dx, 300 + dy)); page.viewerUp(finger(1, 200 + dx, 300 + dy)); };
+  swipe(0, page.viewerSwipePx - 1);
+  swipe(page.viewerSwipePx * 2, page.viewerSwipePx);
+  swipe(0, -page.viewerSwipePx * 2);
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.equal(page.chatViewing?.id, photo.id);
+  assert.equal(page.chatRevealed, null, 'and none of them was a tap');
+  swipe(0, page.viewerSwipePx);
   assert.equal(page.chatViewing, null);
-  assert.equal(page.chatRevealed, null);
-  assert.equal(page.chatKept, false);
   page.closeChat();
 });
 
-test('a kept photo covers again when Plates goes to the background', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const { page } = openChatPage();
-  page.chatViewing = photo;
-  page.chatHold('viewer', at0);
-  t.mock.timers.tick(page.keepAfterMs);
-  page.chatHoldMove({ clientX: 100, clientY: 100 + page.keepSwipePx });
-  page.chatRelease();
+test('full screen, a cancelled touch does nothing, and leaving Plates covers it and zooms out', (t) => {
+  const { page, tap } = openViewer(t);
+  tap();
+  page.viewerReset();
+  assert.equal(page.chatRevealed, null, 'opening again starts covered');
+  page.viewerDown(finger(1, 200, 300)); page.viewerUp(finger(1, 200, 300), true);
+  t.mock.timers.tick(page.doubleTapMs);
+  assert.equal(page.chatRevealed, null);
+  tap(); tap();
   assert.equal(page.chatRevealed, 'viewer');
   const listeners = {};
   const { addEventListener: add, removeEventListener: remove } = document;
@@ -745,24 +749,26 @@ test('a kept photo covers again when Plates goes to the background', (t) => {
     document.removeEventListener = remove;
   }
   assert.equal(page.chatRevealed, null);
-  assert.equal(page.chatKept, false);
+  assert.deepEqual(page.viewerZoom, { scale: 1, x: 0, y: 0 });
   page.closeChat();
 });
 
-test('the viewer wires the keep: a slide on the photo, any touch covers, opening starts covered', async () => {
+test('the viewer wires its gestures, opens covered, and keeps the phone\'s own off the photo', async () => {
   const html = await read('../docs/index.html');
   const css = await read('../docs/css/components.css');
-  const viewer = html.slice(html.indexOf('<div class="chat-viewer" '), html.indexOf('<div class="chat-viewer-photo"'));
-  assert.match(viewer, /x-init="chatCoverKept\(\)"/, 'reopening never starts uncovered');
-  assert.match(viewer, /@pointerdown\.capture="chatCoverKept\(\) && \$event\.stopPropagation\(\)"/,
-    'a touch anywhere covers, and that touch does not start a new hold');
-  assert.match(html, /chatHold\('viewer', \$event\)" @pointermove="chatHoldMove\(\$event\)"/);
+  const viewer = html.slice(html.indexOf('<div class="chat-viewer" '), html.indexOf('<p class="chat-viewer-text"'));
+  assert.match(viewer, /x-init="viewerReset\(\)"/, 'reopening never starts uncovered or zoomed');
   assert.match(viewer, /@dragstart\.prevent/, 'a long press must not pick the picture up and drag it');
-  const photoTag = html.slice(html.indexOf('<div class="chat-viewer-photo"'));
-  assert.match(photoTag.slice(0, photoTag.indexOf('>')), /@touchstart\.prevent/,
-    'dragstart alone did not stop it: Android starts the drag from the touch itself');
+  const photoTag = viewer.slice(viewer.indexOf('<div class="chat-viewer-photo"'));
+  const open = photoTag.slice(0, photoTag.indexOf('>'));
+  for (const wire of [/@pointerdown="viewerDown\(\$event\)"/, /@pointermove="viewerMove\(\$event\)"/,
+    /@pointerup="viewerUp\(\$event\)"/, /@pointercancel="viewerUp\(\$event, true\)"/, /@touchstart\.prevent/]) {
+    assert.match(open, wire);
+  }
+  assert.doesNotMatch(open, /pointerleave/, 'a pinch strays past the edge; that must not end it');
+  assert.equal((viewer.match(/:style="chatRevealed === 'viewer' \? viewerStyle : ''"/g) ?? []).length, 2, 'photo and clip both zoom');
   assert.match(html, /<video :src="chatPhotoUrl\(chatViewing\) \|\| null"[^>]*draggable="false"/);
-  assert.match(css, /\.chat-viewer-photo \{ touch-action: none; \}/, 'or the phone takes the slide as a scroll and cancels the hold');
+  assert.match(css, /\.chat-viewer-photo \{ touch-action: none; \}/, 'or the phone takes slides and pinches for itself');
   const viewerCss = css.slice(css.indexOf('\n.chat-viewer {'), css.indexOf('\n.chat-viewer-head'));
   for (const rule of [/overflow: hidden;/, /overscroll-behavior: contain;/, /touch-action: none;/]) {
     assert.match(viewerCss, rule, 'the viewer never scrolls, nor what is behind it');

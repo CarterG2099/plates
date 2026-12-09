@@ -4524,14 +4524,13 @@
           </div>
         </template>
 
-        <!-- A photo full screen: blurred until held, with the reactions,
-             its caption, and Unsend on your own. A quick swipe down closes it;
-             a hold that then slides down keeps it uncovered until the next
-             touch. The photo cancels its touches' own default, or Android's
-             long press picks the picture up and drags it. -->
+        <!-- A photo full screen, with the reactions, its caption, and Unsend on
+             your own. A tap uncovers it until another tap; pinch to zoom, one
+             finger to move about when zoomed, a double tap to jump in and out,
+             a swipe down to close. The photo cancels its touches' own default,
+             or Android's long press picks the picture up and drags it. -->
         <template x-if="chatViewing && chatOpen && !photosLocked">
-          <div class="chat-viewer" role="dialog" aria-label="Photo"
-               x-init="chatCoverKept()" @pointerdown.capture="chatCoverKept() && $event.stopPropagation()"
+          <div class="chat-viewer" role="dialog" aria-label="Photo" x-init="viewerReset()"
                @dragstart.prevent @selectstart.prevent @contextmenu.prevent>
             <div class="chat-viewer-head">
               <button class="chat-icon" @click="chatViewing = null" aria-label="Close">
@@ -4540,19 +4539,19 @@
               <span x-text="chatTime(chatViewing)"></span>
             </div>
             <div class="chat-viewer-photo" :class="chatRevealed === 'viewer' && 'is-revealed'"
-                 @pointerdown="chatHold('viewer', $event)" @pointermove="chatHoldMove($event)" @pointerup="chatRelease()"
-                 @pointercancel="chatRelease()" @pointerleave="chatRelease()" @contextmenu.prevent
-                 @touchstart.prevent>
+                 @pointerdown="viewerDown($event)" @pointermove="viewerMove($event)" @pointerup="viewerUp($event)"
+                 @pointercancel="viewerUp($event, true)" @touchstart.prevent>
               <template x-if="!chatIsVideo(chatViewing)">
-                <img :src="chatPhotoUrl(chatViewing) || null" alt="Photo, blurred. Hold to see it." draggable="false">
+                <img :src="chatPhotoUrl(chatViewing) || null" :style="chatRevealed === 'viewer' ? viewerStyle : ''"
+                     alt="Photo, blurred. Tap to see it." draggable="false">
               </template>
               <template x-if="chatIsVideo(chatViewing)">
-                <video :src="chatPhotoUrl(chatViewing) || null" playsinline loop preload="metadata" draggable="false"
-                       aria-label="Video, blurred. Hold to play it."
+                <video :src="chatPhotoUrl(chatViewing) || null" :style="chatRevealed === 'viewer' ? viewerStyle : ''"
+                       playsinline loop preload="metadata" draggable="false"
+                       aria-label="Video, blurred. Tap to play it."
                        x-effect="chatPlay($el, chatRevealed === 'viewer')"></video>
               </template>
-              <span class="chat-hold-hint" aria-hidden="true" x-text="chatIsVideo(chatViewing) ? '▶ Hold to play · slide down to keep' : 'Hold to see · slide down to keep'"></span>
-              <span class="chat-kept" x-show="chatKept">Kept open · tap to cover</span>
+              <span class="chat-hold-hint" aria-hidden="true" x-text="chatIsVideo(chatViewing) ? '▶ Tap to play' : 'Tap to see'"></span>
             </div>
             <p class="chat-viewer-text" x-show="chatBody(chatViewing)" x-text="chatBody(chatViewing)"></p>
             <div class="chat-reaction-bar">
