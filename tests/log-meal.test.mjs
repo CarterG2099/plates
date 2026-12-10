@@ -390,3 +390,20 @@ test('a meal\'s sheet and its builder both offer Plan it, under Log', async () =
   const builder = html.slice(html.indexOf('<!-- Meal builder'), html.indexOf('<!-- Meal estimate'));
   assert.match(builder, /@click="logMeal\(\)">Log meal<\/button>\s*<button class="btn btn-block" x-show="meal\.id && meal\.items\.length"\s*@click="logMeal\(true\)">Plan it<\/button>/);
 });
+
+test('the meal builder keeps Save meal on screen, pinned to the bottom of the sheet', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const meal = html.slice(html.indexOf('<template x-if="meal">'), html.indexOf('<template x-if="estimate">'));
+  assert.match(meal, /<div class="btn-row sheet-footer">\s*<button class="btn btn-ghost" @click="closeMeal\(\)">Cancel<\/button>\s*<button class="btn btn-primary" :disabled="!canSaveMeal" @click="saveMeal\(\)">/);
+  assert.ok(meal.lastIndexOf('sheet-footer') > meal.indexOf('mealOnlineResults'), 'after the search results, so it is the last thing in the sheet');
+
+  const css = await readFile(new URL('../docs/css/pages.css', import.meta.url), 'utf8');
+  const rule = css.slice(css.indexOf('\n.sheet-footer {'), css.indexOf('}', css.indexOf('\n.sheet-footer {')));
+  assert.match(rule, /position: sticky;/);
+  assert.match(rule, /\n  bottom: calc\(-1 \* \(var\(--space-6\) \+ var\(--inset-bottom\)\)\);/, 'held at the very bottom of the sheet');
+  assert.match(rule, /background: var\(--color-surface\);/, 'the results scroll under it, not through it');
+  // The sheet scrolls itself, which is what the footer sticks to.
+  const sheet = css.slice(css.indexOf('\n.sheet {'), css.indexOf('}', css.indexOf('\n.sheet {')));
+  assert.match(sheet, /overflow-y: auto;/);
+  assert.match(sheet, /padding: var\(--space-4\) var\(--space-4\) calc\(var\(--space-6\) \+ var\(--inset-bottom\)\);/, 'the padding the footer stands in for');
+});

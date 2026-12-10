@@ -783,9 +783,9 @@ test('the food logger can be opened to choose a food: the batch sheet steps asid
   assert.match(panel, /<template x-if="reviewDay && !\$store\.ui\.choosing">/);
   // A food's sheet opens as ever; its Log becomes Use this one, and Plan it goes.
   const sheet = panel.slice(panel.indexOf('<!-- Quantity sheet'));
-  assert.match(sheet, /@click="confirmSheet\(\)" x-show="!\$store\.ui\.choosing">\s*Log /);
-  assert.match(sheet, /@click="confirmSheet\(\)" x-show="\$store\.ui\.choosing">Use this one</);
-  assert.match(sheet, /@click="confirmSheet\(true\)" x-show="!\$store\.ui\.choosing">Plan it/);
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="!\$store\.ui\.choosing && !sheet\?\.forMeal">\s*Log /);
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="\$store\.ui\.choosing && !sheet\?\.forMeal">Use this one</);
+  assert.match(sheet, /@click="confirmSheet\(true\)" x-show="!\$store\.ui\.choosing && !sheet\?\.forMeal">Plan it/);
 });
 
 // ---- FatSecret's matches ---------------------------------------------------------------

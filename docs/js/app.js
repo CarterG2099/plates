@@ -2716,7 +2716,7 @@ Alpine.data('logPage', () => ({
   /** What actually gets written, whenever that is not what the box says. */
   get sheetStoredLabel() {
     if (!this.sheet || this.sheetLenses[0]?.key === this.sheet.lens) return '';
-    return `Logged as ${food.amountLabel(this.sheetQuantity, this.sheet.unit)}`;
+    return `${this.sheet.forMeal ? 'Added' : 'Logged'} as ${food.amountLabel(this.sheetQuantity, this.sheet.unit)}`;
   },
 
   get sheetMacros() {
@@ -2733,6 +2733,7 @@ Alpine.data('logPage', () => ({
 
   /** @param planned  true adds it to the day's plan instead of the day. */
   confirmSheet: once(async function (planned = false) {
+    if (this.sheet?.forMeal) return this.addSheetToMeal();
     if (Alpine.store('ui').choosing) return this.chooseSheet();
     const { pending, unit } = this.sheet;
     const quantity = this.sheetQuantity;
@@ -3238,15 +3239,40 @@ Alpine.data('logPage', () => ({
       .slice(0, 30);
   },
 
-  addIngredient(item) {
+  addIngredient(item, quantity = item.lastQuantity ?? item.default_qty ?? item.serving_qty ?? 1) {
     this.meal.items.push({
       food_id: item.id,
       name: item.name,
-      quantity: item.lastQuantity ?? item.default_qty ?? item.serving_qty ?? 1,
+      quantity,
       unit: item.serving_unit ?? 'g',
     });
     this.mealTerm = '';
     this.mealBrand = null;
+  },
+
+  /**
+   * The logger's food sheet, over the meal, to check it's the right food
+   * before adding it: its nutrition, for the amount chosen there, which is
+   * the amount added. The row's + still adds it in one tap.
+   */
+  openIngredient(item) {
+    this.openSheet(item);
+    this.sheet.forMeal = true;
+  },
+
+  openOnlineIngredient(result) {
+    this.openDraftSheet(result.draft);
+    this.sheet.forMeal = true;
+  },
+
+  /** The sheet's Add to meal. A food found online is saved first, as adding it from the + would. */
+  async addSheetToMeal() {
+    const { pending, food: item } = this.sheet;
+    const quantity = this.sheetQuantity;
+    const saved = pending ? await this.persistDraft({ ...blankDraft(''), ...pending }) : item;
+    if (pending) await Alpine.store('data').refresh();
+    this.closeSheet();
+    if (this.meal) this.addIngredient(saved, quantity);
   },
 
   removeIngredient(index) { this.meal.items.splice(index, 1); },

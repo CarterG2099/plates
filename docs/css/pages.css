@@ -2786,6 +2786,20 @@ i.is-fat_g { background: var(--color-fat); }
 /* ---- notifications ------------------------------------------------------------ */
 
 .sheet.sheet-tall { min-height: 85vh; }
+
+/* A sheet's last row of buttons, held at the bottom of the sheet while what's
+   above it scrolls. The negative margin takes the place of the sheet's own
+   bottom padding, so at the end of the scroll it sits where it always did, and
+   its own padding keeps it clear of the home indicator. */
+.sheet-footer {
+  position: sticky;
+  bottom: calc(-1 * (var(--space-6) + var(--inset-bottom)));
+  margin-bottom: calc(-1 * (var(--space-6) + var(--inset-bottom)));
+  padding: var(--space-3) 0 calc(var(--space-6) + var(--inset-bottom));
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  z-index: 1;
+}
 .notify { gap: var(--space-3); }
 .notify-status { flex: none; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
 .notify-status .setting { border: 0; padding: 0; background: none; }

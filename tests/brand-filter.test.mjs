@@ -175,10 +175,10 @@ test('the meal builder and food sheet show the name without its brand, and no br
   const html = await read('../docs/index.html');
   const meal = html.slice(html.indexOf('placeholder="Add an ingredient…"'), html.indexOf('<a class="fatsecret-credit" x-show="hasFatSecret(mealOnlineResults)"'));
   assert.match(meal, /<div class="chips" x-show="mealBrand">\s*<button class="chip is-active brand-only" @click="mealBrand = null"/);
-  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="addIngredient\(choice\)">\s*<b x-text="label\(choice\)\.name"><\/b>/);
+  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="openIngredient\(choice\)">\s*<b x-text="label\(choice\)\.name"><\/b>/);
   assert.match(meal, /<button class="chip brand-chip" x-show="label\(choice\)\.brand && !mealBrand" x-text="label\(choice\)\.brand"\s*@click="mealBrand = label\(choice\)\.brand"/);
   assert.match(meal, /<button class="tap" @click="addIngredient\(choice\)"/);
-  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="addOnlineIngredient\(r\)">\s*<b x-text="label\(r\.draft\)\.name"><\/b>/);
+  assert.match(meal, /<div class="row">\s*<button class="row-text" @click="openOnlineIngredient\(r\)">\s*<b x-text="label\(r\.draft\)\.name"><\/b>/);
   assert.match(meal, /<button class="chip brand-chip" x-show="label\(r\.draft\)\.brand && !mealBrand" x-text="label\(r\.draft\)\.brand"\s*@click="mealBrand = label\(r\.draft\)\.brand"/);
   assert.match(meal, /<button class="tap" @click="addOnlineIngredient\(r\)"/);
   assert.doesNotMatch(meal, /<button class="row"/, 'no button inside a button');
@@ -224,4 +224,69 @@ test('a brand takes foods whose name starts with it, whether or not a brand is s
   assert.equal(p.label(p.onlineResults[0].draft).brand, 'Chick-Fil-A', 'the button shows on USDA\'s row');
   p.filterBrand('Chick-Fil-A');
   assert.deepEqual(p.onlineResults.map((r) => r.draft.name), ['CHICK-FIL-A, chicken sandwich', 'Chick-fil-a Sauce']);
+});
+
+test('tapping a meal ingredient opens its nutrition, and Add to meal adds the amount chosen there', async () => {
+  const p = await mealPage();
+  p.openIngredient(p.mealChoices.find((f) => f.id === 'm1'));
+  assert.equal(p.sheet.food.id, 'm1');
+  assert.equal(p.sheet.forMeal, true);
+  assert.equal(p.meal.items.length, 0, 'nothing added just by looking');
+  assert.equal(p.sheetMacros.calories, 100);
+  p.sheet.amount = 2;
+  assert.equal(p.sheetMacros.calories, 200, 'the label follows the amount');
+  await p.confirmSheet();
+  assert.equal(p.sheet, null);
+  assert.deepEqual(p.meal.items.map((i) => [i.food_id, i.quantity, i.unit]), [['m1', 2, 'serving']]);
+  assert.equal(p.mealTerm, '', 'the search cleared, as the + does');
+  assert.equal(p.mealTotals.calories, 200);
+  assert.equal(p.data.log.length, 0, 'nothing logged');
+});
+
+test('an online meal ingredient is shown before it is saved, and saved only when added', async () => {
+  const p = await mealPage();
+  p.openOnlineIngredient(p.mealOnlineResults[0]);
+  assert.equal(p.sheet.forMeal, true);
+  assert.equal(p.sheet.food.name, '2% Milk');
+  assert.equal(p.sheetMacros.calories, 500);
+  assert.equal(p.foodsById.size, 2, 'not saved just by looking');
+  p.closeSheet();
+  assert.equal(p.meal.items.length, 0);
+  assert.equal(p.foodsById.size, 2, 'backing out saves nothing');
+
+  p.openOnlineIngredient(p.mealOnlineResults[0]);
+  await p.confirmSheet();
+  assert.equal(p.meal.items.length, 1);
+  const added = p.foodsById.get(p.meal.items[0].food_id);
+  assert.equal(added?.name, '2% Milk', 'saved, and the meal points at it');
+  assert.equal(p.mealTotals.calories, 500);
+  assert.equal(p.data.log.length, 0, 'nothing logged');
+});
+
+test('the + on a meal ingredient still adds it in one tap, at its usual amount', async () => {
+  const p = await mealPage();
+  p.addIngredient(p.mealChoices.find((f) => f.id === 'm2'));
+  assert.equal(p.sheet, null);
+  assert.deepEqual(p.meal.items.map((i) => [i.food_id, i.quantity]), [['m2', 1]]);
+});
+
+test('the food sheet says Add to meal from the meal builder, and Log and Plan only from the logger', async () => {
+  const html = await read('../docs/index.html');
+  const sheet = html.slice(html.indexOf('<template x-if="sheet">'), html.indexOf('@click="closeSheet()">Cancel</button>'));
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="!\$store\.ui\.choosing && !sheet\?\.forMeal">\s*Log /);
+  assert.match(sheet, /@click="confirmSheet\(\)" x-show="sheet\?\.forMeal">\s*Add to meal · <span x-text="Math\.round\(sheetMacros\.calories \?\? 0\)"><\/span> kcal/);
+  assert.match(sheet, /x-show="\$store\.ui\.choosing && !sheet\?\.forMeal">Use this one/);
+  assert.match(sheet, /@click="confirmSheet\(true\)" x-show="!\$store\.ui\.choosing && !sheet\?\.forMeal">Plan it/);
+  // The sheet sits after the meal builder, so it opens over it rather than under.
+  assert.ok(html.indexOf('<template x-if="sheet">') > html.indexOf('<template x-if="meal">'));
+});
+
+test('from the meal builder the sheet says what is added, not logged', async () => {
+  const p = await mealPage();
+  p.openIngredient(p.mealChoices.find((f) => f.id === 'm1'));
+  p.setSheetLens('kcal');
+  assert.equal(p.sheet.lens, 'kcal');
+  assert.equal(p.sheetStoredLabel, 'Added as 1 serving');
+  p.sheet.forMeal = false;
+  assert.match(p.sheetStoredLabel, /^Logged as /);
 });

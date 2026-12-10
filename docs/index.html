@@ -1300,7 +1300,7 @@
                   <div class="rows">
                     <template x-for="choice in mealChoices" :key="choice.id">
                       <div class="row">
-                        <button class="row-text" @click="addIngredient(choice)">
+                        <button class="row-text" @click="openIngredient(choice)">
                           <b x-text="label(choice).name"></b>
                           <small x-text="amountLabel(choice.default_qty ?? choice.serving_qty, choice.serving_unit)"></small>
                         </button>
@@ -1322,7 +1322,7 @@
                       <div class="rows">
                         <template x-for="(r, i) in mealOnlineResults" :key="i">
                           <div class="row">
-                            <button class="row-text" @click="addOnlineIngredient(r)">
+                            <button class="row-text" @click="openOnlineIngredient(r)">
                               <b x-text="label(r.draft).name"></b>
                               <small>
                                 <span x-show="!label(r.draft).brand" x-text="r.source"></span><span x-show="!label(r.draft).brand"> · </span><span x-text="Math.round(r.draft.calories ?? 0)"></span> kcal
@@ -1339,7 +1339,9 @@
                   </template>
               </div>
 
-              <div class="btn-row">
+              <!-- Pinned to the sheet's bottom: below the search results it
+                   took a scroll past every one of them to reach. -->
+              <div class="btn-row sheet-footer">
                 <button class="btn btn-ghost" @click="closeMeal()">Cancel</button>
                 <button class="btn btn-primary" :disabled="!canSaveMeal" @click="saveMeal()">
                   Save meal
@@ -1601,15 +1603,20 @@
               </div>
 
 
-              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="!$store.ui.choosing">
+              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="!$store.ui.choosing && !sheet?.forMeal">
                 Log <span x-text="Math.round(sheetMacros.calories ?? 0)"></span> kcal
+              </button>
+              <!-- Opened from the meal builder: the same sheet, to check the
+                   food, and the amount chosen is what goes in the meal. -->
+              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="sheet?.forMeal">
+                Add to meal · <span x-text="Math.round(sheetMacros.calories ?? 0)"></span> kcal
               </button>
               <!-- Opened to choose a food (a batch's ingredient): the same sheet,
                    for its nutrition, but Log hands the food back instead. -->
-              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="$store.ui.choosing">Use this one</button>
+              <button class="btn btn-primary btn-block" @click="confirmSheet()" x-show="$store.ui.choosing && !sheet?.forMeal">Use this one</button>
               <!-- The tentative version of Log: stacks against today's targets
                    on Today without counting as eaten, until its ✓ there. -->
-              <button class="btn btn-block" @click="confirmSheet(true)" x-show="!$store.ui.choosing">Plan it</button>
+              <button class="btn btn-block" @click="confirmSheet(true)" x-show="!$store.ui.choosing && !sheet?.forMeal">Plan it</button>
               <button class="btn btn-ghost btn-block" @click="closeSheet()">Cancel</button>
 
               <!-- A nutrition label for the amount chosen, not for one serving:
