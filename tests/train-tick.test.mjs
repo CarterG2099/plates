@@ -164,8 +164,18 @@ test('the slim rest bar pins with the progress bar and floats over the cards', a
   const start = html.indexOf('<div class="session-pin">');
   const pin = html.slice(start, html.indexOf('<div class="cardstack"', start));
   assert.match(pin, /class="session-progress"/);
-  assert.match(pin, /<div class="rest-pin" x-show="restPinned" x-cloak>[\s\S]*?x-text="restClock"/);
+  assert.match(pin, /<div class="rest-pin" x-show="restPinned" x-cloak[\s>][\s\S]*?x-text="restClock"/);
   assert.match(pin, /@click="addRest\(-30\)"[\s\S]*?@click="addRest\(30\)"[\s\S]*?@click="endRest\(\)"/);
+  // Same sides as the timer bar: buttons on the left, the clock on the right.
+  const timer = html.slice(html.indexOf('<div class="timer"'), start);
+  assert.ok(timer.indexOf('endRest()') < timer.indexOf('restClock'), 'the timer bar has its buttons first');
+  assert.ok(pin.indexOf('endRest()') < pin.indexOf('restClock'), 'and so does the slim bar');
+  // It animates in and out, with classes that exist.
+  assert.match(pin, /x-transition:enter="rest-pin-in" x-transition:enter-start="rest-pin-away"/);
+  assert.match(pin, /x-transition:leave="rest-pin-out" x-transition:leave-end="rest-pin-away"/);
+  assert.match(css, /\.rest-pin-in \{[^}]*transition:/);
+  assert.match(css, /\.rest-pin-out \{[^}]*transition:/);
+  assert.match(css, /\.rest-pin-away \{[^}]*opacity: 0;[^}]*transform:/);
   assert.doesNotMatch(pin, /elapsed/, 'no workout duration in it');
   assert.match(css, /\.session-pin \{\s*position: sticky;/);
   assert.match(css, /\.rest-pin \{\s*position: absolute;/, 'over the cards, not a row that pushes them down');

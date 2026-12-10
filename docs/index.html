@@ -2023,13 +2023,17 @@
               <!-- The rest clock, slim, once the timer bar has scrolled away.
                    It floats over the cards rather than pushing them down, so
                    showing it moves nothing being read. -->
-              <div class="rest-pin" x-show="restPinned" x-cloak>
-                <span class="rest-pin-clock"><b x-text="restClock"></b> <small>Rest</small></span>
+              <!-- Laid out as the timer bar is, buttons then clock, and it drops
+                   in from where that bar went so it reads as the same thing. -->
+              <div class="rest-pin" x-show="restPinned" x-cloak
+                   x-transition:enter="rest-pin-in" x-transition:enter-start="rest-pin-away"
+                   x-transition:leave="rest-pin-out" x-transition:leave-end="rest-pin-away">
                 <div class="rest-pin-controls">
                   <button class="chip" @click="addRest(-30)" aria-label="Thirty seconds less rest">−30</button>
                   <button class="chip" @click="addRest(30)" aria-label="Thirty seconds more rest">+30</button>
                   <button class="chip" @click="endRest()" aria-label="Skip rest">Skip</button>
                 </div>
+                <span class="rest-pin-clock"><b x-text="restClock"></b> <small>Rest</small></span>
               </div>
             </div>
 
