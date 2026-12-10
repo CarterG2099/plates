@@ -823,10 +823,14 @@ export async function saveSessionAsRoutine({ name, session, sets, ownerEmail, ro
  * a soft delete is what the sync layer expects anyway.
  */
 export async function updateRoutineFromSession({ routine, session, sets, ownerEmail, allRoutineExercises }) {
+  // A rep range is a goal you set, not something a workout says: it carries
+  // over to the exercise's new row instead of being replaced by today's reps.
+  const ranges = new Map();
   for (const item of routineExercises(allRoutineExercises, routine.id)) {
+    if (repRange(item.target_reps)) ranges.set(item.exercise_id ?? item.notes, item.target_reps);
     await local.remove('routine_exercises', item.id);
   }
-  const written = await writePlan({ routineId: routine.id, session, sets, ownerEmail });
+  const written = await writePlan({ routineId: routine.id, session, sets, ownerEmail, ranges });
 
   sync.nudge();
   return written;
@@ -847,7 +851,7 @@ export async function updateRoutineFromSession({ routine, session, sets, ownerEm
  * so one you skipped entirely stays in the plan at its planned shape instead of
  * silently disappearing.
  */
-async function writePlan({ routineId, session, sets, ownerEmail }) {
+async function writePlan({ routineId, session, sets, ownerEmail, ranges = new Map() }) {
   // Only cards actually in a superset carry it into the plan; a stray id on a
   // card that was dragged away from its partner is dropped here.
   const groups = markSupersets(groupByExercise(setsForSession(sets, session.id)));
@@ -869,7 +873,7 @@ async function writePlan({ routineId, session, sets, ownerEmail }) {
       exercise_id: group.exerciseId ?? null,
       position: position++,
       target_sets: counted.length || group.sets.length,
-      target_reps: heaviest?.reps ? String(heaviest.reps) : null,
+      target_reps: ranges.get(group.exerciseId ?? group.name) ?? (heaviest?.reps ? String(heaviest.reps) : null),
       target_weight_lb: heaviest?.weight_lb ?? null,
       rest_seconds: DEFAULT_REST_SECONDS,
       notes: group.name,      // keeps the name if the exercise row disappears
@@ -920,6 +924,59 @@ export async function addRoutineExercise({ routineId, exercise, position, ownerE
   }, ownerEmail);
   sync.nudge();
   return item;
+}
+
+// ---- rep ranges ------------------------------------------------------------
+
+/**
+ * A routine exercise's rep range: "6-10" → {low: 6, high: 10}, else null.
+ *
+ * Only a written range counts. A routine saved from a workout or imported from
+ * Hevy holds a single number in the same column, the reps of one past set,
+ * which is a record of what happened rather than a goal.
+ */
+export function repRange(text) {
+  const m = /^\s*(\d+)\s*[-–]\s*(\d+)\s*$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const low = Number(m[1]);
+  const high = Number(m[2]);
+  return low > 0 && high >= low ? { low, high } : null;
+}
+
+/**
+ * What the two boxes in the routine editor store: "8-12", the ends put the
+ * right way round, or null for both empty. `undefined` while only one end is
+ * filled in, which is half typed and not saved.
+ */
+export function rangeText(low, high) {
+  const lo = low === '' || low == null ? null : Math.round(Number(low));
+  const hi = high === '' || high == null ? null : Math.round(Number(high));
+  if (lo == null && hi == null) return null;
+  if (!(lo > 0) || !(hi > 0)) return undefined;
+  return `${Math.min(lo, hi)}-${Math.max(lo, hi)}`;
+}
+
+const count = (n, singular) => `${n} ${n === 1 ? singular : `${singular}s`}`;
+
+/** "6–10 reps", or "12 reps" for a range of one. */
+export function rangeLabel(range) {
+  if (!range) return '';
+  if (range.low !== range.high) return `${range.low}–${range.high} reps`;
+  return count(range.high, 'rep');
+}
+
+/**
+ * Time to add weight: last time's first set at its heaviest weight reached the
+ * top of the range. Returns {weight, reps} for that set, or null.
+ *
+ * The heaviest weight's first set, not simply the first set: twelve
+ * bodyweight pull-ups before the weighted ones are a warm-up in all but name.
+ */
+export function readyToAdd(previous, range) {
+  if (!range || !previous?.length) return null;
+  const heaviest = Math.max(...previous.map((s) => Number(s.weight_lb) || 0));
+  const first = previous.find((s) => (Number(s.weight_lb) || 0) === heaviest);
+  return Number(first?.reps) >= range.high ? { weight: heaviest, reps: Number(first.reps) } : null;
 }
 
 export async function updateRoutineExercise(item, fields) {

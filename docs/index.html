@@ -2067,9 +2067,14 @@
                            name opens the sheet the note is edited on. -->
                       <div class="ex-note" x-show="exerciseNote(group)" x-cloak
                            x-text="exerciseNote(group)"></div>
+                      <!-- The routine's rep range, and when last time's first
+                           set reached its top, the cue to go up. -->
+                      <div class="rep-range" x-show="group.range" x-cloak x-text="rangeLine(group)"></div>
                       <div class="prev" x-show="previous(group)">
                         Last: <span x-text="previous(group)"></span> · tap for history
                       </div>
+                      <div class="add-weight" x-show="addWeightLine(group)" x-cloak
+                           x-text="addWeightLine(group)"></div>
                       <!-- Only when the lift has gone three sessions without a
                            record of any kind; the step is the smallest PR. -->
                       <div class="stall" x-show="stallLine(group)" x-cloak
@@ -2614,7 +2619,7 @@
                         <span class="thumb" x-html="muscleMap(row.item.exercise_id, row.name)"></span>
                         <div class="row-text">
                           <b x-text="row.name"></b>
-                          <small x-text="lastLine(row)"></small>
+                          <small x-text="routineRowLine(row)"></small>
                         </div>
                         <span class="tap"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
                       </button>
@@ -2675,7 +2680,20 @@
                                         (to, key) => reorderRoutineItemTo(key, to))">⠿</span>
                         <span class="thumb" x-html="muscleMap(row.item.exercise_id, row.name)"></span>
                         <div class="row-text"><b x-text="row.name"></b>
-                          <small x-show="row.superset" x-cloak>Superset</small></div>
+                          <small x-show="row.superset" x-cloak>Superset</small>
+                          <!-- The rep range: the top is where you add weight. -->
+                          <span class="range-edit">
+                            <input class="range-num" type="number" inputmode="numeric" min="1"
+                                   :value="rangeOf(row.item)?.low ?? ''" placeholder="8"
+                                   @change="setRangeFrom(row.item, $el)"
+                                   :aria-label="`Fewest reps for ${row.name}`">
+                            <span aria-hidden="true">–</span>
+                            <input class="range-num" type="number" inputmode="numeric" min="1"
+                                   :value="rangeOf(row.item)?.high ?? ''" placeholder="12"
+                                   @change="setRangeFrom(row.item, $el)"
+                                   :aria-label="`Most reps for ${row.name}`">
+                            <span>reps</span>
+                          </span></div>
                         <!-- Joins this row to the one below: done back to back, rest after. -->
                         <button class="tap superset-link" x-show="ri < builderExercises.length - 1"
                                 :class="linkedToNext(row) && 'is-on'" :aria-pressed="String(linkedToNext(row))"

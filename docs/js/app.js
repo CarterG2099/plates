@@ -4066,10 +4066,32 @@ Alpine.data('trainPage', () => ({
    * lookup for every set on screen.
    */
   get groups() {
+    // The rep range each card is aiming for, from the routine it was started from.
+    // An empty workout has no routine_id, and so no routine rows to match.
+    const ranges = new Map(workout.routineExercises(this.data.routineExercises, this.session?.routine_id ?? null)
+      .map((item) => [item.exercise_id ?? item.notes, workout.repRange(item.target_reps)]));
     return workout.markSupersets(workout.groupByExercise(this.sets)).map((group) => ({
       ...group,
       previous: this.data.prior.get(group.exerciseId ?? group.name)?.previous ?? [],
+      range: ranges.get(group.exerciseId ?? group.name) ?? null,
     }));
+  },
+
+  /** "6–10 reps" under the exercise's name, when its routine sets one. */
+  rangeLine(group) { return workout.rangeLabel(group.range); },
+
+  /**
+   * "Add weight · 11 reps last time" once last time's first set reached the
+   * top of the range. Gone as soon as a set heavier than last time is ticked.
+   */
+  addWeightLine(group) {
+    const ready = workout.readyToAdd(group.previous, group.range);
+    if (!ready) return null;
+    const added = group.sets.some((s) => {
+      const set = this.currentSet(s);
+      return set.completed_at && !set.is_warmup && (Number(set.weight_lb) || 0) > ready.weight;
+    });
+    return added ? null : `Add weight · ${stats.count(ready.reps, 'rep')} last time`;
   },
 
   /** Distance and time, rather than load and reps. */
@@ -5472,6 +5494,31 @@ Alpine.data('trainPage', () => ({
     );
     if (!p?.best) return 'Not done yet';
     return `Last: ${workout.setSummary(p.best, this.exerciseById(row.item.exercise_id), row.name)}`;
+  },
+
+  /** A routine row's range, for the two boxes in the editor. */
+  rangeOf(item) { return workout.repRange(item.target_reps); },
+
+  /**
+   * Saved once both ends are filled in, or both cleared. The two boxes are read
+   * together, so typing the low end first doesn't save half a range.
+   */
+  async setRange(item, low, high) {
+    const text = workout.rangeText(low, high);
+    if (text === undefined || text === (item.target_reps ?? null)) return;
+    await workout.updateRoutineExercise(item, { target_reps: text });
+    await Alpine.store('data').refreshTraining();
+  },
+
+  /** Either box changed: both are read, as they make one range. */
+  setRangeFrom(item, box) {
+    const [low, high] = [...box.closest('.range-edit').querySelectorAll('input')].map((i) => i.value);
+    return this.setRange(item, low, high);
+  },
+
+  /** "8–12 reps · Last: 200 lb × 11" on a routine's exercise. */
+  routineRowLine(row) {
+    return [workout.rangeLabel(this.rangeOf(row.item)), this.lastLine(row)].filter(Boolean).join(' · ');
   },
 
   get builderExercises() {

@@ -34,6 +34,7 @@ const CANNOT_BE_ONE = [
   'last ${muscleSets.weeks} weeks',            // a fixed span of weeks
   '${muscleSets.high} sets',                   // a fixed range, 10–20
   '${t.points} readings over',                 // a trend needs three or more
+  '${range.low}–${range.high} reps',           // the top is above the bottom, so two or more
 ];
 
 test('no count is written straight before a plural noun', async () => {
