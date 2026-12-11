@@ -611,10 +611,11 @@ function withRecorder(t) {
 
 const settle = () => new Promise((r) => setImmediate(r));
 
-test('a clip asks for sound and a phone-sized frame; a still asks for neither', () => {
+test('a clip asks for sound and a 1080p frame; a still asks for neither', () => {
   const clip = camera.constraints('user', { audio: true });
   assert.equal(clip.audio, true);
-  assert.equal(clip.video.width.ideal, 1280);
+  assert.equal(clip.video.width.ideal, 1920, '1280 gave an iPhone 720p');
+  assert.equal(clip.video.height.ideal, 1920);
   const still = camera.constraints('user');
   assert.equal(still.audio, false);
   assert.equal(still.video.width.ideal, 4096);
@@ -641,6 +642,17 @@ test('a clip stops itself at the limit', async (t) => {
   assert.ok(blob instanceof Blob);
   assert.equal(blob.type, 'video/webm');
   assert.equal(camera.VIDEO_MAX_S, 15);
+});
+
+test('a clip records at a bitrate that looks good, and a full one still fits the bucket', async (t) => {
+  withRecorder(t);
+  const rec = camera.record({});
+  assert.equal(FakeRecorder.last.options.videoBitsPerSecond, camera.VIDEO_BITRATE);
+  assert.ok(camera.VIDEO_BITRATE >= 8_000_000, '2 Mbps made an iPhone clip blocky');
+  // Video plus generous sound, and a tenth over: recorders overshoot.
+  const fullClip = camera.VIDEO_MAX_S * (camera.VIDEO_BITRATE + 256_000) / 8 * 1.1;
+  assert.ok(fullClip < messages.VIDEO_MAX_BYTES, `a full clip is about ${Math.round(fullClip / 1e6)} MB`);
+  await rec.stop();
 });
 
 test('a clip with nothing in it says so instead of sending an empty file', async (t) => {

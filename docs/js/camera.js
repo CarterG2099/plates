@@ -28,9 +28,10 @@ export function constraints(facing, { audio = false } = {}) {
   return {
     audio,
     video: audio
-      // Video: a phone-sized frame, not the sensor's biggest. A 4K stream would
-      // make a 15-second clip tens of megabytes.
-      ? { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 1280 } }
+      // Video: 1080p, not the sensor's biggest. A 4K stream would make a
+      // 15-second clip tens of megabytes. 1280 gave an iPhone 720p, which at
+      // its old bitrate came out blocky and soft.
+      ? { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1920 } }
       : { facingMode: facing, width: { ideal: 4096 }, height: { ideal: 4096 } },
   };
 }
@@ -122,8 +123,12 @@ export function diagnose(video, stream) {
 
 /** Longest clip, seconds. Short is the point, and it keeps uploads small. */
 export const VIDEO_MAX_S = 15;
-/** About 4–5 MB for a full clip, sound included. */
-const VIDEO_BITRATE = 2_000_000;
+/**
+ * About 15 MB for a full clip, sound included, under the bucket's 25 MB. Two
+ * megabits made a clip Aana sent from her iPhone look terrible: its camera
+ * app records 1080p at around 15–20.
+ */
+export const VIDEO_BITRATE = 8_000_000;
 
 /** Whether this browser can record the stream at all. */
 export function canRecord() {
