@@ -13,7 +13,7 @@ export const INSTRUCTIONS = [
   "Plates is a food, body-weight and workout tracker shared by a small household.",
   "Dates are days in Denver time (YYYY-MM-DD). Weights are in pounds; cardio in miles and minutes.",
   "Reading covers the signed-in person and anyone who shares with them; logging is always the signed-in person's own.",
-  "To log a saved food, find it with search_foods and pass its id to log_food. Say what was logged, and use remove_food_entry to undo a mistake.",
+  "To log a saved food, find it with search_foods and pass its id to log_food. Say what was logged. Use update_food_entry to change an entry, and remove_food_entry to undo a mistake.",
 ].join(" ");
 
 // deno-lint-ignore no-explicit-any

@@ -76,11 +76,26 @@ function day(value: unknown, fallback: string, name = "date"): string {
   return v;
 }
 
+const CLOCK = /^(\d{1,2}):(\d{2})$/;
+
+/** "18:30" as [18, 30], or null when no time was given. */
+function clock(value: unknown): [number, number] | null {
+  if (value == null || value === "") return null;
+  const m = CLOCK.exec(String(value).trim());
+  const h = m ? Number(m[1]) : NaN;
+  const min = m ? Number(m[2]) : NaN;
+  if (!(h >= 0 && h <= 23 && min >= 0 && min <= 59)) throw new Refusal("time must be a 24-hour Denver time like 18:30.");
+  return [h, min];
+}
+
 /**
- * When a logged entry happened: now, for today; for another day, that day at
- * the current Denver clock time, the way the app logs to another day.
+ * When a logged entry happened: at the time given, if one was; otherwise now,
+ * for today, and for another day that day at the current Denver clock time,
+ * the way the app logs to another day.
  */
-export function loggedAt(target: string, now: Date): string {
+export function loggedAt(target: string, now: Date, time: unknown = null): string {
+  const at = clock(time);
+  if (at) return instantAt(target, at[0], at[1], 0).toISOString();
   if (target === dayOf(now)) return now.toISOString();
   const p = parts(now);
   return instantAt(target, p.h, p.min, p.s).toISOString();
@@ -154,6 +169,7 @@ const personArg = {
   description: "Whose data: \"me\" (the default), or another member's name or email. Another person's data shows only if they share it with you in Plates.",
 };
 const dateArg = (what: string) => ({ type: "string", description: `${what}, as YYYY-MM-DD in Denver time.` });
+const timeArg = (what: string) => ({ type: "string", description: `${what}, as 24-hour HH:MM in Denver time, e.g. 18:30.` });
 
 export interface Tool {
   name: string;
@@ -450,7 +466,7 @@ export const TOOLS: Tool[] = [
   {
     name: "log_food",
     title: "Log a food",
-    description: "Log one of the foods in Plates (find its id with search_foods) for the signed-in person. Give the amount either in the food's own serving unit (quantity) or in grams (grams, only for a food whose serving has a weight). The nutrition is worked out from the food and kept on the entry. Logs to today unless a date is given. planned: true puts it on the day's plan instead of counting it as eaten.",
+    description: "Log one of the foods in Plates (find its id with search_foods) for the signed-in person. Give the amount either in the food's own serving unit (quantity) or in grams (grams, only for a food whose serving has a weight). The nutrition is worked out from the food and kept on the entry. Logs to today, now, unless a date or time is given. planned: true puts it on the day's plan instead of counting it as eaten.",
     inputSchema: {
       type: "object",
       properties: {
@@ -458,6 +474,7 @@ export const TOOLS: Tool[] = [
         quantity: { type: "number", description: "How much, in the food's own serving unit (see search_foods)." },
         grams: { type: "number", description: "How much, in grams, instead of quantity." },
         date: dateArg("The day to log it to; today if left out"),
+        time: timeArg("The time of day it was, or is planned for; now if left out"),
         planned: { type: "boolean", description: "On the plan, not eaten yet. False if left out." },
       },
       required: ["food_id"],
@@ -473,7 +490,7 @@ export const TOOLS: Tool[] = [
       const row = {
         id: crypto.randomUUID(),
         owner_email: ctx.me.toLowerCase(),
-        logged_at: loggedAt(target, now),
+        logged_at: loggedAt(target, now, args.time),
         is_planned: args.planned === true,
         meal_slot: null,
         food_id: food.id,
@@ -493,7 +510,7 @@ export const TOOLS: Tool[] = [
   {
     name: "log_quick_food",
     title: "Log calories and macros",
-    description: "Log something that isn't a saved food, by its own name and numbers, for the signed-in person. Leave out a number you don't know rather than guessing zero. Logs to today unless a date is given.",
+    description: "Log something that isn't a saved food, by its own name and numbers, for the signed-in person. Leave out a number you don't know rather than guessing zero. Logs to today, now, unless a date or time is given. planned: true puts it on the day's plan instead of counting it as eaten.",
     inputSchema: {
       type: "object",
       properties: {
@@ -504,6 +521,7 @@ export const TOOLS: Tool[] = [
         fat_g: { type: "number" },
         fiber_g: { type: "number" },
         date: dateArg("The day to log it to; today if left out"),
+        time: timeArg("The time of day it was, or is planned for; now if left out"),
         planned: { type: "boolean", description: "On the plan, not eaten yet. False if left out." },
       },
       required: ["description", "calories"],
@@ -526,7 +544,7 @@ export const TOOLS: Tool[] = [
       const row = {
         id: crypto.randomUUID(),
         owner_email: ctx.me.toLowerCase(),
-        logged_at: loggedAt(target, now),
+        logged_at: loggedAt(target, now, args.time),
         is_planned: args.planned === true,
         meal_slot: null,
         food_id: null,
@@ -569,6 +587,79 @@ export const TOOLS: Tool[] = [
       const { error } = await ctx.db.from("weight_log").insert(row);
       if (error) throw new Error(error.message);
       return { logged: `${row.weight_lb} lb`, date: target, id: row.id };
+    },
+  },
+
+  {
+    name: "update_food_entry",
+    title: "Change a logged food",
+    description: "Change an entry on the signed-in person's food log, by the id get_day or a log tool gave. Only what is given changes. A new quantity scales the entry's own numbers, the way the app does; calories or macros given are set as they are, after any scaling. A new date keeps the entry's time of day, and a new time keeps its day. planned: false marks a planned entry as eaten.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        description: { type: "string" },
+        quantity: { type: "number", description: "The new amount, in the entry's own unit." },
+        calories: { type: "number" },
+        protein_g: { type: "number" },
+        carbs_g: { type: "number" },
+        fat_g: { type: "number" },
+        fiber_g: { type: "number" },
+        date: dateArg("The day to move it to"),
+        time: timeArg("The time of day to move it to"),
+        planned: { type: "boolean", description: "True puts it on the plan; false counts it as eaten." },
+      },
+      required: ["id"],
+    },
+    annotations: { ...write, idempotentHint: true },
+    async run(args, ctx) {
+      const now = ctx.now ?? new Date();
+      const id = String(args.id ?? "");
+      const { data: entry, error } = await ctx.db.from("food_log").select("*").eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!entry || entry.deleted_at) throw new Refusal("No entry with that id.");
+      if (entry.owner_email.toLowerCase() !== ctx.me.toLowerCase()) throw new Refusal("Only your own entries can be changed.");
+
+      const has = (v: unknown) => v != null && v !== "";
+      const changes: Row = {};
+      if (has(args.description)) {
+        const description = String(args.description).trim().slice(0, 200);
+        if (!description) throw new Refusal("What is it called?");
+        changes.description = description;
+      }
+      if (has(args.quantity)) {
+        const q = Number(args.quantity);
+        if (!(q > 0)) throw new Refusal("quantity must be more than 0.");
+        const previous = Number(entry.quantity);
+        if (!(previous > 0)) throw new Refusal("This entry has no amount to scale from. Give its numbers instead.");
+        changes.quantity = q;
+        for (const m of MACROS) {
+          // An unknown figure stays unknown; scaling doesn't make it zero.
+          changes[m] = entry[m] == null ? null : Math.round(Number(entry[m]) * (q / previous) * 10) / 10;
+        }
+      }
+      for (const m of MAIN) {
+        if (!has(args[m])) continue;
+        const n = Number(args[m]);
+        if (!Number.isFinite(n) || n < 0) throw new Refusal(`${m} must be a number, 0 or more.`);
+        changes[m] = r1(n);
+      }
+      if (has(args.date) || has(args.time)) {
+        const was = new Date(entry.logged_at);
+        const p = parts(was);
+        const target = day(args.date, dayOf(was));
+        changes.logged_at = has(args.time)
+          ? loggedAt(target, now, args.time)
+          : instantAt(target, p.h, p.min, p.s).toISOString();
+      }
+      if (typeof args.planned === "boolean") changes.is_planned = args.planned;
+      if (!Object.keys(changes).length) throw new Refusal("Nothing to change.");
+
+      changes.updated_at = now.toISOString();
+      const { error: saveError } = await ctx.db.from("food_log").update(changes).eq("id", id);
+      if (saveError) throw new Error(saveError.message);
+      const row = { ...entry, ...changes };
+      return { changed: entrySummary(row), date: dayOf(new Date(row.logged_at)), time: timeOf(row.logged_at), planned: row.is_planned, id };
     },
   },
 

@@ -253,6 +253,78 @@ test('log_quick_food: its own numbers, a gap left blank, calories required', asy
   await assert.rejects(run('log_quick_food', { description: '  ', calories: 100 }, ctx), /What was it called/);
 });
 
+test('a time of day puts the entry then, on today or another day, and nonsense is refused', async () => {
+  assert.equal(tools.loggedAt('2026-12-08', NOW, '18:30'), '2026-12-09T01:30:00.000Z', '6:30 pm in Denver is 1:30 UTC the next day');
+  assert.equal(tools.loggedAt('2026-07-01', NOW, '7:05'), '2026-07-01T13:05:00.000Z', 'summer time, one-digit hour');
+  assert.equal(tools.loggedAt('2026-12-08', NOW, ''), NOW.toISOString(), 'an empty time is no time');
+  for (const bad of ['24:00', '18:60', '6pm', '18:3']) {
+    assert.throws(() => tools.loggedAt('2026-12-08', NOW, bad), /24-hour Denver time/, bad);
+  }
+
+  const { ctx, db } = world();
+  await run('log_quick_food', { description: 'Burger', calories: 740, time: '18:30', planned: true }, ctx);
+  assert.deepEqual([db.writes.at(-1).row.logged_at, db.writes.at(-1).row.is_planned], ['2026-12-09T01:30:00.000Z', true]);
+  await run('log_food', { food_id: 'f1', date: '2026-12-07', time: '08:15' }, ctx);
+  assert.equal(db.writes.at(-1).row.logged_at, '2026-12-07T15:15:00.000Z');
+  await assert.rejects(run('log_food', { food_id: 'f1', time: 'dinner' }, ctx), /24-hour Denver time/);
+  assert.equal(db.writes.length, 2, 'a refused time writes nothing');
+});
+
+test('update_food_entry: only what is given changes, numbers set as given', async () => {
+  const { ctx, tables, db } = world();
+  const r = await run('update_food_entry', { id: 'd', description: 'Hickory BBQ Bacon Burger', calories: 740, protein_g: 39 }, ctx);
+  const row = tables.food_log.find((e) => e.id === 'd');
+  assert.deepEqual([row.description, row.calories, row.protein_g, row.carbs_g, row.fat_g, row.is_planned, row.logged_at],
+    ['Hickory BBQ Bacon Burger', 740, 39, 50, 5, true, '2026-12-08T18:00:00.000Z']);
+  assert.equal(row.updated_at, NOW.toISOString(), 'the sync cursor sees it');
+  assert.deepEqual(Object.keys(db.writes.at(-1).patch).sort(), ['calories', 'description', 'protein_g', 'updated_at']);
+  assert.match(r.changed, /Hickory BBQ Bacon Burger, 1 serving · 740 kcal · 39 g protein/);
+  assert.deepEqual([r.date, r.time, r.planned, r.id], ['2026-12-08', '11:00', true, 'd']);
+});
+
+test('update_food_entry: a new amount scales the entry\'s own numbers, unknown kept unknown, then given numbers win', async () => {
+  const { ctx, tables } = world();
+  await run('update_food_entry', { id: 'b', quantity: 0.5 }, ctx);
+  const b = tables.food_log.find((e) => e.id === 'b');
+  assert.deepEqual([b.quantity, b.calories, b.protein_g, b.carbs_g, b.sodium_mg], [0.5, 100, null, 25, null]);
+
+  await run('update_food_entry', { id: 'a', quantity: 2, calories: 550 }, ctx);
+  const a = tables.food_log.find((e) => e.id === 'a');
+  assert.deepEqual([a.quantity, a.calories, a.protein_g], [2, 550, 20], 'scaled, then the calories given');
+
+  tables.food_log.push(entry('z', '2026-12-08T14:00:00.000Z', { quantity: 0 }));
+  await assert.rejects(run('update_food_entry', { id: 'z', quantity: 1 }, ctx), /no amount to scale from/);
+  await assert.rejects(run('update_food_entry', { id: 'a', quantity: 0 }, ctx), /more than 0/);
+});
+
+test('update_food_entry: a new day keeps the time, a new time keeps the day, and planned flips', async () => {
+  const { ctx, tables } = world();
+  const at = () => tables.food_log.find((e) => e.id === 'd').logged_at;
+  await run('update_food_entry', { id: 'd', time: '18:30' }, ctx);
+  assert.equal(at(), '2026-12-09T01:30:00.000Z', '6:30 pm on the 8th');
+  await run('update_food_entry', { id: 'd', date: '2026-12-10' }, ctx);
+  assert.equal(at(), '2026-12-11T01:30:00.000Z', 'still 6:30 pm, on the 10th');
+  await run('update_food_entry', { id: 'd', date: '2026-12-11', time: '07:00' }, ctx);
+  assert.equal(at(), '2026-12-11T14:00:00.000Z');
+  await run('update_food_entry', { id: 'd', planned: false }, ctx);
+  assert.equal(tables.food_log.find((e) => e.id === 'd').is_planned, false, 'eaten now');
+  await run('update_food_entry', { id: 'c', time: '21:00' }, ctx);
+  assert.equal(tables.food_log.find((e) => e.id === 'c').logged_at, '2026-12-08T04:00:00.000Z', 'yesterday\'s entry stays on the 7th, not today');
+});
+
+test('update_food_entry: only your own, not a removed one, and nonsense refused before anything is written', async () => {
+  const { ctx, db } = world();
+  await assert.rejects(run('update_food_entry', { id: 'h', calories: 1 }, ctx), /Only your own/);
+  await assert.rejects(run('update_food_entry', { id: 'e', calories: 1 }, ctx), /No entry with that id/);
+  await assert.rejects(run('update_food_entry', { id: 'nope', calories: 1 }, ctx), /No entry with that id/);
+  await assert.rejects(run('update_food_entry', { id: 'a' }, ctx), /Nothing to change/);
+  await assert.rejects(run('update_food_entry', { id: 'a', fat_g: -1 }, ctx), /fat_g must be a number/);
+  await assert.rejects(run('update_food_entry', { id: 'a', description: '   ' }, ctx), /What is it called/);
+  await assert.rejects(run('update_food_entry', { id: 'a', time: '25:00' }, ctx), /24-hour Denver time/);
+  await assert.rejects(run('update_food_entry', { id: 'a', date: 'tomorrow' }, ctx), /must look like/);
+  assert.equal(db.writes.length, 0);
+});
+
 test('log_weight: pounds, today unless told, nonsense refused', async () => {
   const { ctx, db } = world();
   await run('log_weight', { weight_lb: 180.25 }, ctx);
@@ -288,9 +360,9 @@ test('tools/list names every tool, reads marked read-only and writes not', async
   const { result } = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx);
   const byName = Object.fromEntries(result.tools.map((t) => [t.name, t]));
   assert.deepEqual(Object.keys(byName).sort(), ['get_day', 'get_exercise_history', 'get_food_history', 'get_goals',
-    'get_weight', 'get_workouts', 'list_people', 'log_food', 'log_quick_food', 'log_weight', 'remove_food_entry', 'search_foods']);
+    'get_weight', 'get_workouts', 'list_people', 'log_food', 'log_quick_food', 'log_weight', 'remove_food_entry', 'search_foods', 'update_food_entry']);
   for (const t of result.tools) {
-    assert.equal(t.annotations.readOnlyHint, !/^(log|remove)_/.test(t.name), t.name);
+    assert.equal(t.annotations.readOnlyHint, !/^(log|remove|update)_/.test(t.name), t.name);
     assert.equal(t.inputSchema.type, 'object');
     assert.equal(t.run, undefined, 'the code itself isn\'t sent');
   }
