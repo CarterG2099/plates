@@ -13,6 +13,9 @@
  * the portions it made.
  */
 import { openRunFor, pastBatches, saveRun } from './cook.js';
+import { setHave } from './grocery.js';
+import * as local from './local.js';
+import * as sync from './sync.js';
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
@@ -31,8 +34,9 @@ function madeSince(recipeId, runs, since) {
  * 'list' with no plan, 'done' once every recipe on it is made, 'shop' while
  * anything on the list is still to buy, 'weigh' when a cook under way has
  * every line in, else 'cook'. Each recipe is {recipe_id, title, portions,
- * status, toBuy, run}: status 'made' (run is the batch), 'cooking' (run is the
- * cook), 'buy' (toBuy items on the list name it) or 'ready'.
+ * status, toBuy, run}: status 'made' (run is the batch, or null when it was
+ * made without weighing), 'cooking' (run is the cook), 'buy' (toBuy items on
+ * the list name it) or 'ready'.
  */
 export function weekOf({ plan, items, runs, cooking = [], now = Date.now() }) {
   if (!plan) return { stage: 'list', recipes: [], toBuy: 0, bought: 0, total: 0, made: 0 };
@@ -42,6 +46,7 @@ export function weekOf({ plan, items, runs, cooking = [], now = Date.now() }) {
     const base = { recipe_id: meal.recipe_id, title: meal.title, portions: meal.portions, toBuy: 0, run: null };
     const made = madeSince(meal.recipe_id, runs, plan.accepted_at);
     if (made) return { ...base, status: 'made', run: made };
+    if (meal.made_at) return { ...base, status: 'made' };
     const open = openRunFor(meal.recipe_id, runs, now);
     if (open) return { ...base, status: 'cooking', run: open };
     const need = toBuy.filter((i) => (i.recipes ?? []).includes(meal.title)).length;
@@ -53,6 +58,23 @@ export function weekOf({ plan, items, runs, cooking = [], now = Date.now() }) {
   else if (toBuy.length) stage = 'shop';
   else if (cooking.some((c) => c.total > 0 && c.done === c.total)) stage = 'weigh';
   return { stage, recipes, toBuy: toBuy.length, bought: list.length - toBuy.length, total: list.length, made: madeCount };
+}
+
+/**
+ * Made without weighing it in Plates: kept on the plan's own entry for the
+ * recipe, so the week can finish. There's no batch, so nothing goes in the fridge.
+ */
+export async function markMade(plan, recipeId, now = new Date()) {
+  const meals = (plan.meals ?? []).map((m) => (Number(m.recipe_id) === Number(recipeId)
+    ? { ...m, made_at: now.toISOString() } : m));
+  const row = await local.save('meal_plans', { ...plan, meals }, plan.owner_email);
+  sync.nudge();
+  return row;
+}
+
+/** Shopped without the app: everything on the list still to buy, ticked. */
+export async function boughtAll(items) {
+  for (const item of items ?? []) if (!item.have) await setHave(item, true);
 }
 
 /** How many portions an entry is: a serving each, or its grams over a portion's. */

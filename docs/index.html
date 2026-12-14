@@ -2804,6 +2804,7 @@
                 </button>
               </template>
               <div class="bar" x-show="week.stage === 'shop'"><span :style="`width: ${boughtShare}%`"></span></div>
+              <button class="link-btn week-skip" x-show="week.stage === 'shop'" @click="boughtAll()">Bought it all</button>
 
               <template x-for="c in cooking" :key="c.run.id">
                 <div class="week-cooking">
@@ -2816,13 +2817,17 @@
 
               <div class="week-recipes" x-show="week.recipes.length">
                 <template x-for="r in week.recipes" :key="r.recipe_id">
-                  <button class="week-recipe" @click="weekTap(r)">
-                    <span class="row-text">
-                      <b x-text="r.title"></b>
-                      <small x-text="weekLine(r)"></small>
-                    </span>
-                    <span class="week-chip" :class="`is-${r.status}`" x-text="weekChip(r)"></span>
-                  </button>
+                  <div class="week-recipe">
+                    <button class="week-recipe-main" @click="weekTap(r)">
+                      <span class="row-text">
+                        <b x-text="r.title"></b>
+                        <small x-text="weekLine(r)"></small>
+                      </span>
+                      <span class="week-chip" :class="`is-${r.status}`" x-text="weekChip(r)"></span>
+                    </button>
+                    <button class="link-btn week-skip" x-show="r.status === 'ready'" @click="markMade(r)"
+                            :aria-label="`${r.title}: made it without weighing`">Made it</button>
+                  </div>
                 </template>
               </div>
 

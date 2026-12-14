@@ -5876,6 +5876,7 @@ Alpine.data('planPage', () => ({
 
   /** "6 portions · ~$1.74 each", from the batch once it's made, else the recipe at the plan's portions. */
   weekLine(r) {
+    if (r.status === 'made' && !r.run) return `${stats.count(r.portions, 'portion')} · not weighed`;
     if (r.status === 'made') {
       const b = this.pastBatches.find((x) => x.run.id === r.run.id);
       const each = b ? this.costEach(b) : '';
@@ -5896,9 +5897,20 @@ Alpine.data('planPage', () => ({
     return [stats.count(r.portions, 'portion'), each].filter(Boolean).join(' · ');
   },
 
+  async boughtAll() {
+    await week.boughtAll(this.items);
+    await Alpine.store('data').refreshCore();
+  },
+
+  /** Made it without weighing: the recipe counts as made, with no batch. */
+  async markMade(r) {
+    await week.markMade(this.plan, r.recipe_id);
+    await Alpine.store('data').refreshCore();
+  },
+
   /** A recipe on the week, tapped: its batch, its cook, the list, or a new cook of it. */
   weekTap(r) {
-    if (r.status === 'made') {
+    if (r.status === 'made' && r.run) {
       const b = this.pastBatches.find((x) => x.run.id === r.run.id);
       return b ? this.openBatch(b) : undefined;
     }

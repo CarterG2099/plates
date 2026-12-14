@@ -366,6 +366,69 @@ test('the left sheet opens the batch, and correcting a batch keeps the count som
   assert.equal(page.weighing, null, 'a batch whose recipe is gone has nothing to open');
 });
 
+test('a recipe made without weighing counts as made, and the plan keeps it', async () => {
+  const w = week.weekOf({ plan: { ...PLAN, meals: [{ ...PLAN.meals[0], made_at: '2026-12-14T12:00:00Z' }, ...PLAN.meals.slice(1)] },
+    items: [], runs: [], now: NOW });
+  assert.deepEqual(w.recipes[0], { recipe_id: 38, title: 'White Chili', portions: 6, toBuy: 0, run: null, status: 'made' });
+  assert.equal(w.made, 1);
+  const weighed = [{ id: 'made', recipe_id: 38, food_id: 'f', started_at: '2026-12-14T13:00:00.000Z' }];
+  assert.equal(week.weekOf({ plan: { ...PLAN, meals: [{ ...PLAN.meals[0], made_at: 'x' }] }, items: [], runs: weighed, now: NOW })
+    .recipes[0].run.id, 'made', 'weighed after all: the batch is shown');
+});
+
+test('Made it and Bought it all on screen: the week finishes without the app\'s shopping or weighing', async () => {
+  const page = planPage();
+  // Cooks left open by the tests above would make the chili Cooking.
+  for (const r of await local.all('cook_runs')) {
+    if (!r.food_id && [138, 139].includes(Number(r.recipe_id))) await local.save('cook_runs', { ...r, deleted_at: new Date().toISOString() }, ME);
+  }
+  const plan = await newPlan();
+  await page.boughtAll();
+  assert.equal(page.week.stage, 'cook');
+  assert.deepEqual(page.week.recipes.map((r) => r.toBuy), [0, 0]);
+  const items = await itemsOf(plan);
+  assert.ok(items.every((i) => i.have && i.owner_email === ME), 'every item ticked, still yours');
+
+  const inFridge = page.fridge.length;
+  await page.markMade(page.week.recipes[1]);
+  const bowls = page.week.recipes[1];
+  assert.equal(bowls.status, 'made');
+  assert.equal(page.weekChip(bowls), 'Made');
+  assert.equal(page.weekLine(bowls), '4 portions · not weighed');
+  assert.equal(page.weekSummary, '1 of 2 made');
+  page.weekTap(bowls);
+  assert.equal(page.weighing.recipeId, 139, 'tapping it can still weigh it');
+  page.closeWeigh();
+  assert.equal(page.week.recipes[0].status, 'ready', 'the other recipe is untouched');
+
+  await page.markMade(page.week.recipes[0]);
+  assert.equal(page.week.stage, 'done');
+  assert.deepEqual(page.weekAction, { label: 'Make the next list', detail: '' });
+  const saved = (await local.all('meal_plans')).find((p) => p.id === plan.id);
+  assert.ok(saved.meals.every((m) => m.made_at), 'kept on the plan');
+  assert.equal(saved.meals.length, 2);
+  assert.equal(saved.owner_email, ME);
+  assert.equal(page.fridge.length, inFridge, 'nothing goes in the fridge without a batch');
+});
+
+test('Bought it all leaves removed items alone, and marking one made changes only that one', async () => {
+  const saved = [];
+  const items = [{ id: 'a', have: false }, { id: 'b', have: true }, { id: 'c', have: false, deleted_at: 'x' }];
+  for (const i of items) saved.push(await local.save('shopping_items', { ...i, plan_id: 'p-x', label: i.id }, ME));
+  await week.boughtAll(saved);
+  const after = (await local.all('shopping_items')).filter((i) => i.plan_id === 'p-x');
+  assert.deepEqual(after.map((i) => [i.label, i.have]).sort(), [['a', true], ['b', true]], 'a removed item stays removed');
+  await week.boughtAll(undefined);
+
+  const plan = await local.save('meal_plans', { week_of: '2026-12-14', accepted_at: '2026-01-01T00:00:00Z',
+    meals: [{ recipe_id: 1, title: 'A' }, { recipe_id: '2', title: 'B' }] }, PARTNER);
+  const row = await week.markMade(plan, 2, new Date('2026-12-14T20:00:00.000Z'));
+  assert.deepEqual(row.meals, [{ recipe_id: 1, title: 'A' }, { recipe_id: '2', title: 'B', made_at: '2026-12-14T20:00:00.000Z' }]);
+  assert.equal(row.owner_email, PARTNER, 'still the plan of whoever made it');
+  assert.equal(row.id, plan.id);
+  assert.deepEqual((await week.markMade({ ...plan, meals: null }, 2)).meals, []);
+});
+
 test('All batches lists more than the ten the old screen did', async () => {
   for (let i = 0; i < 12; i += 1) {
     await local.save('foods', { id: `f-many-${i}`, name: `Many ${i}`, serving_size: 300 }, ME);
@@ -395,6 +458,8 @@ test('the screen is wired: the week, the fridge, the left sheet and the small li
   assert.match(home, /<template x-if="weekAction">\s*<button[^>]*@click="doWeekAction\(\)">\s*<span x-text="weekAction\.label"><\/span>\s*<small x-show="weekAction\.detail" x-text="weekAction\.detail">/);
   assert.match(home, /x-show="week\.stage === 'shop'"><span :style="`width: \$\{boughtShare\}%`">/);
   assert.match(home, /x-for="r in week\.recipes"[\s\S]*?@click="weekTap\(r\)"[\s\S]*?x-text="weekLine\(r\)"[\s\S]*?:class="`is-\$\{r\.status\}`" x-text="weekChip\(r\)"/);
+  assert.match(home, /x-show="r\.status === 'ready'" @click="markMade\(r\)"[\s\S]*?>Made it<\/button>/);
+  assert.match(home, /x-show="week\.stage === 'shop'" @click="boughtAll\(\)">Bought it all<\/button>/);
   assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openLeft\(b\)"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?:style="`width: \$\{fridgeShare\(b\)\}`"[\s\S]*?x-text="fridgeLine\(b\)"/);
   assert.match(home, /x-text="count\(fridgeCount, 'portion'\)"/);
   assert.match(home, /<nav class="plan-links">[\s\S]*?Start a batch[\s\S]*?Your pots[\s\S]*?x-show="samsungMeals\.length" @click="homeView = 'samsung'"/);
