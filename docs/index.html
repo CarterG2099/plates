@@ -2806,6 +2806,7 @@
                         :aria-label="`Open ${b.food.name} to change it`">
                   <b x-text="b.food.name"></b>
                   <small x-text="batchLine(b)"></small>
+                  <small class="batch-cost" x-show="batchCostLine(b)" x-cloak x-text="batchCostLine(b)"></small>
                 </button>
               </template>
               <p class="empty" x-show="!pastBatches.length">Batches you weigh and save show up here.</p>
@@ -3215,6 +3216,7 @@
                         `${weighResult.cooked.toLocaleString()} g cooked` + (weighResult.servingsMade ? `, ${weighResult.servingsMade} recipe servings` : ''),
                         `${weighResult.totalCalories.toLocaleString()} kcal in the pot`].join('\n')"></div>
                     </div>
+                    <div class="batch-cost" x-show="weighCostLine" x-cloak x-text="weighCostLine"></div>
                   </section>
                   <p class="notice notice-error" x-show="weighing.error" x-text="weighing.error"></p>
                   <button class="btn btn-primary btn-block" @click="saveWeighed()" :disabled="weighing.saving || weighResult.missing.length > 0"

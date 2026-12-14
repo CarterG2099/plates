@@ -2450,6 +2450,14 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
   color: var(--color-text-muted);
 }
 
+/* What a batch cost, under what it works out to. */
+.batch-cost {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.weigh-result .batch-cost { margin-top: var(--space-2); text-align: right; }
+
 .plan-count { display: flex; align-items: center; gap: var(--space-2); }
 .plan-count-name { flex: 1; }
 .plan-count-n {

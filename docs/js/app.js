@@ -29,6 +29,7 @@ import { backStack, topBackdrop } from './back.js';
 import { keyboardWatch } from './keyboard.js';
 import * as batch from './batch.js';
 import * as cook from './cook.js';
+import * as prices from './prices.js';
 import * as recipeNutrition from './recipe-nutrition.js';
 import * as measures from './measures.js';
 import * as stats from './stats.js';
@@ -5782,10 +5783,12 @@ Alpine.data('planPage', () => ({
   weighing: null,       // the batch sheet: {recipeId, term, servings, times, containerId, full, portions, error, saving}
   potForm: null,        // a container being added or changed: {id, name, grams, error}
   reviewing: null,      // a Samsung meal being gone through: {combo, rows: [{item, food, quantity, skip}]}
+  priceList: [],        // the household's prices, from the recipes app's list
 
   init() {
     this.loadRecipes();
     this.learn();
+    prices.loadPrices((list) => { this.priceList = list; });
   },
 
   /** The recipes kept on the phone at once, then the network's when they come. */
@@ -5916,6 +5919,14 @@ Alpine.data('planPage', () => ({
       b.food.serving_size ? `${b.food.serving_size} g` : '',
       b.food.calories != null ? `${Math.round(b.food.calories)} kcal each` : '',
     ].filter(Boolean).join(' · ');
+  },
+
+  /** "~$29.10 · $1.62 a portion" for a batch already made, '' when nothing in it is priced. */
+  batchCostLine(b) {
+    const data = snapshot();
+    const lines = cook.linesOf(b.recipe, Number(b.run.times) || 1, b.run, data.ingredientProducts);
+    const cost = prices.batchCost(b.recipe, lines, b.run.extras, this.priceList, data.ingredientMeasures);
+    return prices.costLine(cost, b.run.weigh?.portions);
   },
 
   continueCooking(c) {
@@ -6318,6 +6329,15 @@ Alpine.data('planPage', () => ({
       totals: pot?.totals ?? null,
     });
   },
+
+  /** What the batch being weighed cost, from what went in. */
+  get weighCost() {
+    if (!this.weighing || !this.weighRecipe) return null;
+    return prices.batchCost(this.weighRecipe, this.cookLines, this.cookRun.extras, this.priceList,
+      snapshot().ingredientMeasures);
+  },
+
+  get weighCostLine() { return prices.costLine(this.weighCost, this.weighing?.portions); },
 
   async saveWeighed() {
     const w = this.weighing;
