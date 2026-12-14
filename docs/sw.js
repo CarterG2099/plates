@@ -34,7 +34,7 @@
  * the whole strategy.
  */
 
-const CACHE_VERSION = 'plates-v331';
+const CACHE_VERSION = 'plates-v332';
 
 /** The shell. Everything needed to open the app and read local data. */
 const SHELL = [
@@ -65,6 +65,7 @@ const SHELL = [
   '/js/batch.js',
   '/js/cook.js',
   '/js/prices.js',
+  '/js/week.js',
   '/js/recipe-nutrition.js',
   '/js/standards.js',
   '/js/import-hevy.js',

@@ -86,6 +86,6 @@ test('Take photo sits above the photos', () => {
 });
 
 test('the shopping list and pots sit above the Samsung meals on Plan', () => {
-  assert.ok(at("'New shopping list'") < at('Meals from Samsung'));
-  assert.ok(at('$store.pots.show()">Your pots') < at('Meals from Samsung'));
+  assert.ok(at('@click="openShopping()">Shopping list') < at('Meals from Samsung'));
+  assert.ok(at('$store.pots.show()"><span>Your pots') < at('Meals from Samsung'));
 });

@@ -30,6 +30,7 @@ import { keyboardWatch } from './keyboard.js';
 import * as batch from './batch.js';
 import * as cook from './cook.js';
 import * as prices from './prices.js';
+import * as week from './week.js';
 import * as recipeNutrition from './recipe-nutrition.js';
 import * as measures from './measures.js';
 import * as stats from './stats.js';
@@ -5784,6 +5785,8 @@ Alpine.data('planPage', () => ({
   potForm: null,        // a container being added or changed: {id, name, grams, error}
   reviewing: null,      // a Samsung meal being gone through: {combo, rows: [{item, food, quantity, skip}]}
   priceList: [],        // the household's prices, from the recipes app's list
+  homeView: null,       // over the Plan screen: 'batches' (every past batch) or 'samsung'
+  leftForm: null,       // saying how many of a batch are left: {run, food, name, portions}
 
   init() {
     this.loadRecipes();
@@ -5809,7 +5812,186 @@ Alpine.data('planPage', () => ({
   get mode() {
     if (this.reviewing) return 'review';
     if (this.planning) return 'prep';
-    return this.shopping && this.plan ? 'list' : 'home';
+    if (this.shopping && this.plan) return 'list';
+    return this.homeView ?? 'home';
+  },
+
+  // ---- the week: list, shop, cook, weigh ---------------------------------------------
+
+  count(n, singular, plural) { return stats.count(n, singular, plural); },
+
+  get week() {
+    return week.weekOf({ plan: this.plan, items: snapshot().shoppingItems, runs: snapshot().cookRuns, cooking: this.cooking });
+  },
+
+  /** The four steps across the top, each done, now or to come. */
+  get weekSteps() {
+    const order = ['list', 'shop', 'cook', 'weigh'];
+    const labels = { list: 'List', shop: 'Shop', cook: 'Cook', weigh: 'Weigh' };
+    const stage = this.week.stage;
+    const at = stage === 'done' ? order.length : order.indexOf(stage);
+    return order.map((key, i) => ({
+      key, label: i < at ? `${labels[key]} ✓` : labels[key], state: i < at ? 'done' : i === at ? 'now' : 'todo',
+    }));
+  },
+
+  /** "3 recipes · 18 portions", "1 of 3 made", or nothing with no list. */
+  get weekSummary() {
+    const w = this.week;
+    if (!w.recipes.length) return '';
+    if (w.made) return `${w.made} of ${w.recipes.length} made`;
+    const portions = w.recipes.reduce((n, r) => n + (Number(r.portions) || 0), 0);
+    return `${stats.count(w.recipes.length, 'recipe')} · ${stats.count(portions, 'portion')}`;
+  },
+
+  /** The big button: what to do next, or null while a cook under way has its own. */
+  get weekAction() {
+    const w = this.week;
+    if (w.stage === 'list') return { label: 'Make a shopping list', detail: '' };
+    if (w.stage === 'done') return { label: 'Make the next list', detail: '' };
+    if (w.stage === 'shop') return { label: 'Shop', detail: `${w.bought} of ${w.total} bought` };
+    if (this.cooking.length) return null;
+    const next = w.recipes.find((r) => r.status === 'ready');
+    return next ? { label: 'Start cooking', detail: next.title } : null;
+  },
+
+  async doWeekAction() {
+    const w = this.week;
+    if (w.stage === 'list' || w.stage === 'done') return this.planNext();
+    if (w.stage === 'shop') return this.openShopping();
+    const next = w.recipes.find((r) => r.status === 'ready');
+    if (next) return this.startRecipe(next);
+  },
+
+  /** Bought, as a share of the list, for the bar under Shop. */
+  get boughtShare() { const w = this.week; return w.total ? Math.round((w.bought / w.total) * 100) : 0; },
+
+  /** On the chip at a recipe's right. */
+  weekChip(r) {
+    if (r.status === 'made') return 'Made';
+    if (r.status === 'cooking') return 'Cooking';
+    if (r.status === 'buy') return `${r.toBuy} to buy`;
+    return this.week.stage === 'shop' ? 'All bought' : 'Start ›';
+  },
+
+  /** "6 portions · ~$1.74 each", from the batch once it's made, else the recipe at the plan's portions. */
+  weekLine(r) {
+    if (r.status === 'made') {
+      const b = this.pastBatches.find((x) => x.run.id === r.run.id);
+      const each = b ? this.costEach(b) : '';
+      const kcal = b?.food.calories != null ? `${Math.round(b.food.calories)} kcal` : '';
+      const portions = Number(r.run.weigh?.portions) || r.portions;
+      return [stats.count(portions, 'portion'), each && `${each} each`, kcal].filter(Boolean).join(' · ');
+    }
+    const recipe = this.recipesById.get(Number(r.recipe_id));
+    let each = '';
+    if (recipe && r.status !== 'cooking') {
+      const makes = grocery.recipeYield(recipe);
+      const times = makes ? r.portions / makes : 1;
+      const data = snapshot();
+      const cost = prices.batchCost(recipe, cook.linesOf(recipe, times, null, data.ingredientProducts), [], this.priceList,
+        data.ingredientMeasures);
+      if (cost.total != null && r.portions > 0) each = `${cost.estimate ? '~' : ''}${prices.money(cost.total / r.portions)} each`;
+    }
+    return [stats.count(r.portions, 'portion'), each].filter(Boolean).join(' · ');
+  },
+
+  /** A recipe on the week, tapped: its batch, its cook, the list, or a new cook of it. */
+  weekTap(r) {
+    if (r.status === 'made') {
+      const b = this.pastBatches.find((x) => x.run.id === r.run.id);
+      return b ? this.openBatch(b) : undefined;
+    }
+    if (r.status === 'cooking') {
+      const recipe = this.recipesById.get(Number(r.recipe_id));
+      return recipe ? this.continueCooking({ recipe }) : undefined;
+    }
+    if (r.status === 'buy') return this.openShopping();
+    return this.startRecipe(r);
+  },
+
+  startRecipe(r) {
+    const recipe = this.recipesById.get(Number(r.recipe_id));
+    if (!recipe) return undefined;
+    this.openWeigh();
+    return this.pickWeighRecipe(recipe);
+  },
+
+  /** A cook under way, every line in: weigh it; else carry on. */
+  cookingAction(c) { return c.total > 0 && c.done === c.total ? 'Weigh it' : 'Carry on'; },
+
+  /** "9 of 14 in · ×1.5 · ~$11.52 so far" */
+  cookingDetail(c) {
+    const data = snapshot();
+    const lines = cook.linesOf(c.recipe, Number(c.run.times) || 1, c.run, data.ingredientProducts);
+    const cost = prices.batchCost(c.recipe, lines, c.run.extras, this.priceList, data.ingredientMeasures);
+    const times = Number(c.run.times) || 1;
+    return [
+      c.total ? `${c.done} of ${c.total} in` : '',
+      times !== 1 ? `×${times}` : '',
+      cost.total != null ? `${cost.estimate ? '~' : ''}${prices.money(cost.total)} so far` : '',
+    ].filter(Boolean).join(' · ');
+  },
+
+  // ---- in the fridge -----------------------------------------------------------------
+
+  get fridge() {
+    const data = snapshot();
+    return week.inFridge(data.cookRuns, data.foods, data.log)
+      .map((b) => ({ ...b, recipe: this.recipesById.get(Number(b.run.recipe_id)) ?? null }));
+  },
+
+  get fridgeCount() { return Math.round(this.fridge.reduce((n, b) => n + b.left, 0) * 10) / 10; },
+
+  /** A batch's cost a portion, "~$2.09", or '' when nothing in it is priced. */
+  costEach(b) {
+    const data = snapshot();
+    const lines = cook.linesOf(b.recipe, Number(b.run.times) || 1, b.run, data.ingredientProducts);
+    const cost = prices.batchCost(b.recipe, lines, b.run.extras, this.priceList, data.ingredientMeasures);
+    const portions = Number(b.run.weigh?.portions);
+    if (cost.total == null || !(portions > 0)) return '';
+    return `${cost.estimate ? '~' : ''}${prices.money(cost.total / portions)}`;
+  },
+
+  /** "Today", "Dec 6": when it was made. */
+  madeOn(b) {
+    const d = new Date(b.run.started_at);
+    const today = new Date();
+    return d.toDateString() === today.toDateString() ? 'Today'
+      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  },
+
+  /** "11 of 18 left · 334 g a portion", or "2 of 9 left · eat these first" when it's running low. */
+  fridgeLine(b) {
+    const left = `${b.left} of ${b.made} left`;
+    if (b.low) return `${left} · eat these first`;
+    return b.food.serving_size ? `${left} · ${b.food.serving_size} g a portion` : left;
+  },
+
+  fridgeShare(b) { return `${Math.round((b.left / b.made) * 100)}%`; },
+
+  openLeft(b) {
+    this.leftForm = { run: b.run, food: b.food, name: b.food.name, portions: Math.round(b.left) };
+  },
+
+  stepLeft(by) {
+    const f = this.leftForm;
+    f.portions = Math.max(0, Math.min(99, (Number(f.portions) || 0) + by));
+  },
+
+  async saveLeft(portions = this.leftForm.portions) {
+    const f = this.leftForm;
+    await week.setLeft(f.run, portions, this.email);
+    await Alpine.store('data').refreshCore();
+    this.leftForm = null;
+  },
+
+  /** From the left sheet: the batch itself, to change what went in or its portions. */
+  leftToBatch() {
+    const b = this.pastBatches.find((x) => x.run.id === this.leftForm.run.id)
+      ?? { run: this.leftForm.run, food: this.leftForm.food, recipe: this.recipesById.get(Number(this.leftForm.run.recipe_id)) ?? null };
+    this.leftForm = null;
+    return this.openBatch(b);
   },
 
   openShopping() { this.shopping = true; },
@@ -5899,13 +6081,9 @@ Alpine.data('planPage', () => ({
     });
   },
 
-  cookingLine(c) {
-    return c.total ? `${c.done} of ${c.total} in · tap to carry on` : 'Tap to carry on';
-  },
-
   get pastBatches() {
     const data = snapshot();
-    return cook.pastBatches(data.cookRuns, data.foods)
+    return cook.pastBatches(data.cookRuns, data.foods, 50)
       .map((b) => ({ ...b, recipe: this.recipesById.get(Number(b.run.recipe_id)) ?? null }));
   },
 
@@ -6369,7 +6547,11 @@ Alpine.data('planPage', () => ({
       // keeps how it was weighed, so the batch can be opened and corrected.
       await cook.saveRun({
         ...run, recipe_id: w.recipeId, times: w.times, food_id: saved.id,
-        weigh: { container_id: w.containerId, loads: [...w.loads], full: w.full, portions: w.portions, servings: w.servings },
+        weigh: {
+          container_id: w.containerId, loads: [...w.loads], full: w.full, portions: w.portions, servings: w.servings,
+          // How many are left, if someone said: correcting the batch doesn't undo it.
+          ...(run.weigh?.left ? { left: run.weigh.left } : {}),
+        },
       }, this.email);
       await Alpine.store('data').refreshCore();
       this.closeWeigh();

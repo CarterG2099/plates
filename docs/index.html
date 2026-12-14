@@ -2785,54 +2785,139 @@
 
         <template x-if="mode === 'home'">
           <div class="plan-stack plan-home">
-            <button class="btn btn-primary btn-block plan-weigh" @click="openWeigh()">Start a batch</button>
-
-            <template x-if="cooking.length">
-              <section class="plan-section">
-                <span class="card-label">Cooking now</span>
-                <template x-for="c in cooking" :key="c.run.id">
-                  <button class="setting setting-text plan-row is-live" @click="continueCooking(c)">
-                    <b x-text="c.recipe.title"></b>
-                    <small x-text="cookingLine(c)"></small>
-                  </button>
+            <!-- The week: list, shop, cook, weigh. The button is the next step. -->
+            <section class="card week-card">
+              <div class="week-head">
+                <span class="card-label">This week</span>
+                <small x-text="weekSummary"></small>
+              </div>
+              <ol class="week-steps">
+                <template x-for="s in weekSteps" :key="s.key">
+                  <li :class="`is-${s.state}`" x-text="s.label"></li>
                 </template>
-              </section>
-            </template>
+              </ol>
 
-            <section class="plan-section">
-              <span class="card-label">Past batches</span>
-              <template x-for="b in pastBatches" :key="b.run.id">
-                <button class="setting setting-text plan-row" @click="openBatch(b)" :disabled="!b.recipe"
-                        :aria-label="`Open ${b.food.name} to change it`">
-                  <b x-text="b.food.name"></b>
-                  <small x-text="batchLine(b)"></small>
-                  <small class="batch-cost" x-show="batchCostLine(b)" x-cloak x-text="batchCostLine(b)"></small>
+              <template x-if="weekAction">
+                <button class="btn btn-primary btn-block week-action" @click="doWeekAction()">
+                  <span x-text="weekAction.label"></span>
+                  <small x-show="weekAction.detail" x-text="weekAction.detail"></small>
                 </button>
               </template>
-              <p class="empty" x-show="!pastBatches.length">Batches you weigh and save show up here.</p>
-            </section>
+              <div class="bar" x-show="week.stage === 'shop'"><span :style="`width: ${boughtShare}%`"></span></div>
 
-            <section class="plan-section">
-              <button class="setting setting-text plan-row" x-show="plan" @click="openShopping()">
-                <b>Shopping list</b>
-                <small x-text="plan ? `${toBuyCount} to buy · Add to Walmart cart from here` : ''"></small>
-              </button>
-              <button class="btn btn-block" @click="planNext()" x-text="plan ? 'New shopping list' : 'Make a shopping list'"></button>
-              <button class="btn btn-ghost btn-block" @click="$store.pots.show()">Your pots</button>
-            </section>
+              <template x-for="c in cooking" :key="c.run.id">
+                <div class="week-cooking">
+                  <span class="card-label">Cooking now</span>
+                  <b x-text="c.recipe.title"></b>
+                  <small x-text="cookingDetail(c)"></small>
+                  <button class="btn btn-primary btn-block" @click="continueCooking(c)" x-text="cookingAction(c)"></button>
+                </div>
+              </template>
 
-            <!-- Meals brought in from Samsung Health, until each is kept or removed. -->
-            <template x-if="samsungMeals.length">
-              <section class="plan-section">
-                <span class="card-label" x-text="`Meals from Samsung · ${samsungMeals.length} to go through`"></span>
-                <template x-for="c in samsungMeals" :key="c.id">
-                  <button class="setting setting-text plan-row" @click="openReview(c)" :aria-label="`Go through ${c.name}`">
-                    <b x-text="c.name"></b>
-                    <small x-text="samsungLine(c)"></small>
+              <div class="week-recipes" x-show="week.recipes.length">
+                <template x-for="r in week.recipes" :key="r.recipe_id">
+                  <button class="week-recipe" @click="weekTap(r)">
+                    <span class="row-text">
+                      <b x-text="r.title"></b>
+                      <small x-text="weekLine(r)"></small>
+                    </span>
+                    <span class="week-chip" :class="`is-${r.status}`" x-text="weekChip(r)"></span>
                   </button>
                 </template>
-              </section>
+              </div>
+
+              <div class="week-more" x-show="plan">
+                <button class="btn" @click="planNext()">New list</button>
+                <button class="btn" @click="openShopping()">Shopping list</button>
+              </div>
+            </section>
+
+            <!-- What's been made and not eaten yet. Logs count down; you can say how many are left. -->
+            <section class="plan-section">
+              <div class="week-head">
+                <span class="card-label">In the fridge</span>
+                <small x-show="fridge.length" x-text="count(fridgeCount, 'portion')"></small>
+              </div>
+              <template x-for="b in fridge" :key="b.run.id">
+                <button class="card fridge-card" @click="openLeft(b)" :aria-label="`How many ${b.food.name} are left`">
+                  <span class="fridge-top"><b x-text="b.food.name"></b><small x-text="madeOn(b)"></small></span>
+                  <span class="fridge-macros">
+                    <span class="is-kcal" x-text="`${Math.round(b.food.calories ?? 0)} kcal`"></span>
+                    <span class="is-protein" x-text="`${Math.round(b.food.protein_g ?? 0)} g protein`"></span>
+                    <span x-show="costEach(b)" x-text="costEach(b)"></span>
+                  </span>
+                  <span class="bar" :class="b.low && 'is-low'"><span :style="`width: ${fridgeShare(b)}`"></span></span>
+                  <small :class="b.low && 'is-low'" x-text="fridgeLine(b)"></small>
+                </button>
+              </template>
+              <p class="empty" x-show="!fridge.length">Batches you weigh show up here until they're eaten.</p>
+              <button class="link-btn" x-show="pastBatches.length" @click="homeView = 'batches'">All batches ›</button>
+            </section>
+
+            <nav class="plan-links">
+              <button @click="openWeigh()"><span>Start a batch</span><small>›</small></button>
+              <button @click="$store.pots.show()"><span>Your pots</span><small>›</small></button>
+              <button x-show="samsungMeals.length" @click="homeView = 'samsung'">
+                <span>Meals from Samsung</span><small class="is-due" x-text="`${samsungMeals.length} to go through ›`"></small>
+              </button>
+            </nav>
+          </div>
+        </template>
+
+        <!-- Every past batch, to open one and change it. -->
+        <template x-if="mode === 'batches'">
+          <div class="plan-stack">
+            <div class="plan-bar">
+              <button class="tap" @click="homeView = null" aria-label="Back to Plan"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+              <span class="card-label">All batches</span>
+            </div>
+            <template x-for="b in pastBatches" :key="b.run.id">
+              <button class="setting setting-text plan-row" @click="openBatch(b)" :disabled="!b.recipe"
+                      :aria-label="`Open ${b.food.name} to change it`">
+                <b x-text="b.food.name"></b>
+                <small x-text="batchLine(b)"></small>
+                <small class="batch-cost" x-show="batchCostLine(b)" x-cloak x-text="batchCostLine(b)"></small>
+              </button>
             </template>
+          </div>
+        </template>
+
+        <!-- Meals brought in from Samsung Health, until each is kept or removed. -->
+        <template x-if="mode === 'samsung'">
+          <div class="plan-stack">
+            <div class="plan-bar">
+              <button class="tap" @click="homeView = null" aria-label="Back to Plan"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+              <span class="card-label" x-text="`Meals from Samsung · ${samsungMeals.length} to go through`"></span>
+            </div>
+            <template x-for="c in samsungMeals" :key="c.id">
+              <button class="setting setting-text plan-row" @click="openReview(c)" :aria-label="`Go through ${c.name}`">
+                <b x-text="c.name"></b>
+                <small x-text="samsungLine(c)"></small>
+              </button>
+            </template>
+            <p class="empty" x-show="!samsungMeals.length">Nothing left to go through.</p>
+          </div>
+        </template>
+
+        <!-- How many of a batch are left, for when not every portion gets logged. -->
+        <template x-if="leftForm">
+          <div class="sheet-backdrop" @click.self="leftForm = null">
+            <div class="sheet" x-init="$swipe($el, () => { leftForm = null })">
+              <div class="grabber"></div>
+              <div class="sheet-head">
+                <h2 x-text="leftForm.name"></h2>
+                <button class="tap" @click="leftForm = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              </div>
+              <span class="weigh-label">How many are left?</span>
+              <div class="qty left-qty">
+                <button class="qty-step" @click="stepLeft(-1)" aria-label="One fewer"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <span class="qty-amount" x-text="count(leftForm.portions, 'portion')"></span>
+                <button class="qty-step" @click="stepLeft(1)" aria-label="One more"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+              </div>
+              <button class="btn btn-primary btn-block" @click="saveLeft()">Save</button>
+              <button class="btn btn-block" @click="saveLeft(0)">None left</button>
+              <button class="btn btn-ghost btn-block" @click="leftToBatch()">Open the batch</button>
+            </div>
           </div>
         </template>
 

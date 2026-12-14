@@ -207,7 +207,8 @@ test('containers are shared with the household through can_read, never world-rea
 
 test('the Plan tab opens the sheet, and its steps are wired', async () => {
   const html = await read('../docs/index.html');
-  assert.match(html, /<template x-if="mode === 'home'">\s*<div class="plan-stack plan-home">\s*<button class="btn btn-primary btn-block plan-weigh" @click="openWeigh\(\)">Start a batch<\/button>/);
+  const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
+  assert.match(home, /<button @click="openWeigh\(\)"><span>Start a batch<\/span>/);
   const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'), html.indexOf('<!-- A shared product that came without its name'));
   assert.match(sheet, /x-for="r in weighRows"[\s\S]*?@click="pickWeighRecipe\(r\)"/);
   assert.match(sheet, /@click="stepTimes\(-0\.5\)"[\s\S]*?@click="stepTimes\(0\.5\)"/);
@@ -350,7 +351,7 @@ test('a pot\'s photo is drawn from the phone once seen, and only asked for once'
 test('the pots open from Plan and Profile, with each pot\'s photo, and the loads are wired', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'prep\'">'));
-  assert.match(home, /<button class="btn btn-ghost btn-block" @click="\$store\.pots\.show\(\)">Your pots<\/button>/);
+  assert.match(home, /<button @click="\$store\.pots\.show\(\)"><span>Your pots<\/span>/);
   const profile = html.slice(html.indexOf('<template x-if="$store.ui.profileOpen">'));
   assert.match(profile.slice(0, profile.indexOf('Sign out')), /\$store\.ui\.profileOpen = false; \$store\.pots\.show\(\)/);
   const sheet = html.slice(html.indexOf('<template x-if="$store.pots.open">'), html.indexOf('<template x-if="$store.ui.profileOpen">'));
@@ -507,19 +508,23 @@ test('a cook under way is listed with how far along it is, and tapping it carrie
 
   const c = page.cooking.find((x) => x.recipe.id === 62);
   assert.deepEqual([c.run.id, c.done, c.total], [runId, 1, 2]);
-  assert.equal(page.cookingLine(c), '1 of 2 in · tap to carry on');
-  assert.equal(page.cookingLine({ done: 0, total: 0 }), 'Tap to carry on');
+  assert.equal(page.cookingDetail(c), '1 of 2 in');
+  assert.equal(page.cookingAction(c), 'Carry on');
+  assert.equal(page.cookingAction({ done: 2, total: 2 }), 'Weigh it', 'every line in');
+  assert.equal(page.cookingAction({ done: 0, total: 0 }), 'Carry on', 'nothing to tick is not done');
   page.continueCooking(c);
   assert.deepEqual([page.weighing.recipeId, page.weighing.runId, page.weighing.foodId], [62, runId, null]);
 });
 
 test('Plan\'s first screen is wired: start, carry on, open a past batch, the list, and the sheet says when it is changing one', async () => {
   const html = await read('../docs/index.html');
-  const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'prep\'">'));
-  assert.match(home, /x-for="c in cooking"[\s\S]*?@click="continueCooking\(c\)"[\s\S]*?x-text="cookingLine\(c\)"/);
-  assert.match(home, /x-for="b in pastBatches"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="batchLine\(b\)"/);
-  assert.match(home, /x-show="plan" @click="openShopping\(\)"/);
-  assert.match(home, /@click="planNext\(\)"/);
+  const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
+  assert.match(home, /x-for="c in cooking"[\s\S]*?x-text="cookingDetail\(c\)"[\s\S]*?@click="continueCooking\(c\)" x-text="cookingAction\(c\)"/);
+  assert.match(home, /@click="homeView = 'batches'"/);
+  const all = html.slice(html.indexOf('<template x-if="mode === \'batches\'">'), html.indexOf('<template x-if="mode === \'samsung\'">'));
+  assert.match(all, /x-for="b in pastBatches"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="batchLine\(b\)"/);
+  assert.match(all, /@click="homeView = null" aria-label="Back to Plan"/);
+  assert.match(home, /<div class="week-more" x-show="plan">[\s\S]*?@click="planNext\(\)">New list[\s\S]*?@click="openShopping\(\)">Shopping list/);
   const list = html.slice(html.indexOf('<template x-if="mode === \'list\'">'));
   assert.match(list.slice(0, 600), /@click="closeShopping\(\)" aria-label="Back to Plan"/);
   const prep = html.slice(html.indexOf('<template x-if="mode === \'prep\'">'), html.indexOf('<template x-if="mode === \'list\'">'));
