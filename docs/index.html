@@ -3025,6 +3025,7 @@
                             <span x-text="line.text"></span>
                             <small x-show="cookTag(line)" x-text="cookTag(line)"></small>
                           </button>
+                          <span class="cook-cost" x-show="lineCost(line)" x-text="lineCost(line)"></span>
                         </div>
                         <!-- That line: as written, skipped, or what you used, right under it. -->
                         <template x-if="weighing?.edit?.i === line.i">
@@ -3037,6 +3038,7 @@
                                 <template x-for="u in weighing.edit.units" :key="u"><option :value="u" :selected="u === weighing.edit.unit" x-text="u"></option></template>
                               </select>
                             </div>
+                            <small class="plan-hint" x-show="linePrice(line)" x-text="linePrice(line)"></small>
                             <button class="btn btn-primary btn-block" @click="saveCookLine('changed')">Used this much</button>
                             <div class="cook-edit-row">
                               <button class="btn" @click="saveCookLine('as written')">As written</button>
@@ -3065,6 +3067,7 @@
                           <span x-text="`+ ${x.qty} ${x.unit} ${x.name}`"></span>
                           <small x-show="extraTag(x)" x-text="extraTag(x)"></small>
                         </button>
+                        <span class="cook-cost" x-show="extraCost(x)" x-text="extraCost(x)"></span>
                         <button class="tap" @click="removeExtra(x.id)" :aria-label="`Remove ${x.name}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                       </div>
                     </template>

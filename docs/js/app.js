@@ -6339,6 +6339,17 @@ Alpine.data('planPage', () => ({
 
   get weighCostLine() { return prices.costLine(this.weighCost, this.weighing?.portions); },
 
+  /** At the right of a line that went in: what it cost. */
+  lineCost(line) { return prices.lineText(this.weighCost?.lines.find((l) => l.i === line.i)); },
+
+  extraCost(extra) { return prices.lineText(this.weighCost?.lines.find((l) => l.id === extra.id)); },
+
+  /** Under a line being changed: the price its cost came from. */
+  linePrice(line) {
+    const costed = this.weighCost?.lines.find((l) => l.i === line.i);
+    return costed?.kind === 'priced' ? `Priced from ${prices.sourceText(costed)}` : '';
+  },
+
   async saveWeighed() {
     const w = this.weighing;
     const result = this.weighResult;

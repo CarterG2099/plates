@@ -279,3 +279,48 @@ test('the batch sheet and past batches say what the batch cost', async () => {
   const sw = await read('../docs/sw.js');
   assert.match(sw, /'\/js\/prices\.js'/, 'precached, so a batch costs out offline');
 });
+
+// ---- each ingredient's cost --------------------------------------------------------------------
+
+test('each line says what it cost and which price it came from', () => {
+  const cost = prices.batchCost(RECIPE, linesFor({ lines: [] }), [{ id: 'x', name: 'Mushrooms', qty: 8, unit: 'oz' }], LIST);
+  const at = (i) => cost.lines.find((l) => l.i === i);
+  assert.equal(prices.lineText(at(1)), prices.money(Math.round(12.55 * 6 / 5.7 * 100) / 100), 'the chicken, exact');
+  assert.equal(prices.lineText(at(6)), `~${prices.money(3 * 360 / (6 * 28.3495))}`, 'the pesto, on an estimate');
+  assert.equal(at(4).kind, 'free', 'water, still found by its line');
+  assert.equal(prices.lineText(at(4)), '', 'water shows nothing');
+  assert.equal(prices.lineText(at(8)), 'No price');
+  assert.equal(prices.lineText(cost.lines.find((l) => l.id === 'x')), '~$2.00', 'an extra keeps its id');
+  assert.equal(prices.lineText(undefined), '');
+  assert.equal(prices.sourceText(at(1)), 'Chicken Breasts, 5.7 lb · $12.55 · Dec 5');
+  assert.equal(prices.sourceText(at(6)), 'Basil Pesto, 6 oz · $3.00 · estimate');
+  assert.equal(prices.sourceText({ price: price(9, 'Garlic', null, 0.5, { seen_on: null }) }), 'Garlic · $0.50');
+  assert.equal(prices.sourceText(at(8)), '');
+});
+
+test('the batch sheet puts each line\'s cost at its right, and names the price when the line is opened', async () => {
+  Alpine.store('auth').session = { user: { email: ME } };
+  const page = Alpine.reactive(components.planPage());
+  page.recipeList = [RECIPE];
+  page.priceList = LIST;
+  page.openWeigh();
+  page.weighing.recipeId = 50;
+  page.weighing.times = 3;
+  const line = (i) => page.cookLines.find((l) => l.i === i);
+  assert.equal(page.lineCost(line(3)), '$6.42', '30 oz of spaghetti at $2.14 a 10 oz box');
+  assert.equal(page.lineCost(line(8)), 'No price');
+  assert.equal(page.lineCost(line(4)), '');
+  assert.equal(page.linePrice(line(3)), 'Priced from Bettergoods Protein & Fiber Spaghetti, 10 oz · $2.14 · Dec 5');
+  assert.equal(page.linePrice(line(8)), '', 'no price, nothing to name');
+  assert.equal(page.extraCost({ id: 'nope' }), '');
+  page.closeWeigh();
+  assert.equal(page.lineCost({ i: 3 }), '');
+  assert.equal(page.linePrice({ i: 3 }), '');
+
+  const html = await read('../docs/index.html');
+  assert.match(html, /<span class="cook-cost" x-show="lineCost\(line\)" x-text="lineCost\(line\)"><\/span>/);
+  assert.match(html, /<span class="cook-cost" x-show="extraCost\(x\)" x-text="extraCost\(x\)"><\/span>/);
+  assert.match(html, /<small class="plan-hint" x-show="linePrice\(line\)" x-text="linePrice\(line\)"><\/small>/);
+  const css = await read('../docs/css/pages.css');
+  assert.match(css, /\.cook-cost \{[^}]*flex: none[^}]*tabular-nums/);
+});

@@ -120,7 +120,9 @@ const free = (key) => /\bwater$/.test(key);
  * the way cook.batchOf does) at the amount used, and anything added.
  * Staples, skipped lines, lines left unticked while others are ticked, and
  * lines with no amount cost nothing. Returns {total, estimate, unpriced,
- * lines}: `total` in dollars over the priced lines, null when none are;
+ * lines}: `lines` each with the recipe line's `i` or the extra's `id`, its
+ * `kind` (priced, unpriced or free), and for a priced one its `price` and
+ * `cost`; `total` in dollars over the priced lines, null when none are;
  * `estimate` when any priced line used an estimated price or compared unlike
  * measures; `unpriced` the names with no price that fits.
  */
@@ -128,23 +130,23 @@ export function batchCost(recipe, lines, extras, prices, learned = []) {
   const items = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
   const ticking = (lines ?? []).some((l) => l.done);
   const out = [];
-  const price = (key, name, qty, unit) => {
-    if (free(key)) return { name, kind: 'free' };
+  const price = (at, key, name, qty, unit) => {
+    if (free(key)) return { ...at, name, kind: 'free' };
     const p = matchPrice(key, prices);
     const c = p && amountCost({ key, qty, unit }, p, learned);
-    if (!c) return { name, kind: 'unpriced', price: p ?? null };
-    return { name, kind: 'priced', price: p, cost: c.cost, estimate: c.estimate || isEstimate(p) };
+    if (!c) return { ...at, name, kind: 'unpriced', price: p ?? null };
+    return { ...at, name, kind: 'priced', price: p, cost: c.cost, estimate: c.estimate || isEstimate(p) };
   };
   for (const line of lines ?? []) {
     if (items[line.i]?.staple || line.status === 'skipped' || (ticking && !line.done)) continue;
     const [qty, unit] = line.status === 'changed' ? [line.used?.qty, line.used?.unit] : [line.qty, line.unit];
     if (qty == null) continue;
-    out.push(price(line.key, line.name, qty, unit));
+    out.push(price({ i: line.i }, line.key, line.name, qty, unit));
   }
   for (const extra of extras ?? []) {
     const key = String(extra?.name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');
     if (!key || extra.qty == null) continue;
-    out.push(price(key, extra.name, extra.qty, extra.unit));
+    out.push(price({ id: extra.id }, key, extra.name, extra.qty, extra.unit));
   }
   const priced = out.filter((l) => l.kind === 'priced');
   return {
@@ -154,6 +156,22 @@ export function batchCost(recipe, lines, extras, prices, learned = []) {
     unpriced: out.filter((l) => l.kind === 'unpriced').map((l) => l.name),
     lines: out,
   };
+}
+
+/** What one line shows at its right: "$2.93", "~$0.74" when estimated, "No price", or '' when it costs nothing. */
+export function lineText(line) {
+  if (!line || line.kind === 'free') return '';
+  if (line.kind === 'unpriced') return 'No price';
+  return `${line.estimate ? '~' : ''}${money(line.cost)}`;
+}
+
+/** Where a line's cost came from: "Great Value Basil Pesto, 6.7 oz · $2.93 · Dec 5", "· estimate" for a stand-in. */
+export function sourceText(line) {
+  const p = line?.price;
+  if (!p) return '';
+  const when = isEstimate(p) ? 'estimate'
+    : p.seen_on ? new Date(`${p.seen_on}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+  return [[p.name, p.size].filter(Boolean).join(', '), money(p.price), when].filter(Boolean).join(' · ');
 }
 
 export function money(dollars) {
