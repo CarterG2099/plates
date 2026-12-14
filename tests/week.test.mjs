@@ -366,6 +366,33 @@ test('the left sheet opens the batch, and correcting a batch keeps the count som
   assert.equal(page.weighing, null, 'a batch whose recipe is gone has nothing to open');
 });
 
+test('a recipe logged from the recipe itself since the list counts as made, by either of you', () => {
+  const foods = [
+    { id: 'chili-recipe', source: 'recipe', recipe_id: '38' },
+    { id: 'bowls-batch', source: 'batch', recipe_id: 39 },
+    { id: 'lemon-recipe', source: 'recipe', recipe_id: 40 },
+    { id: 'no-recipe', source: 'recipe', recipe_id: null },
+  ];
+  const log = [
+    { food_id: 'chili-recipe', logged_at: '2026-12-14T19:00:00+00:00', owner_email: PARTNER },
+    { food_id: 'bowls-batch', logged_at: '2026-12-14T19:00:00Z' },
+    { food_id: 'lemon-recipe', logged_at: '2026-12-13T19:00:00Z' },
+    { food_id: 'lemon-recipe', logged_at: '2026-12-14T19:00:00Z', is_planned: true },
+    { food_id: 'lemon-recipe', logged_at: '2026-12-14T19:00:00Z', deleted_at: '2026-12-14T20:00:00Z' },
+    { food_id: 'no-recipe', logged_at: '2026-12-14T19:00:00Z' },
+  ];
+  const w = week.weekOf({ plan: PLAN, items: [], runs: [], log, foods, now: NOW });
+  assert.deepEqual(w.recipes.map((r) => [r.title, r.status, r.run]),
+    [['White Chili', 'made', null], ['Burrito Bowls', 'ready', null], ['Lemon Chicken', 'ready', null]],
+    'a batch\'s food, a log from before the list, a planned or removed one, do not count');
+  const named = { ...PLAN, meals: [{ ...PLAN.meals[0], recipe_id: '38' }] };
+  assert.equal(week.weekOf({ plan: named, items: [], runs: [], log, foods, now: NOW }).made, 1, 'an id kept as text still matches');
+  assert.equal(week.weekOf({ plan: PLAN, items: [], runs: [], log, foods: undefined, now: NOW }).made, 0);
+  assert.equal(week.weekOf({ plan: PLAN, items: [], runs: [], log, foods: null, now: NOW }).made, 0);
+  assert.equal(week.weekOf({ plan: PLAN, items: [], runs: [], log: null, foods, now: NOW }).made, 0);
+  assert.equal(week.weekOf({ plan: PLAN, items: [], runs: [], log: undefined, foods, now: NOW }).made, 0);
+});
+
 test('a recipe made without weighing counts as made, and the plan keeps it', async () => {
   const w = week.weekOf({ plan: { ...PLAN, meals: [{ ...PLAN.meals[0], made_at: '2026-12-14T12:00:00Z' }, ...PLAN.meals.slice(1)] },
     items: [], runs: [], now: NOW });
@@ -479,4 +506,15 @@ test('the screen is wired: the week, the fridge, the left sheet and the small li
 
   const sw = await read('../docs/sw.js');
   assert.match(sw, /'\/js\/week\.js',/);
+});
+
+test('on screen, the chili logged from its recipe after the list says Made, not weighed', async () => {
+  const page = planPage();
+  await newPlan();
+  assert.equal(page.week.recipes[0].status, 'buy');
+  await local.save('foods', { id: 'f-chili-recipe', name: 'Week Chili', source: 'recipe', recipe_id: 138, brand: 'Recipe' }, ME);
+  await local.save('food_log', { food_id: 'f-chili-recipe', quantity: 1, unit: 'serving', logged_at: new Date(clock + 60_000).toISOString() }, ME);
+  await Alpine.store('data').refreshCore();
+  assert.equal(page.week.recipes[0].status, 'made');
+  assert.equal(page.weekLine(page.week.recipes[0]), '9 portions · not weighed');
 });

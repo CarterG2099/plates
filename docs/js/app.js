@@ -5821,7 +5821,9 @@ Alpine.data('planPage', () => ({
   count(n, singular, plural) { return stats.count(n, singular, plural); },
 
   get week() {
-    return week.weekOf({ plan: this.plan, items: snapshot().shoppingItems, runs: snapshot().cookRuns, cooking: this.cooking });
+    const data = snapshot();
+    return week.weekOf({ plan: this.plan, items: data.shoppingItems, runs: data.cookRuns, cooking: this.cooking,
+      log: data.log, foods: data.foods });
   },
 
   /** The four steps across the top, each done, now or to come. */

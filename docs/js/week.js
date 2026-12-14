@@ -35,18 +35,19 @@ function madeSince(recipeId, runs, since) {
  * anything on the list is still to buy, 'weigh' when a cook under way has
  * every line in, else 'cook'. Each recipe is {recipe_id, title, portions,
  * status, toBuy, run}: status 'made' (run is the batch, or null when it was
- * made without weighing), 'cooking' (run is the cook), 'buy' (toBuy items on
+ * made without weighing: marked so, or logged from the recipe itself since), 'cooking' (run is the cook), 'buy' (toBuy items on
  * the list name it) or 'ready'.
  */
-export function weekOf({ plan, items, runs, cooking = [], now = Date.now() }) {
+export function weekOf({ plan, items, runs, cooking = [], log = [], foods = [], now = Date.now() }) {
   if (!plan) return { stage: 'list', recipes: [], toBuy: 0, bought: 0, total: 0, made: 0 };
   const list = (items ?? []).filter((i) => !i.deleted_at && i.plan_id === plan.id);
   const toBuy = list.filter((i) => !i.have);
+  const eaten = eatenFromRecipe(log ?? [], foods ?? [], plan.accepted_at);
   const recipes = (plan.meals ?? []).map((meal) => {
     const base = { recipe_id: meal.recipe_id, title: meal.title, portions: meal.portions, toBuy: 0, run: null };
     const made = madeSince(meal.recipe_id, runs, plan.accepted_at);
     if (made) return { ...base, status: 'made', run: made };
-    if (meal.made_at) return { ...base, status: 'made' };
+    if (meal.made_at || eaten.has(Number(meal.recipe_id))) return { ...base, status: 'made' };
     const open = openRunFor(meal.recipe_id, runs, now);
     if (open) return { ...base, status: 'cooking', run: open };
     const need = toBuy.filter((i) => (i.recipes ?? []).includes(meal.title)).length;
@@ -58,6 +59,21 @@ export function weekOf({ plan, items, runs, cooking = [], now = Date.now() }) {
   else if (toBuy.length) stage = 'shop';
   else if (cooking.some((c) => c.total > 0 && c.done === c.total)) stage = 'weigh';
   return { stage, recipes, toBuy: toBuy.length, bought: list.length - toBuy.length, total: list.length, made: madeCount };
+}
+
+/**
+ * Recipes someone ate from the recipe itself since `since`: logged as the
+ * recipe's food, not a weighed batch's, so it was made without weighing it.
+ */
+function eatenFromRecipe(log, foods, since) {
+  const recipeOf = new Map(foods.filter((f) => f.source === 'recipe')
+    .map((f) => [f.id, Number(f.recipe_id)]));
+  const ids = new Set();
+  for (const e of log) {
+    if (e.deleted_at || e.is_planned || Date.parse(e.logged_at) < Date.parse(since)) continue;
+    if (recipeOf.has(e.food_id)) ids.add(recipeOf.get(e.food_id));
+  }
+  return ids;
 }
 
 /**
