@@ -416,6 +416,26 @@ Alpine.magic('wheel', () => (el, { base, value, set }) => {
  * it already knew. The cache paints immediately; the real check runs behind it
  * and corrects if access was revoked.
  */
+// The rest clock, kept on the phone: Train is rebuilt on every visit and the
+// app can be closed mid-rest, and either used to lose it. {session, endsAt}.
+const REST_KEY = 'plates:rest';
+/** The buzz a rest left running when Train closed, so coming back doesn't buzz twice. */
+let restBuzz = null;
+
+function readRest(sessionId) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REST_KEY) || 'null');
+    return saved && saved.session === sessionId && saved.endsAt > Date.now() ? saved.endsAt : null;
+  } catch { return null; }
+}
+
+function writeRest(sessionId, endsAt) {
+  try {
+    if (endsAt) localStorage.setItem(REST_KEY, JSON.stringify({ session: sessionId, endsAt }));
+    else localStorage.removeItem(REST_KEY);
+  } catch { /* private mode: lasts while Train is open */ }
+}
+
 // A finished estimate waiting to be reviewed — see the ui store. Per device,
 // and per account so a shared phone does not hand one person another's lunch.
 const READY_ESTIMATE_KEY = 'plates:ready-estimate';
@@ -4012,6 +4032,15 @@ Alpine.data('trainPage', () => ({
   timerWatch: null, // what watches it, stopped when Train closes
 
   init() {
+    // A rest still running when Train last closed, or the app did, carries on.
+    clearTimeout(restBuzz);
+    restBuzz = null;
+    const resting = this.session ? readRest(this.session.id) : null;
+    if (resting) {
+      this.restEndsAt = resting;
+      this.restLeft = Math.ceil((resting - Date.now()) / 1000);
+    }
+
     // The drawn figure keys off primary_muscle, and exercises imported from Hevy
     // arrive without it. Filled in quietly in the background, at most weekly.
     this.$nextTick(async () => {
@@ -4049,7 +4078,7 @@ Alpine.data('trainPage', () => ({
     // A rest still running buzzes when it's up, even from another tab, as it
     // did while the ticker was left behind.
     const left = this.restEndsAt ? this.restEndsAt - Date.now() : 0;
-    if (left > 0) setTimeout(() => { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }, left);
+    if (left > 0) restBuzz = setTimeout(() => { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }, left);
   },
 
   get email() { return Alpine.store('auth').email; },
@@ -5099,11 +5128,13 @@ Alpine.data('trainPage', () => ({
   startRest(seconds) {
     this.restEndsAt = Date.now() + seconds * 1000;
     this.restLeft = seconds;
+    writeRest(this.session?.id, this.restEndsAt);
   },
 
   endRest(rang = false) {
     this.restEndsAt = null;
     this.restLeft = 0;
+    writeRest(null, null);
     if (rang && navigator.vibrate) navigator.vibrate([120, 60, 120]);
   },
 
@@ -5111,6 +5142,7 @@ Alpine.data('trainPage', () => ({
     if (!this.restEndsAt) return this.startRest(Math.max(0, seconds));
     this.restEndsAt += seconds * 1000;
     this.restLeft = Math.ceil((this.restEndsAt - Date.now()) / 1000);
+    writeRest(this.session?.id, this.restEndsAt);
   },
 
   get restClock() { return workout.formatClock(this.restLeft); },
