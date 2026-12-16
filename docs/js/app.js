@@ -991,6 +991,8 @@ Alpine.store('data', {
 
 // ---- ui --------------------------------------------------------------------
 
+const AWAY_MS = 5 * 60 * 1000;
+
 Alpine.store('ui', {
   view: 'today',
   // The day being viewed and written to. Logging is always "to this date", which
@@ -1000,7 +1002,12 @@ Alpine.store('ui', {
   toast: '',
   _toastTimer: null,
 
-  go(view) { this.view = view; },
+  // Opening Today always starts on today: the day picked to fix yesterday's
+  // log is not where the next thing eaten belongs.
+  go(view) {
+    if (view === 'today') this.goToday();
+    this.view = view;
+  },
 
   /**
    * The share menu opened the app with a Walmart product: it goes in the
@@ -1078,6 +1085,17 @@ Alpine.store('ui', {
   /** The read mark, so the icon's dot is right before Stats has ever opened. */
   init() {
     messages.readAt().then((stamp) => { this.messagesReadAt = stamp; }).catch(() => {});
+    document.addEventListener('visibilitychange', () => this.onVisibility(document.visibilityState));
+  },
+
+  // A phone keeps the app alive in the background for days, so the day set at
+  // load goes stale overnight and the morning's food lands on yesterday. Back
+  // after a while, the app is on today again; a quick look at another app keeps
+  // the day picked.
+  hiddenAt: null,
+  onVisibility(state, now = Date.now()) {
+    if (state === 'hidden') { this.hiddenAt = now; return; }
+    if (this.hiddenAt != null && now - this.hiddenAt >= AWAY_MS) this.goToday();
   },
 
   openMessages() {
