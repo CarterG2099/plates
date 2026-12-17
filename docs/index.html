@@ -537,10 +537,10 @@
                 <div class="rows">
                   <template x-for="(item, i) in editMealItems" :key="i">
                     <div class="row">
-                      <div class="row-text">
+                      <button class="row-text" @click="$store.ingredient.open(item)">
                         <b x-text="item.name"></b>
                         <small x-text="`${amountLabel(item.quantity, item.unit)} · ${Math.round(item.calories ?? 0)} kcal`"></small>
-                      </div>
+                      </button>
                       <button class="tap" @click="stepMealItem(i, -1)" :aria-label="`Less ${item.name}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                       <button class="tap" @click="stepMealItem(i, 1)" :aria-label="`More ${item.name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                       <button class="tap" @click="removeMealItem(i)" :aria-label="`Take ${item.name} out of this one`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -970,10 +970,10 @@
               <div class="rows">
                 <template x-for="(item, i) in mealSheetItems" :key="i">
                   <div class="row">
-                    <div class="row-text">
+                    <button class="row-text" @click="$store.ingredient.open(item)">
                       <b x-text="item.name"></b>
                       <small x-text="`${amountLabel(item.quantity, item.unit)} · ${Math.round(item.calories ?? 0)} kcal`"></small>
-                    </div>
+                    </button>
                     <button class="tap" @click="stepMealSheetItem(i, -1)" :aria-label="`Less ${item.name}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                     <button class="tap" @click="stepMealSheetItem(i, 1)" :aria-label="`More ${item.name}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                     <button class="tap" @click="removeMealSheetItem(i)" :aria-label="`Leave ${item.name} out this time`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -5083,6 +5083,59 @@
             <button class="btn btn-primary btn-block" :disabled="!$store.ui.nudgeText.trim() || $store.ui.nudgeBusy"
                     @click="$store.ui.sendNudge('nudge', $store.ui.nudgeText)">Send nudge</button>
             <p class="setting-meta">One nudge an hour, so it stays a nudge.</p>
+          </div>
+        </div>
+      </template>
+      <!-- One food of a meal on its own label, at its amount in the meal. Over
+           the meal's sheet, from Today's edit sheet and the log screen's. -->
+      <template x-if="$store.ingredient.item">
+        <div class="sheet-backdrop is-nested" @click.self="$store.ingredient.close()">
+          <div class="sheet" x-init="$swipe($el, () => { $store.ingredient.close() })">
+            <div class="grabber"></div>
+            <div class="sheet-head">
+              <h2 x-text="$store.ingredient.item.name"></h2>
+              <button class="tap" @click="$store.ingredient.close()" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+            </div>
+
+            <div class="nutrition">
+              <div class="nf-title">Nutrition Facts</div>
+              <div class="nf-serving">
+                <span>Serving size</span><span x-text="$store.ingredient.amount"></span>
+              </div>
+
+              <div class="nf-calories">
+                <span>Calories</span><b x-text="$store.ingredient.label.calories ?? '—'"></b>
+              </div>
+
+              <div class="nf-dv">% Daily Value*</div>
+
+              <template x-for="r in $store.ingredient.label.printedRows" :key="r.key">
+                <div class="nf-row" :class="[`nf-in-${r.indent}`, r.bold && 'is-major']">
+                  <span class="nf-name">
+                    <span x-text="r.name"></span>
+                    <span class="nf-amount" x-text="r.amount ?? '—'"></span>
+                  </span>
+                  <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
+                </div>
+              </template>
+
+              <div class="nf-rule" x-show="$store.ingredient.label.printedMicros.length"></div>
+
+              <template x-for="r in $store.ingredient.label.printedMicros" :key="r.key">
+                <div class="nf-row">
+                  <span class="nf-name">
+                    <span x-text="r.name"></span>
+                    <span class="nf-amount" x-text="r.amount ?? '—'"></span>
+                  </span>
+                  <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
+                </div>
+              </template>
+
+              <p class="nf-note">
+                * Percent Daily Values are based on a 2,000 calorie diet. Only
+                the figures the source published are listed.
+              </p>
+            </div>
           </div>
         </div>
       </template>

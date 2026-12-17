@@ -5743,6 +5743,19 @@ const tracksPointer = (event) =>
 const askedMeasures = new Set();
 
 /**
+ * One food of a meal on its own label, at the amount it has in the meal. Opened
+ * from Today's edit sheet and the log screen's meal sheet, so it's a store
+ * rather than either page's.
+ */
+Alpine.store('ingredient', {
+  item: null,
+  open(item) { this.item = item; },
+  close() { this.item = null; },
+  get label() { return food.nutritionLabel(this.item ?? {}); },
+  get amount() { return this.item ? food.amountLabel(this.item.quantity, this.item.unit) : ''; },
+});
+
+/**
  * The household's pots: each with its empty weight and a photo, so the two of
  * you can tell them apart. Opened from Plan (under Weigh a cooked batch) and
  * from Profile, so it's a store rather than either page's.

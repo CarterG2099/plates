@@ -407,3 +407,52 @@ test('the meal builder keeps Save meal on screen, pinned to the bottom of the sh
   assert.match(sheet, /overflow-y: auto;/);
   assert.match(sheet, /padding: var\(--space-4\) var\(--space-4\) calc\(var\(--space-6\) \+ var\(--inset-bottom\)\);/, 'the padding the footer stands in for');
 });
+
+// ---- one food of a meal on its own label -------------------------------------------
+
+test('tapping a food in a logged meal shows its own label, at its amount in the meal', async () => {
+  const { today } = await editLoggedMeal(2);
+  const label = Alpine.store('ingredient');
+  today.stepMealItem(1, 1);                          // milk 2 → 2.5, for this entry
+  label.open(today.editMealItems[1]);
+  assert.equal(label.item.name, 'Milk');
+  assert.equal(label.amount, food.amountLabel(2.5, 'serving'));
+  assert.equal(label.label.calories, 250, '2.5 servings of milk, not one, and not the whole meal');
+  assert.deepEqual(label.label, food.nutritionLabel(today.editMealItems[1]), 'the same label a food shows, from its share');
+  label.close();
+  assert.equal(label.item, null);
+  assert.equal(label.amount, '');
+  assert.equal(label.label.hasAny, food.nutritionLabel({}).hasAny, 'closed, an empty label rather than a throw');
+});
+
+test('tapping a food on the log screen\'s meal sheet shows its label at the portion chosen', async () => {
+  const meal = await oatsMeal();
+  const p = await page();
+  p.openMealSheet(meal);
+  p.mealSheet.amount = 1.5;
+  const label = Alpine.store('ingredient');
+  label.open(p.mealSheetItems[0]);
+  assert.equal(label.item.name, 'Oats');
+  assert.equal(label.amount, food.amountLabel(1.5, 'serving'));
+  assert.equal(label.label.calories, 225);
+  assert.equal(label.label.hasAny, true);
+  label.close();
+});
+
+test('each food in both meal sheets opens its label; the label sheet sits over them', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const open = /<button class="row-text" @click="\$store\.ingredient\.open\(item\)">\s*<b x-text="item\.name"><\/b>/;
+  const edit = html.slice(html.indexOf('<template x-if="editIsMeal">'), html.indexOf('x-data="logPage"'));
+  assert.match(edit.slice(0, edit.indexOf('stepMealItem(i, -1)')), open, 'Today\'s edit sheet');
+  const log = html.slice(html.indexOf('<template x-if="mealSheet">'));
+  assert.match(log.slice(0, log.indexOf('stepMealSheetItem(i, -1)')), open, 'the log screen\'s meal sheet');
+
+  const sheet = html.slice(html.indexOf('<template x-if="$store.ingredient.item">'));
+  assert.ok(html.includes('<template x-if="$store.ingredient.item">'));
+  assert.match(sheet, /^<template x-if="\$store\.ingredient\.item">\s*<div class="sheet-backdrop is-nested" @click\.self="\$store\.ingredient\.close\(\)">/, 'over the sheet it opened from');
+  assert.match(sheet, /<h2 x-text="\$store\.ingredient\.item\.name"><\/h2>/);
+  assert.match(sheet, /x-text="\$store\.ingredient\.amount"[\s\S]*?\$store\.ingredient\.label\.calories[\s\S]*?x-for="r in \$store\.ingredient\.label\.printedRows"[\s\S]*?x-for="r in \$store\.ingredient\.label\.printedMicros"/);
+  // Outside both pages, so either can open it, and after them, so it draws on top.
+  assert.ok(html.indexOf('<template x-if="$store.ingredient.item">') > html.indexOf('<template x-if="mealSheet">'));
+  assert.ok(html.indexOf('<template x-if="$store.ingredient.item">') > html.indexOf('x-data="trainPage"'));
+});
