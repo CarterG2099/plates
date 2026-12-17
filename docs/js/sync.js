@@ -186,6 +186,15 @@ async function push() {
 const LOOKBACK_MS = 10_000;
 
 /**
+ * Where each table's pull got to. Named apart from the `cursor:` keys of the
+ * updated_at days: those places were set by phone clocks, and a phone that had
+ * skipped a row kept skipping it after the switch to synced_at, which is how a
+ * saved meal's casein never reached the phone logging it. The new name starts
+ * every phone over once, from nothing, and fetches what it missed.
+ */
+const cursorKeyOf = (table) => `pulled:${table}`;
+
+/**
  * Fetch everything changed since the last cursor for a table.
  *
  * By synced_at, the time the server took the row, not updated_at, which each
@@ -196,7 +205,7 @@ const LOOKBACK_MS = 10_000;
  * down twice now and then, which is harmless: the local write is a put.
  */
 async function pullTable(table) {
-  const cursorKey = `cursor:${table}`;
+  const cursorKey = cursorKeyOf(table);
   const cursor = await local.getMeta(cursorKey, '1970-01-01T00:00:00.000Z');
   const since = new Date(Math.max(0, Date.parse(cursor) - LOOKBACK_MS)).toISOString();
 
@@ -333,7 +342,7 @@ export function stop() {
 
 /** Forget cursors so the next sync refetches everything. Used after sign-in. */
 export async function resetCursors() {
-  for (const table of PULL_ORDER) await local.setMeta(`cursor:${table}`, '1970-01-01T00:00:00.000Z');
+  for (const table of PULL_ORDER) await local.setMeta(cursorKeyOf(table), '1970-01-01T00:00:00.000Z');
 }
 
 // Keep the session fresh; a stale JWT would fail every push.

@@ -238,6 +238,30 @@ test('a row that lands a moment behind the cursor is still fetched', async () =>
 // ---- stopping, for signing out -----------------------------------------------
 // Last in this file: once stopped, this module's sync stays stopped.
 
+test('a phone that skipped a row before the switch to synced_at fetches it now', async () => {
+  await local.wipe();
+  server.tables.clear();
+  // Its place from the updated_at days, past a food it never got: the casein
+  // in a saved meal, which the meal kept leaving out.
+  await local.setMeta('cursor:foods', '2026-12-10T00:00:00.000Z');
+  rows('foods').set('casein', { id: 'casein', owner_email: ME, name: 'Micellar Casein', updated_at: '2026-12-06T02:15:51.891Z' });
+  await syncOnce();
+  assert.ok(await local.get('foods', 'casein'));
+  assert.equal(await local.getMeta('pulled:foods'), '2026-12-06T02:15:51.891Z', 'and keeps its place from there');
+});
+
+test('signing in again starts every table over', async () => {
+  await local.wipe();
+  server.tables.clear();
+  rows('foods').set('f1', { id: 'f1', owner_email: ME, name: 'Oats', updated_at: '2026-12-06T00:00:00.000Z' });
+  await syncOnce();
+  await local.wipe();
+  await local.setMeta('pulled:foods', '2026-12-20T00:00:00.000Z');
+  await sync.resetCursors();
+  await syncOnce();
+  assert.ok(await local.get('foods', 'f1'));
+});
+
 test('stop waits for a pull already going, and nothing is pulled after it', async () => {
   await local.wipe();
   server.tables.clear();
