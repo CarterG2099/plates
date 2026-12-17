@@ -1084,6 +1084,16 @@ button.nf-tap:active { background: var(--color-hover); }
   color: var(--color-text-muted);
   padding-top: 2px;
 }
+.rep-range.is-unset { color: var(--color-primary); }
+
+/* A card's name, its rep range and its history lines, stacked: the name and the
+   history are two buttons with the range's own between them. */
+.card-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
 
 /* Time to go up: the same small type as the stall nudge, in the accent. */
 .add-weight {

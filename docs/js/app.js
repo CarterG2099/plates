@@ -4048,6 +4048,7 @@ Alpine.data('trainPage', () => ({
   ticker: null,     // that interval, stopped when Train closes
   timerOff: false,  // the timer bar has scrolled out of view
   timerWatch: null, // what watches it, stopped when Train closes
+  rangeEditing: null, // the card whose rep range boxes are open, by its key
 
   init() {
     // A rest still running when Train last closed, or the app did, carries on.
@@ -4117,17 +4118,34 @@ Alpine.data('trainPage', () => ({
   get groups() {
     // The rep range each card is aiming for, from the routine it was started from.
     // An empty workout has no routine_id, and so no routine rows to match.
-    const ranges = new Map(workout.routineExercises(this.data.routineExercises, this.session?.routine_id ?? null)
-      .map((item) => [item.exercise_id ?? item.notes, workout.repRange(item.target_reps)]));
-    return workout.markSupersets(workout.groupByExercise(this.sets)).map((group) => ({
-      ...group,
-      previous: this.data.prior.get(group.exerciseId ?? group.name)?.previous ?? [],
-      range: ranges.get(group.exerciseId ?? group.name) ?? null,
-    }));
+    // The row is kept too, so the card can change the range in place.
+    const items = new Map(workout.routineExercises(this.data.routineExercises, this.session?.routine_id ?? null)
+      .map((item) => [item.exercise_id ?? item.notes, item]));
+    return workout.markSupersets(workout.groupByExercise(this.sets)).map((group) => {
+      const item = items.get(group.exerciseId ?? group.name) ?? null;
+      return {
+        ...group,
+        previous: this.data.prior.get(group.exerciseId ?? group.name)?.previous ?? [],
+        item,
+        range: workout.repRange(item?.target_reps),
+      };
+    });
   },
 
   /** "6–10 reps" under the exercise's name, when its routine sets one. */
   rangeLine(group) { return workout.rangeLabel(group.range); },
+
+  /**
+   * Whether the card can set its range: only an exercise in the routine the
+   * workout came from, as that is where the range is kept, and not cardio.
+   */
+  canSetRange(group) { return Boolean(group.item) && !this.isCardioGroup(group); },
+
+  /** The range, or the way to set one, as the tap under the name. */
+  rangeTap(group) { return this.rangeLine(group) || 'Set rep range'; },
+
+  openRange(group) { this.rangeEditing = group.key; },
+  closeRange() { this.rangeEditing = null; },
 
   /**
    * "Add weight · 11 reps last time" once last time's first set reached the

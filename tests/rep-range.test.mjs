@@ -144,6 +144,38 @@ test('no range, no line: a single-number target, or a workout not started from a
   assert.equal(train.addWeightLine(card(train, 'Chest Press')), null);
 });
 
+// ---- setting it from the card --------------------------------------------------------
+
+test('a card sets its range in place, saved to the routine it came from', async () => {
+  const { train, routine } = await upperB({ ranges: { 'Chest Press': '11', Fly: '10-15' } });
+  const press = () => card(train, 'Chest Press');
+  assert.equal(train.canSetRange(press()), true);
+  assert.equal(train.rangeTap(press()), 'Set rep range', 'none yet: the way to set one');
+  assert.equal(train.rangeTap(card(train, 'Fly')), '10–15 reps');
+
+  train.openRange(press());
+  assert.equal(train.rangeEditing, press().key);
+  await train.setRange(press().item, '6', '10');
+  const saved = workout.routineExercises(await local.all('routine_exercises'), routine.id)
+    .find((i) => i.notes === 'Chest Press');
+  assert.equal(saved.target_reps, '6-10', 'kept on the routine, for next time');
+  assert.equal(train.rangeTap(press()), '6–10 reps');
+  assert.equal(train.addWeightLine(press()), 'Add weight · 11 reps last time', 'and the cue follows at once');
+  train.closeRange();
+  assert.equal(train.rangeEditing, null);
+});
+
+test('no way to set a range without a routine to keep it on, or for cardio', async () => {
+  let { train } = await upperB({ fromRoutine: false });
+  assert.equal(card(train, 'Chest Press').item, null);
+  assert.equal(train.canSetRange(card(train, 'Chest Press')), false);
+
+  ({ train } = await upperB({ ranges: { 'Chest Press': '6-10', Running: null } }));
+  const run = { ...card(train, 'Chest Press'), name: 'Running', exerciseId: null };
+  assert.equal(train.isCardioGroup(run), true);
+  assert.equal(train.canSetRange(run), false);
+});
+
 // ---- the routine editor ----------------------------------------------------------
 
 test('the routine editor saves a range once both ends are in, and clears it', async () => {
@@ -182,8 +214,23 @@ test('the routine editor saves a range once both ends are in, and clears it', as
 test('the card, the routine view and the editor are wired to the range', async () => {
   const html = await read('../docs/index.html');
   const cardHtml = html.slice(html.indexOf('<template x-for="group in groups"'), html.indexOf('<div class="setgrid">'));
-  assert.match(cardHtml, /<div class="rep-range" x-show="group\.range" x-cloak x-text="rangeLine\(group\)"><\/div>/);
+  assert.match(cardHtml, /<template x-if="canSetRange\(group\)">[\s\S]*?<button class="rep-range"[^>]*@click="openRange\(group\)" x-text="rangeTap\(group\)"><\/button>/);
   assert.match(cardHtml, /<div class="add-weight" x-show="addWeightLine\(group\)" x-cloak\s*x-text="addWeightLine\(group\)"><\/div>/);
+  // The card's two boxes save to the routine row, as the editor's do, and
+  // aren't inside a button: a box in a button can't be typed in.
+  const cardBoxes = cardHtml.match(/<input class="range-num"[^>]*>/g) ?? [];
+  assert.equal(cardBoxes.length, 2);
+  assert.match(cardBoxes[0], /:value="group\.range\?\.low \?\? ''"/);
+  assert.match(cardBoxes[1], /:value="group\.range\?\.high \?\? ''"/);
+  for (const box of cardBoxes) assert.match(box, /@change="setRangeFrom\(group\.item, \$el\)"/);
+  const name = cardHtml.slice(cardHtml.indexOf('<div class="card-name">'));
+  let inButton = 0;
+  for (const [tag] of name.matchAll(/<\/?(button|input)\b/g)) {
+    if (tag === '<button') inButton++;
+    else if (tag === '</button') inButton--;
+    else assert.equal(inButton, 0, 'a box inside a button');
+  }
+  assert.match(name, /<button class="chip" @click="closeRange\(\)">Done<\/button>/);
   assert.match(html, /<b x-text="row\.name"><\/b>\s*<small x-text="routineRowLine\(row\)"><\/small>/);
 
   const editor = html.slice(html.indexOf('<template x-if="builder.mode === \'edit\'">'), html.indexOf('No exercises yet.'));

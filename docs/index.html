@@ -2060,6 +2060,7 @@
                                     () => [...$refs.cardstack.querySelectorAll('[data-card]')],
                                     (to, key) => reorderTo(key, to))">⠿</span>
                     <span class="thumb" x-html="muscleMap(group.exerciseId, group.name)"></span>
+                    <div class="card-name">
                     <button style="min-width:0; text-align:left"
                             @click="openExercise(group.exerciseId, group.name)">
                       <b x-text="group.name"></b>
@@ -2067,9 +2068,35 @@
                            name opens the sheet the note is edited on. -->
                       <div class="ex-note" x-show="exerciseNote(group)" x-cloak
                            x-text="exerciseNote(group)"></div>
-                      <!-- The routine's rep range, and when last time's first
-                           set reached its top, the cue to go up. -->
-                      <div class="rep-range" x-show="group.range" x-cloak x-text="rangeLine(group)"></div>
+                    </button>
+                    <!-- The routine's rep range, tapped open into the editor's
+                         two boxes; it saves to the routine. Its own buttons,
+                         between the name's two halves: a box can't sit inside
+                         a button. -->
+                    <template x-if="canSetRange(group)">
+                      <div>
+                        <button class="rep-range" :class="!group.range && 'is-unset'"
+                                x-show="rangeEditing !== group.key"
+                                @click="openRange(group)" x-text="rangeTap(group)"></button>
+                        <span class="range-edit" x-show="rangeEditing === group.key" x-cloak>
+                          <input class="range-num" type="number" inputmode="numeric" min="1"
+                                 :value="group.range?.low ?? ''" placeholder="8"
+                                 @change="setRangeFrom(group.item, $el)"
+                                 :aria-label="`Fewest reps for ${group.name}`">
+                          <span aria-hidden="true">–</span>
+                          <input class="range-num" type="number" inputmode="numeric" min="1"
+                                 :value="group.range?.high ?? ''" placeholder="12"
+                                 @change="setRangeFrom(group.item, $el)"
+                                 :aria-label="`Most reps for ${group.name}`">
+                          <span>reps</span>
+                          <button class="chip" @click="closeRange()">Done</button>
+                        </span>
+                      </div>
+                    </template>
+                    <button style="min-width:0; text-align:left"
+                            @click="openExercise(group.exerciseId, group.name)">
+                      <!-- When last time's first set reached the range's top,
+                           the cue to go up. -->
                       <div class="prev" x-show="previous(group)">
                         Last: <span x-text="previous(group)"></span> · tap for history
                       </div>
@@ -2083,6 +2110,7 @@
                       <div class="stall-broken" x-show="brokenLine(group)" x-cloak
                            x-text="brokenLine(group)"></div>
                     </button>
+                    </div>
                   </div>
                   <button class="chip" @click="openExMenu(group)"
                           :aria-label="`Options for ${group.name}`"><svg class="icon icon-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></button>
