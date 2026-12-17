@@ -13,7 +13,9 @@ export const INSTRUCTIONS = [
   "Plates is a food, body-weight and workout tracker shared by a small household.",
   "Dates are days in Denver time (YYYY-MM-DD). Weights are in pounds; cardio in miles and minutes.",
   "Reading covers the signed-in person and anyone who shares with them; logging is always the signed-in person's own.",
-  "To log a saved food, find it with search_foods and pass its id to log_food. Say what was logged. Use update_food_entry to change an entry, and remove_food_entry to undo a mistake.",
+  "To log a food, look for it the way the app does: search_foods for the person's saved foods first, then look_up_food in the food databases, and log what fits with log_food or log_found_food.",
+  "When more than one result could be what they ate and they didn't say which, show the closest few and ask. Use log_quick_food only when nothing fits or they give the numbers themselves.",
+  "Say what was logged. Use update_food_entry to change an entry, and remove_food_entry to undo a mistake.",
 ].join(" ");
 
 // deno-lint-ignore no-explicit-any

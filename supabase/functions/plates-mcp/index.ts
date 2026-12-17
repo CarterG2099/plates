@@ -30,7 +30,19 @@ Deno.serve((req) =>
       // Members can read the members list and no one else can, so finding
       // yourself in it is the membership check.
       const { data: me } = await db.from("members").select("email").eq("email", email).maybeSingle();
-      return { db, me: email, member: Boolean(me) };
+      // The app's own food search, asked as this member, so its member check
+      // and its keys stay where they are.
+      const lookup = async (body: Record<string, unknown>) => {
+        const res = await fetch(`${BASE}/functions/v1/lookup-usda`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, apikey: KEY, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const answer = await res.json().catch(() => null);
+        if (!answer) throw new Error(`food lookup ${res.status}`);
+        return answer;
+      };
+      return { db, me: email, member: Boolean(me), lookup };
     },
   })
 );

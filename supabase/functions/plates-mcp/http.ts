@@ -62,6 +62,6 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "That wasn't JSON." } }, 400);
   }
 
-  const reply = await answerBody(body, { db: ctx.db, me: ctx.me, now: ctx.now });
+  const reply = await answerBody(body, { db: ctx.db, me: ctx.me, now: ctx.now, lookup: ctx.lookup });
   return reply == null ? new Response(null, { status: 202, headers: CORS }) : json(reply);
 }

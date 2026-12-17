@@ -8,6 +8,11 @@
 // Kept apart from index.ts so tests import the same source Deno runs (see
 // tests/plates-mcp.test.mjs), the way notify-reminders keeps due.ts.
 
+// The app's own reading of Open Food Facts products, so a food found here is
+// saved exactly as one found in the app. Deployed with the function, at the
+// same path from the repo's root.
+import { draftsFromProducts } from "../../../docs/js/lookup.js";
+
 /** Where "today" and a day's edges are. Not a member preference yet — one household. */
 export const ZONE = "America/Denver";
 
@@ -23,6 +28,8 @@ export interface Ctx {
   db: Db;
   me: string;
   now?: Date;
+  /** The app's food search (the lookup-usda function), asked as the same person. */
+  lookup?: (body: Row) => Promise<Row>;
 }
 
 // ---- dates, in Denver -----------------------------------------------------------
@@ -416,7 +423,7 @@ export const TOOLS: Tool[] = [
   {
     name: "search_foods",
     title: "Find a food",
-    description: "Search the foods saved in Plates by name or brand. Your own come first, the ones you log most at the top. Each has its serving and per-serving nutrition, and the id log_food needs.",
+    description: "Search the foods saved in Plates by name or brand. Your own come first, the ones you log most at the top. Each has its serving and per-serving nutrition, and the id log_food needs. Try this first; for a food nobody has saved, use look_up_food.",
     inputSchema: {
       type: "object",
       properties: {
@@ -481,36 +488,108 @@ export const TOOLS: Tool[] = [
     },
     annotations: write,
     async run(args, ctx) {
-      const now = ctx.now ?? new Date();
-      const target = day(args.date, dayOf(now));
       const { data: food, error } = await ctx.db.from("foods").select("*").eq("id", String(args.food_id ?? "")).is("deleted_at", null).maybeSingle();
       if (error) throw new Error(error.message);
       if (!food) throw new Refusal("No food with that id. Find one with search_foods.");
-      const quantity = amountOf(food, args);
-      const row = {
-        id: crypto.randomUUID(),
-        owner_email: ctx.me.toLowerCase(),
-        logged_at: loggedAt(target, now, args.time),
-        is_planned: args.planned === true,
-        meal_slot: null,
-        food_id: food.id,
-        recipe_id: food.recipe_id ?? null,
-        description: food.brand ? `${food.name} · ${food.brand}` : food.name,
-        quantity,
-        unit: food.serving_unit ?? "g",
-        ...scaleMacros(food, quantity),
-        updated_at: now.toISOString(),
+      return saveEntry(entryOf(food, args, ctx), ctx);
+    },
+  },
+
+  {
+    name: "look_up_food",
+    title: "Look up a food",
+    description: "Search the food databases the Plates app searches (USDA, FatSecret and Open Food Facts), by name or by barcode, for a food that isn't saved in Plates. Try search_foods first: a food the person has saved is the one they eat. Each result has its serving and per-serving nutrition. If more than one result could be what they ate (other brands, flavours or sizes) and they didn't say which, show them the closest few and ask which before logging; if one plainly is what they named, use it. Log the chosen one with log_found_food, passing its found object exactly as given.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "The food, with its brand if known, e.g. \"goodles mac and cheese\"." },
+        barcode: { type: "string", description: "The UPC or EAN off the package, instead of query." },
+        limit: { type: "number", description: "How many; 8 if left out, 20 at most." },
+      },
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+    async run(args, ctx) {
+      if (!ctx.lookup) throw new Error("food lookup isn't available here");
+      const query = String(args.query ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+      const barcode = String(args.barcode ?? "").replace(/\D/g, "");
+      if (!query && !barcode) throw new Refusal("Look up what? Give a name or a barcode.");
+      const limit = Math.min(20, Math.max(1, Number(args.limit) || 8));
+      const data = await ctx.lookup(barcode ? { barcode } : { query });
+      // The app's order on a collision: USDA's labels are the manufacturer's
+      // own, FatSecret's its staff's copy, Open Food Facts whoever scanned it.
+      const kept: Row[] = [];
+      for (const r of [...(data.results ?? []), ...(data.fatsecret ?? []), ...draftsFromProducts(data.off ?? [])]) {
+        if (!r?.draft?.name || r.draft.calories == null) continue;
+        if (kept.some((k) => sameFood(k.draft, r.draft))) continue;
+        kept.push(r);
+      }
+      if (!kept.length) {
+        return {
+          results: [],
+          note: data.error
+            ? `The food databases didn't answer (${data.error}). Try again, or ask for the label's numbers and use log_quick_food.`
+            : "Nothing found. Try other words, or ask for the label's numbers and use log_quick_food.",
+        };
+      }
+      return {
+        results: kept.slice(0, limit).map((r) => {
+          const found = foundOf(r.draft);
+          return {
+            food: found.brand ? `${found.name} · ${found.brand}` : found.name,
+            source: r.dataType ?? r.source ?? found.source,
+            serving: r.draft.basis ?? `${r1(found.serving_qty)} ${found.serving_unit}`,
+            ...(found.serving_size != null && found.serving_size_unit ? { serving_weighs: `${r1(found.serving_size)} ${found.serving_size_unit}` } : {}),
+            per_serving: Object.fromEntries(MAIN.map((m) => [m, r1(found[m])])),
+            ...(r.missing?.length ? { missing: r.missing } : {}),
+            found,
+          };
+        }),
       };
-      const { error: saveError } = await ctx.db.from("food_log").insert(row);
-      if (saveError) throw new Error(saveError.message);
-      return { logged: entrySummary(row), date: target, planned: row.is_planned, id: row.id };
+    },
+  },
+
+  {
+    name: "log_found_food",
+    title: "Log a food that was looked up",
+    description: "Log a result of look_up_food for the signed-in person. Pass its found object exactly as look_up_food gave it. It is saved as one of their foods, as the app does, so search_foods finds it next time; one they already have is used instead. The amount, date, time and planned work as in log_food.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        found: { type: "object", description: "The found object of the chosen look_up_food result, unchanged." },
+        quantity: { type: "number", description: "How much, in the food's own serving unit." },
+        grams: { type: "number", description: "How much, in grams, instead of quantity." },
+        date: dateArg("The day to log it to; today if left out"),
+        time: timeArg("The time of day it was, or is planned for; now if left out"),
+        planned: { type: "boolean", description: "On the plan, not eaten yet. False if left out." },
+      },
+      required: ["found"],
+    },
+    annotations: write,
+    async run(args, ctx) {
+      const fields = checkFound(args.found);
+      const me = ctx.me.toLowerCase();
+      const mine = await rows(ctx.db.from("foods").select("*").eq("owner_email", me).is("deleted_at", null)
+        .ilike("name", fields.name.replace(/[%_\\]/g, "\\$&")));
+      let food = mine.find((f) => sameFood(f, fields));
+      if (!food && fields.barcode) {
+        food = (await rows(ctx.db.from("foods").select("*").eq("owner_email", me).is("deleted_at", null).eq("barcode", fields.barcode)))[0];
+      }
+      const saved = !food;
+      food ??= { id: crypto.randomUUID(), owner_email: me, ...fields, updated_at: (ctx.now ?? new Date()).toISOString() };
+      // The amount and day checked before the food is saved, so a refusal leaves nothing behind.
+      const entry = entryOf(food, args, ctx);
+      if (saved) {
+        const { error } = await ctx.db.from("foods").insert(food);
+        if (error) throw new Error(error.message);
+      }
+      return { ...(await saveEntry(entry, ctx)), food_id: food.id, saved_as_new_food: saved };
     },
   },
 
   {
     name: "log_quick_food",
     title: "Log calories and macros",
-    description: "Log something that isn't a saved food, by its own name and numbers, for the signed-in person. Leave out a number you don't know rather than guessing zero. Logs to today, now, unless a date or time is given. planned: true puts it on the day's plan instead of counting it as eaten.",
+    description: "Log something by its own name and numbers, for the signed-in person, when neither search_foods nor look_up_food finds it, or the person gives the numbers themselves. Leave out a number you don't know rather than guessing zero. Logs to today, now, unless a date or time is given. planned: true puts it on the day's plan instead of counting it as eaten.",
     inputSchema: {
       type: "object",
       properties: {
@@ -803,6 +882,82 @@ export function scaleMacros(food: Row, quantity: number): Row {
     out[m] = Number.isFinite(value) ? Math.round(value * factor * 10) / 10 : null;
   }
   return out;
+}
+
+/** One entry of `food` for the signed-in person's log, as log_food and log_found_food write it. */
+function entryOf(food: Row, args: Row, ctx: Ctx): Row {
+  const now = ctx.now ?? new Date();
+  const target = day(args.date, dayOf(now));
+  const quantity = amountOf(food, args);
+  return {
+    id: crypto.randomUUID(),
+    owner_email: ctx.me.toLowerCase(),
+    logged_at: loggedAt(target, now, args.time),
+    is_planned: args.planned === true,
+    meal_slot: null,
+    food_id: food.id,
+    recipe_id: food.recipe_id ?? null,
+    description: food.brand ? `${food.name} · ${food.brand}` : food.name,
+    quantity,
+    unit: food.serving_unit ?? "g",
+    ...scaleMacros(food, quantity),
+    updated_at: now.toISOString(),
+  };
+}
+
+async function saveEntry(row: Row, ctx: Ctx) {
+  const { error } = await ctx.db.from("food_log").insert(row);
+  if (error) throw new Error(error.message);
+  return { logged: entrySummary(row), date: dayOf(new Date(row.logged_at)), planned: row.is_planned, id: row.id };
+}
+
+/** The app's rule (food.js matchesDraft): the same barcode, or the same name and brand. */
+function sameFood(a: Row, b: Row): boolean {
+  if (a.barcode && b.barcode && String(a.barcode) === String(b.barcode)) return true;
+  const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
+  return norm(a.name) === norm(b.name) && norm(a.brand) === norm(b.brand);
+}
+
+const SOURCES = ["usda", "fatsecret", "off"];
+const TEXT = ["name", "brand", "barcode", "serving_unit", "serving_size_unit", "serving_text"];
+
+/** What of a lookup draft a saved food keeps, as the app's persistDraft does; unknown figures left out. */
+function foundOf(draft: Row): Row {
+  const out: Row = {};
+  for (const k of TEXT) if (draft[k] != null && String(draft[k]).trim()) out[k] = String(draft[k]).trim();
+  for (const k of ["serving_qty", "serving_size", ...MACROS]) if (r1(draft[k]) != null) out[k] = Number(draft[k]);
+  out.source = draft.source;
+  return out;
+}
+
+/** A found object handed back, checked and made into the columns of plates.foods. */
+function checkFound(found: unknown): Row {
+  if (!found || typeof found !== "object" || Array.isArray(found)) throw new Refusal("found must be the found object look_up_food gave.");
+  const f = found as Row;
+  const text = (k: string, max: number) => (f[k] == null || !String(f[k]).trim() ? null : String(f[k]).trim().slice(0, max));
+  const number = (k: string) => {
+    if (f[k] == null || f[k] === "") return null;
+    const n = Number(f[k]);
+    if (!Number.isFinite(n) || n < 0) throw new Refusal(`found.${k} must be a number, 0 or more.`);
+    return n;
+  };
+  const fields: Row = {
+    name: text("name", 200),
+    brand: text("brand", 200),
+    barcode: text("barcode", 32),
+    serving_qty: number("serving_qty"),
+    serving_unit: text("serving_unit", 40),
+    serving_size: number("serving_size"),
+    serving_size_unit: text("serving_size_unit", 20),
+    serving_text: text("serving_text", 200),
+    ...Object.fromEntries(MACROS.map((m) => [m, number(m)])),
+    source: f.source,
+  };
+  if (!fields.name) throw new Refusal("found has no name. Pass the found object look_up_food gave.");
+  if (!(fields.serving_qty > 0) || !fields.serving_unit) throw new Refusal("found has no serving. Pass the found object look_up_food gave.");
+  if (fields.calories == null) throw new Refusal("found has no calories. Pass the found object look_up_food gave.");
+  if (!SOURCES.includes(fields.source)) throw new Refusal("found isn't from look_up_food.");
+  return fields;
 }
 
 function entrySummary(row: Row): string {

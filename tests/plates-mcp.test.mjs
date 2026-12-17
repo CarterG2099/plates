@@ -360,7 +360,8 @@ test('tools/list names every tool, reads marked read-only and writes not', async
   const { result } = await mcp.answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, ctx);
   const byName = Object.fromEntries(result.tools.map((t) => [t.name, t]));
   assert.deepEqual(Object.keys(byName).sort(), ['get_day', 'get_exercise_history', 'get_food_history', 'get_goals',
-    'get_weight', 'get_workouts', 'list_people', 'log_food', 'log_quick_food', 'log_weight', 'remove_food_entry', 'search_foods', 'update_food_entry']);
+    'get_weight', 'get_workouts', 'list_people', 'log_food', 'log_found_food', 'log_quick_food', 'log_weight', 'look_up_food',
+    'remove_food_entry', 'search_foods', 'update_food_entry']);
   for (const t of result.tools) {
     assert.equal(t.annotations.readOnlyHint, !/^(log|remove|update)_/.test(t.name), t.name);
     assert.equal(t.inputSchema.type, 'object');
@@ -442,4 +443,179 @@ test('a member gets answers; a notification gets 202; GET and bad JSON are turne
   assert.equal((await http.handle(new Request(RESOURCE, { method: 'GET' }), deps())).status, 405);
   assert.equal((await http.handle(post('{nope', 'good'), deps())).status, 400);
   assert.equal((await http.handle(new Request(RESOURCE, { method: 'OPTIONS' }), deps())).status, 204);
+});
+
+// ---- looking a food up, as the app's search does ---------------------------------------------
+
+const usda = (name, extra = {}) => ({
+  draft: { external_id: '1', barcode: null, name, brand: null, serving_qty: 1, serving_unit: 'serving', basis: '1 cup (170 g)',
+    serving_size: 170, serving_size_unit: 'g', calories: 310, protein_g: 17, carbs_g: 55, fat_g: 5, fiber_g: null, sodium_mg: 540,
+    source: 'usda', ...extra },
+  dataType: 'Branded', missing: [],
+});
+const fatsecret = (name, extra = {}) => ({
+  draft: { external_id: '9', barcode: null, name, brand: 'Goodles', serving_qty: 1, serving_unit: 'serving', basis: '1 serving',
+    calories: 300, protein_g: 16, carbs_g: 50, fat_g: 5, source: 'fatsecret', ...extra },
+  dataType: 'FatSecret brand', missing: [],
+});
+const offProduct = (name, extra = {}) => ({
+  code: '0850031990012', product_name: name, brands: 'Great Value',
+  nutriments: { 'energy-kcal_100g': 60, proteins_100g: 3, carbohydrates_100g: 12, fat_100g: 0.5 }, ...extra,
+});
+
+/** A lookup-usda that answers with `answer` and remembers what it was asked. */
+function lookupWith(answer) {
+  const asked = [];
+  return { asked, lookup: async (body) => { asked.push(body); return answer; } };
+}
+
+test('look_up_food: USDA, then FatSecret, then Open Food Facts, each product once', async () => {
+  const { ctx } = world();
+  const { asked, lookup } = lookupWith({
+    results: [usda('Cheddar Mac', { brand: 'Goodles' }), usda('No Calories', { calories: null })],
+    fatsecret: [fatsecret('cheddar mac'), fatsecret('Twist My Parm')],
+    off: [offProduct('Mixed Vegetables'), offProduct('', { generic_name: '' })],
+  });
+  const r = await run('look_up_food', { query: '  goodles   mac ' }, { ...ctx, lookup });
+  assert.deepEqual(asked, [{ query: 'goodles mac' }]);
+  assert.deepEqual(r.results.map((x) => [x.food, x.source]), [
+    ['Cheddar Mac · Goodles', 'Branded'],
+    ['Twist My Parm · Goodles', 'FatSecret brand'],
+    ['Mixed Vegetables · Great Value', 'Open Food Facts'],
+  ], 'the same name and brand from FatSecret is dropped; no calories and no name are dropped');
+  const mac = r.results[0];
+  assert.equal(mac.serving, '1 cup (170 g)');
+  assert.equal(mac.serving_weighs, '170 g');
+  assert.deepEqual(mac.per_serving, { calories: 310, protein_g: 17, carbs_g: 55, fat_g: 5, fiber_g: null });
+  assert.equal(mac.found.sodium_mg, 540, 'every nutrient the label has goes to the saved food');
+  assert.equal('fiber_g' in mac.found, false, 'an unknown figure is left out, not sent as 0');
+  assert.equal('external_id' in mac.found, false, 'plates.foods has no such column');
+  assert.equal(mac.found.source, 'usda');
+  assert.equal(r.results[2].found.source, 'off');
+  assert.equal(r.results[2].found.barcode, '0850031990012');
+});
+
+test('look_up_food: a barcode alone is sent, 8 by default and 20 at most', async () => {
+  const { ctx } = world();
+  const many = Array.from({ length: 30 }, (_, i) => usda(`Food ${i}`));
+  const { asked, lookup } = lookupWith({ results: many });
+  assert.equal((await run('look_up_food', { barcode: '0 12345-67890 5', query: 'ignored' }, { ...ctx, lookup })).results.length, 8);
+  assert.deepEqual(asked[0], { barcode: '012345678905' });
+  assert.equal((await run('look_up_food', { query: 'food', limit: 50 }, { ...ctx, lookup })).results.length, 20);
+  assert.equal((await run('look_up_food', { query: 'food', limit: 3 }, { ...ctx, lookup })).results.length, 3);
+});
+
+test('look_up_food: nothing found, the databases down, or nothing asked', async () => {
+  const { ctx } = world();
+  const none = await run('look_up_food', { query: 'zzz' }, { ...ctx, ...lookupWith({ results: [], fatsecret: [], off: [] }) });
+  assert.deepEqual(none.results, []);
+  assert.match(none.note, /Nothing found.*log_quick_food/);
+  const down = await run('look_up_food', { query: 'zzz' }, { ...ctx, ...lookupWith({ error: 'USDA 503' }) });
+  assert.match(down.note, /didn't answer \(USDA 503\)/);
+  await assert.rejects(run('look_up_food', { query: ' ', barcode: 'abc' }, { ...ctx, ...lookupWith({}) }), /Give a name or a barcode/);
+  await assert.rejects(run('look_up_food', { query: 'x' }, ctx), /food lookup isn't available/);
+});
+
+test('log_found_food: saved as your food, as the app saves one, then logged from it', async () => {
+  const { ctx, tables } = world();
+  tables.foods.push(food('nobc', { name: 'Plain Rice', barcode: null }));
+  const { results } = await run('look_up_food', { query: 'mac' }, { ...ctx, ...lookupWith({ results: [usda('Cheddar Mac', { brand: 'Goodles' })] }) });
+  const r = await run('log_found_food', { found: results[0].found, grams: 85 }, ctx);
+  const saved = tables.foods.find((f) => f.id === r.food_id);
+  assert.equal(r.saved_as_new_food, true, 'no barcode is not the same barcode as a food without one');
+  assert.equal(saved.owner_email, ME);
+  assert.equal(saved.name, 'Cheddar Mac');
+  assert.equal(saved.brand, 'Goodles');
+  assert.equal(saved.source, 'usda');
+  assert.equal(saved.serving_size, 170);
+  assert.equal(saved.sodium_mg, 540);
+  assert.equal(saved.fiber_g, null);
+  assert.equal(saved.barcode, null);
+  assert.equal(saved.updated_at, NOW.toISOString());
+  const logged = tables.food_log.find((e) => e.id === r.id);
+  assert.equal(logged.food_id, saved.id);
+  assert.equal(logged.owner_email, ME);
+  assert.equal(logged.quantity, 0.5, '85 g of a 170 g serving');
+  assert.equal(logged.calories, 155);
+  assert.equal(logged.sodium_mg, 270);
+  assert.equal(logged.fiber_g, null);
+  assert.equal(logged.description, 'Cheddar Mac · Goodles');
+  assert.match(r.logged, /155 kcal/);
+});
+
+test('log_found_food: a food you already have is used, by name and brand or by barcode', async () => {
+  const { ctx, tables } = world();
+  const mac = { name: 'Cheddar Mac', brand: 'Goodles', serving_qty: 1, serving_unit: 'serving', calories: 310, source: 'usda' };
+  const first = await run('log_found_food', { found: mac }, ctx);
+  const again = await run('log_found_food', { found: { ...mac, name: 'CHEDDAR MAC ', brand: 'goodles', calories: 999 } }, ctx);
+  assert.equal(again.food_id, first.food_id);
+  assert.equal(again.saved_as_new_food, false);
+  assert.equal(tables.food_log.find((e) => e.id === again.id).calories, 310, 'logged from the food you have');
+  assert.equal(tables.foods.filter((f) => /cheddar mac/i.test(f.name)).length, 1);
+
+  tables.foods.push(food('bc', { name: 'Veggies', barcode: '0850031990012' }));
+  const byCode = await run('log_found_food', { found: { ...mac, name: 'Mixed Vegetables', brand: 'Great Value', barcode: '0850031990012', source: 'off' } }, ctx);
+  assert.equal(byCode.food_id, 'bc');
+});
+
+test('log_found_food: someone else\'s food or a deleted one is not yours to reuse', async () => {
+  const { ctx, tables } = world();
+  const r = await run('log_found_food', { found: { name: 'Creamy Yogurt', serving_qty: 1, serving_unit: 'cup', calories: 100, source: 'fatsecret' } }, ctx);
+  assert.equal(r.saved_as_new_food, true, 'f3 is hers');
+  const old = await run('log_found_food', { found: { name: 'Old Yogurt', serving_qty: 1, serving_unit: 'cup', calories: 100, source: 'fatsecret' } }, ctx);
+  assert.notEqual(old.food_id, 'f4', 'f4 was deleted');
+  tables.foods.push(food('herbc', { owner_email: HER, name: 'Beans', barcode: '111' }));
+  const code = await run('log_found_food', { found: { name: 'Black Beans', barcode: '111', serving_qty: 1, serving_unit: 'cup', calories: 100, source: 'off' } }, ctx);
+  assert.notEqual(code.food_id, 'herbc');
+});
+
+test('log_found_food: what it refuses, and nothing saved when it does', async () => {
+  const { ctx, tables } = world();
+  const ok = { name: 'Thing', serving_qty: 1, serving_unit: 'serving', calories: 100, source: 'usda' };
+  const before = tables.foods.length;
+  for (const [found, why] of [
+    [undefined, /found must be/],
+    [[ok], /found must be/],
+    [{ ...ok, name: '  ' }, /no name/],
+    [{ ...ok, serving_qty: 0 }, /no serving/],
+    [{ ...ok, serving_unit: '' }, /no serving/],
+    [{ ...ok, calories: null }, /no calories/],
+    [{ ...ok, protein_g: -1 }, /found.protein_g must be a number/],
+    [{ ...ok, fat_g: 'lots' }, /found.fat_g must be a number/],
+    [{ ...ok, source: 'manual' }, /isn't from look_up_food/],
+  ]) {
+    await assert.rejects(run('log_found_food', { found }, ctx), why, JSON.stringify(found));
+  }
+  await assert.rejects(run('log_found_food', { found: ok, quantity: 1, grams: 5 }, ctx), /not both/);
+  await assert.rejects(run('log_found_food', { found: ok, date: 'Tuesday' }, ctx), /must look like/);
+  await assert.rejects(run('log_found_food', { found: ok, time: 'lunch' }, ctx), /24-hour Denver time/);
+  assert.equal(tables.foods.length, before);
+});
+
+test('log_found_food: the amount, day, time and plan work as log_food\'s', async () => {
+  const { ctx, tables } = world();
+  const r = await run('log_found_food', { found: { name: 'Bar', serving_qty: 1, serving_unit: 'bar', calories: 200, protein_g: 20, source: 'off' },
+    quantity: 2, date: '2026-12-07', time: '08:15', planned: true }, ctx);
+  const e = tables.food_log.find((x) => x.id === r.id);
+  assert.equal(e.calories, 400);
+  assert.equal(e.logged_at, '2026-12-07T15:15:00.000Z');
+  assert.equal(e.is_planned, true);
+  assert.equal(r.date, '2026-12-07');
+});
+
+test('the connector tells Claude to look a food up first and ask when unsure', () => {
+  assert.match(mcp.INSTRUCTIONS, /search_foods.*then look_up_food/);
+  assert.match(mcp.INSTRUCTIONS, /show the closest few and ask/);
+  const by = Object.fromEntries(tools.TOOLS.map((t) => [t.name, t.description]));
+  assert.match(by.look_up_food, /ask which before logging/);
+  assert.match(by.log_quick_food, /neither search_foods nor look_up_food finds it/);
+});
+
+test('a member\'s lookup reaches the tools over HTTP', async () => {
+  const { db } = world();
+  const { asked, lookup } = lookupWith({ results: [usda('Cheddar Mac')] });
+  const d = { ...deps(), connect: async () => ({ db, me: ME, now: NOW, member: true, lookup }) };
+  const res = await http.handle(post({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'look_up_food', arguments: { query: 'mac' } } }, 'good'), d);
+  assert.equal(JSON.parse((await res.json()).result.content[0].text).results[0].food, 'Cheddar Mac');
+  assert.equal(asked.length, 1);
 });
