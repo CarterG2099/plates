@@ -7707,6 +7707,11 @@ Alpine.data('statsPage', () => ({
     return '';
   },
 
+  /** By who is signed in, not whose stats are open: email is the latter. */
+  canEditPhoto(p) {
+    return progress.canEdit(p, this.me);
+  },
+
   ownedBy(p) {
     if (p.owner_email === this.me) return '';
     const other = Alpine.store('auth').members

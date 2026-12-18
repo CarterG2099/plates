@@ -69,6 +69,14 @@ export function inTimeline(photo, email) {
   return Boolean(photo.together) || photo.owner_email?.toLowerCase() === String(email ?? '').toLowerCase();
 }
 
+/**
+ * Whether this person may change a photo: their own, or one of you together,
+ * whoever's phone took it. The database's policies allow the same.
+ */
+export function canEdit(photo, email) {
+  return inTimeline(photo, email);
+}
+
 /** Live rows, newest day first. */
 export function photosFor(rows, pose = 'all') {
   return (rows ?? [])

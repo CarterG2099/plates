@@ -4769,12 +4769,12 @@
                       x-text="photoWeight(viewingPhoto) ? ` · ${photoWeight(viewingPhoto)} lb` : ''"></span>
                 <span x-show="ownedBy(viewingPhoto)" x-text="` · ${ownedBy(viewingPhoto)}`"></span>
               </p>
-              <p class="stat-sub" x-show="viewingPhoto.note && viewingPhoto.owner_email !== email"
+              <p class="stat-sub" x-show="viewingPhoto.note && !canEditPhoto(viewingPhoto)"
                  x-text="viewingPhoto.note"></p>
 
-              <!-- Your own photo is editable in place: same three fields as the
-                   save sheet, each written as it changes. -->
-              <template x-if="viewingPhoto.owner_email === email">
+              <!-- Your own photo, or one of you both, is editable in place: same
+                   three fields as the save sheet, each written as it changes. -->
+              <template x-if="canEditPhoto(viewingPhoto)">
                 <div>
                   <div class="field">
                     <label for="pv-date">Taken on</label>

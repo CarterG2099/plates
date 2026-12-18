@@ -232,3 +232,38 @@ test('updatePhoto clears a blank note and keeps a blank date from erasing the re
   assert.equal(saved.note, null);
   assert.equal(saved.taken_on, '2026-11-12');
 });
+
+test('either of you can change a photo of you both; only its owner can change any other', () => {
+  const HER = 'her@example.com';
+  const together = { owner_email: EMAIL, together: true };
+  const solo = { owner_email: EMAIL, together: false };
+  assert.equal(progress.canEdit(together, HER), true, 'hers to edit too');
+  assert.equal(progress.canEdit(together, EMAIL), true);
+  assert.equal(progress.canEdit(solo, HER), false, 'his alone');
+  assert.equal(progress.canEdit(solo, 'CARTER@example.com'), true, 'case does not matter');
+});
+
+test('the viewer offers editing by who is signed in, not whose stats are open', async () => {
+  const fs = await import('node:fs');
+  const html = fs.readFileSync('docs/index.html', 'utf8');
+  const viewer = html.slice(html.indexOf('class="photo-full"'), html.indexOf('<!-- Compare two'));
+  assert.match(viewer, /<template x-if="canEditPhoto\(viewingPhoto\)">[\s\S]*Delete photo/);
+  assert.match(viewer, /x-show="viewingPhoto\.note && !canEditPhoto\(viewingPhoto\)"/, 'the note shows read-only otherwise');
+  assert.doesNotMatch(viewer, /owner_email [!=]== email/, 'email is whose stats are open: the other person\'s in partner view');
+  const app = fs.readFileSync('docs/js/app.js', 'utf8');
+  assert.match(app, /canEditPhoto\(p\) \{\s*return progress\.canEdit\(p, this\.me\);/);
+});
+
+test('the database lets either of you change a photo of you both, and only that', async () => {
+  const fs = await import('node:fs');
+  const sql = fs.readFileSync('supabase/schema.sql', 'utf8');
+  const block = sql.slice(sql.indexOf('-- ---- photos of you both are both people\'s'));
+  const either = /plates\.is_owner\(owner_email\) or \(together and plates\.can_read\(owner_email\)\)/;
+  const update = block.match(/alter policy progress_photos_update[^;]+;/)?.[0] ?? '';
+  assert.equal((update.match(new RegExp(either.source, 'g')) ?? []).length, 2, 'using and with check');
+  const insert = block.match(/alter policy progress_photos_write[^;]+;/)?.[0] ?? '';
+  assert.match(insert, /plates\.is_member\(\) and \(/, 'still members only');
+  assert.match(insert, either, 'sync upserts, which the insert policy checks too');
+  const bucket = block.match(/alter policy plates_progress_delete[^;]+;/)?.[0] ?? '';
+  assert.match(bucket, /plates\.is_owner\(pp\.owner_email\) or \(pp\.together and plates\.can_read\(pp\.owner_email\)\)/);
+});

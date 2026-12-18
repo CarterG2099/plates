@@ -1731,3 +1731,23 @@ alter policy foods_update on plates.foods
 alter policy foods_write on plates.foods
   with check (plates.is_member() and ((owner_email is null) or plates.is_owner(owner_email)
     or (plates.can_read(owner_email) and exists (select 1 from plates.cook_runs r where r.food_id = foods.id))));
+
+-- ---- photos of you both are both people's (added 2026-12-18) ---------------------
+-- A photo of the two of you can be edited or deleted by either, as the viewer
+-- offers; it stays its first owner's. Deletes are soft, so that is an update.
+-- The insert policy opens the same way because sync's upsert is checked
+-- against it too. The bucket lets either remove a deleted one's file.
+alter policy progress_photos_update on plates.progress_photos
+  using (plates.is_owner(owner_email) or (together and plates.can_read(owner_email)))
+  with check (plates.is_owner(owner_email) or (together and plates.can_read(owner_email)));
+alter policy progress_photos_write on plates.progress_photos
+  with check (plates.is_member() and (plates.is_owner(owner_email) or (together and plates.can_read(owner_email))));
+alter policy plates_progress_delete on storage.objects
+  using (
+    bucket_id = 'plates-progress'
+    and exists (
+      select 1 from plates.progress_photos pp
+      where pp.object_path = storage.objects.name
+        and (plates.is_owner(pp.owner_email) or (pp.together and plates.can_read(pp.owner_email)))
+    )
+  );

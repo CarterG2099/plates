@@ -159,12 +159,12 @@ test('each estimated food has its own portion stepper, beside its remove button'
 
 // The photo viewer's edit fields and delete button sit behind one ownership
 // gate. A partner's photo is view-only; yours is editable in place.
-test('the photo viewer only edits or deletes your own photo', () => {
+test('the photo viewer only edits or deletes a photo you may change: yours, or one of you both', () => {
   const viewer = html.slice(html.indexOf('<!-- View one photo'), html.indexOf('<!-- Compare two'));
   assert.ok(viewer.length > 0, 'the viewer block exists');
 
-  const gate = viewer.indexOf('x-if="viewingPhoto.owner_email === email"');
-  assert.ok(gate > 0, 'the owner gate exists');
+  const gate = viewer.indexOf('x-if="canEditPhoto(viewingPhoto)"');
+  assert.ok(gate > 0, 'the gate exists');
   for (const control of ['editPhoto({ taken_on', 'editPhoto({ pose', 'editPhoto({ note', 'deletePhoto(viewingPhoto)']) {
     const at = viewer.indexOf(control);
     assert.ok(at > gate, `${control} must sit inside the owner gate`);
