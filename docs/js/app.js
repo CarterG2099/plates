@@ -26,7 +26,7 @@ import { importHevy } from './import-hevy.js';
 import { exerciseArt, muscleMap as figureFor } from './muscle-map.js';
 import * as motion from './motion.js';
 import { backStack, topBackdrop } from './back.js';
-import { keyboardWatch } from './keyboard.js';
+import { keyboardWatch, focusSettler } from './keyboard.js';
 import * as batch from './batch.js';
 import * as cook from './cook.js';
 import * as prices from './prices.js';
@@ -8876,8 +8876,8 @@ function trackKeyboardInset() {
   // iOS reports the keyboard through visualViewport late — and sometimes not at
   // all until the opening animation has settled. Focus changes are the real
   // signal that a keyboard is coming or going, so re-measure on those, after
-  // the settle. Extra calls are idempotent; this only costs a style write.
-  const settle = () => { apply(); setTimeout(apply, 300); setTimeout(apply, 700); };
+  // the settle; see focusSettler for why not straight away when leaving a field.
+  const settle = focusSettler(apply);
   document.addEventListener('focusin', settle);
   document.addEventListener('focusout', settle);
   window.addEventListener('resize', apply);

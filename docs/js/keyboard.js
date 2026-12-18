@@ -28,3 +28,23 @@ export function keyboardWatch() {
     return touch && typing && full - height > KEYBOARD_MIN;
   };
 }
+
+/**
+ * What a change of focus does: measure again now, and again once the keyboard
+ * has finished opening or closing, which iOS reports late.
+ *
+ * Not now on the way out. Tapping a button while typing takes the focus off the
+ * field in the middle of the tap, between the finger landing and the click.
+ * Android's page is still short then, with the keyboard still showing, but no
+ * field is focused, so it read as closed and the tab bar and the search sheet's
+ * Cancel came back at once; the screen moved under the finger, the tap landed
+ * on whatever was there now, and it took a second tap to do anything. The
+ * later measures, after the click, put them back.
+ */
+export function focusSettler(apply, later = setTimeout) {
+  return (event) => {
+    if (event.type !== 'focusout') apply();
+    later(apply, 300);
+    later(apply, 700);
+  };
+}
