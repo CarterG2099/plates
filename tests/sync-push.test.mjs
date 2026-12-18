@@ -117,11 +117,37 @@ test('no signal is not the rows\' fault: everything stays queued for next time',
   assert.equal(state.pending, 0);
 });
 
-test('only the database\'s data and constraint errors set rows aside', () => {
+test('an edit to the other person\'s photo of you both is set aside, and their message still arrives', async () => {
+  await local.wipe();
+  server.tables.clear();
+  const HIS = 'him@example.com';
+  const photo = { id: 'p1', owner_email: HIS, taken_on: '2026-12-14', pose: 'front', together: true, updated_at: '2026-12-14T15:35:00.000Z' };
+  rows('progress_photos').set('p1', photo);
+  rows('messages').set('m1', { id: 'm1', owner_email: HIS, recipient_email: ME, body: 'sealed', photo_path: 'clip.bin', sent_at: '2026-12-18T22:48:04.000Z', updated_at: '2026-12-18T22:48:04.000Z' });
+  // The update policy: only the owner may change a row.
+  server.refuse = (table, row) => (table === 'progress_photos' && rows(table).get(row.id)?.owner_email !== ME
+    ? { code: '42501', message: 'new row violates row-level security policy for table "progress_photos"' } : null);
+
+  await local.save('progress_photos', { ...photo, note: 'us' }, HIS);
+  let state;
+  try { state = await syncOnce(); } finally { server.refuse = null; }
+
+  assert.ok(await local.get('messages', 'm1'), 'the message came down');
+  assert.equal(state.status, 'idle');
+  assert.equal(state.pending, 0, 'not retried, and refused, on every pass');
+  const kept = await local.getMeta('sync-rejected', []);
+  assert.deepEqual([kept[0].table, kept[0].row.id], ['progress_photos', 'p1'], 'kept, not lost');
+});
+
+test('only the database\'s data and constraint errors, and row-level security, set rows aside', () => {
   assert.equal(sync.refusesRows({ code: '23505' }), true);
   assert.equal(sync.refusesRows({ code: '23514' }), true);
   assert.equal(sync.refusesRows({ code: '22P02' }), true);
-  assert.equal(sync.refusesRows({ code: '42501' }), false, 'a permission refusal may be a sign-in problem: keep it');
+  assert.equal(sync.refusesRows({ code: '42501', message: 'new row violates row-level security policy for table "progress_photos"' }), true,
+    'signed in, and the row is not ours to write');
+  assert.equal(sync.refusesRows({ code: '42501', message: 'permission denied for table progress_photos' }), false,
+    'signed out: the anon role has no grants, so keep it for after sign-in');
+  assert.equal(sync.refusesRows({ code: '42501' }), false);
   assert.equal(sync.refusesRows({ code: 'PGRST301' }), false);
   assert.equal(sync.refusesRows({ message: 'Failed to fetch' }), false);
   assert.equal(sync.refusesRows(null), false);

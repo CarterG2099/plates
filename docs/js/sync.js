@@ -120,11 +120,17 @@ const REJECTED = 'sync-rejected';
  * Whether the database refused the rows themselves, as opposed to the request
  * not getting through. Postgres's data (22) and constraint (23) errors: the
  * same rows will be refused every time, so retrying them only holds up the
- * rest. Anything else (no signal, an expired sign-in, a server hiccup) is
- * worth retrying as it is.
+ * rest. So is a row-level security refusal: signed in, but this row is not
+ * yours to write, such as a change to the other person's photo of you both.
+ * That one held up every pull on a phone, messages included, for a day.
+ * Signed out reads differently ("permission denied for table", as the anon
+ * role has no grants on plates), and an expired sign-in is a 401: both are
+ * kept. Anything else (no signal, a server hiccup) is worth retrying as it is.
  */
 export function refusesRows(error) {
-  return /^2[23]/.test(String(error?.code ?? ''));
+  const code = String(error?.code ?? '');
+  if (/^2[23]/.test(code)) return true;
+  return code === '42501' && /row-level security/i.test(String(error?.message ?? ''));
 }
 
 /** Send rows; one the database refuses is set aside rather than holding up the others. */
