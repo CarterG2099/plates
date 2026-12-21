@@ -55,10 +55,40 @@ test('what is still needed is named, and nothing is worked out until it is there
   }).missing;
   assert.deepEqual(missing({ recipe: { ...CHILI, calories: null } }), ['the recipe\'s calories']);
   assert.deepEqual(missing({ servings: null }), ['how many servings it makes']);
-  assert.deepEqual(missing({ full: '' }), ['the weight']);
+  assert.deepEqual(missing({ full: '' }), [], 'the weight is not needed');
   assert.deepEqual(missing({ full: 2000 }), ['a weight heavier than the empty pot']);
   assert.deepEqual(missing({ portions: 0 }), ['how many portions']);
-  assert.equal(batch.workOut({ recipe: CHILI, servings: 6, times: 1, full: '', container: POT, portions: 6 }).cooked, undefined);
+  assert.equal(batch.workOut({ recipe: CHILI, servings: 6, times: 1, full: 2000, container: POT, portions: 6 }).cooked, undefined);
+});
+
+test('a batch not weighed is split by count: each portion its share, with no grams to it', async () => {
+  for (const full of ['', 0, null]) {
+    const r = batch.workOut({ recipe: CHILI, servings: 6, times: 1, full, container: POT, portions: 2 });
+    assert.deepEqual(r.missing, []);
+    assert.equal(r.cooked, null, 'no weight is made up, the pot\'s included');
+    assert.equal(r.portionGrams, null);
+    assert.equal(r.portions, 2);
+    assert.equal(r.perPortion.calories, CHILI.calories * 3, 'six servings over two portions');
+  }
+
+  const result = batch.workOut({ recipe: CHILI, servings: 6, times: 1, full: '', container: null, portions: 2 });
+  const saved = await batch.saveBatch({ recipe: CHILI, result, email: ME, date: new Date(2026, 11, 20) });
+  assert.deepEqual([saved.serving_qty, saved.serving_unit, saved.serving_size, saved.serving_size_unit],
+    [1, 'serving', null, null]);
+  assert.equal(saved.serving_text, '1 of 2 portions');
+  assert.deepEqual(food.lensesFor(saved).map((l) => l.key), ['serving', 'kcal'], 'logged by the portion, not the gram');
+  const changed = await batch.saveBatch({ recipe: CHILI, result, email: ME, changed: true });
+  assert.equal(changed.serving_text, '1 of 2 portions, as cooked');
+});
+
+test('the weigh sheet says when a batch is not weighed, rather than "null g"', async () => {
+  const html = await read('../docs/index.html');
+  const sheet = html.slice(html.indexOf('<!-- What it works out to'), html.indexOf('<!-- What it works out to') + 2500);
+  assert.match(sheet, /weighResult\.portionGrams\s*\?/, 'grams only when there are some');
+  assert.match(sheet, /weighResult\.cooked\s*\?[\s\S]*Not weighed: split into \$\{count\(weighResult\.portions, 'portion'\)\}/);
+  assert.match(html, /leave it blank to split it into portions without weighing/);
+  const app = await read('../docs/js/app.js');
+  assert.match(app, /const each = result\.portionGrams \? `\$\{result\.portionGrams\} g a portion` : stats\.count\(result\.portions, 'portion'\);/);
 });
 
 // ---- containers --------------------------------------------------------------------
@@ -148,14 +178,32 @@ test('the sheet: pick the recipe, how many times, the pot, the weight, and the p
   assert.equal(saved.owner_email, ME);
 });
 
+test('a batch saves without a weight: no pot, no scale, just the portions', async () => {
+  const page = planPage();
+  page.openWeigh();
+  page.pickWeighRecipe(page.recipeList.find((r) => r.id === 38));
+  page.weighing.containerId = null;
+  page.weighing.full = '';
+  page.weighing.portions = 2;
+  assert.deepEqual(page.weighResult.missing, []);
+  await page.saveWeighed();
+  assert.equal(page.weighing, null, 'saved, and the sheet closes');
+  const saved = (await local.all('foods')).find((f) => f.name === CHILI.title && f.serving_text === '1 of 2 portions');
+  assert.ok(saved, 'the batch is in the foods');
+  assert.equal(saved.serving_size, null);
+  assert.equal(saved.calories, CHILI.calories * 3);
+});
+
 test('a batch that is not ready says what it needs and saves nothing; a pot can be changed and removed', async () => {
   const page = planPage();
   page.openWeigh();
   page.pickWeighRecipe(page.recipeList[2]);
   const before = (await local.all('foods')).length;
+  page.weighing.portions = 0;
   await page.saveWeighed();
-  assert.match(page.weighing.error, /the weight/);
+  assert.match(page.weighing.error, /how many portions/);
   assert.equal((await local.all('foods')).length, before);
+  page.weighing.portions = 6;
 
   page.newPot();
   page.potForm.name = '';

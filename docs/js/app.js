@@ -6650,9 +6650,10 @@ Alpine.data('planPage', () => ({
       }, this.email);
       await Alpine.store('data').refreshCore();
       this.closeWeigh();
+      const each = result.portionGrams ? `${result.portionGrams} g a portion` : stats.count(result.portions, 'portion');
       Alpine.store('ui').flash(made
-        ? `${recipe.title}: updated, ${result.portionGrams} g a portion.`
-        : `${recipe.title}: ${result.portionGrams} g a portion. Log it from food search.`);
+        ? `${recipe.title}: updated, ${each}.`
+        : `${recipe.title}: ${each}. Log it from food search.`);
     } catch (e) {
       w.error = e.message ?? String(e);
       w.saving = false;

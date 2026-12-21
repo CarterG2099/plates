@@ -3271,7 +3271,7 @@
                 </div>
                 <small class="plan-hint" x-text="weighContainer
                   ? `${Number(weighContainer.grams).toLocaleString()} g comes off the weight.`
-                  : 'No pot picked: type the food\'s weight alone, with the scale zeroed. Too much for the scale? Weigh it in loads and add each one.'"></small>
+                  : 'No pot picked: type the food\'s weight alone, with the scale zeroed. Too much for the scale? Weigh it in loads and add each one. Or leave it blank to split it into portions without weighing.'"></small>
                 <button class="btn btn-ghost weigh-edit" x-show="weighContainer" @click="editPot(weighContainer)"
                         x-text="`Change ${weighContainer?.name}`"></button>
                 <div class="field">
@@ -3329,12 +3329,16 @@
                   <section class="card weigh-result" x-show="!weighResult.missing.length">
                     <div class="readout-head">
                       <div>
-                        <div class="readout-total" x-text="`${weighResult.portionGrams?.toLocaleString()} g`"></div>
+                        <div class="readout-total" x-text="weighResult.portionGrams
+                          ? `${weighResult.portionGrams.toLocaleString()} g`
+                          : `${weighResult.perPortion.calories?.toLocaleString() ?? '–'} kcal`"></div>
                         <div class="readout-of">a portion</div>
                       </div>
                       <div class="plan-breakdown" x-text="weighResult.missing.length ? '' : [
                         `${weighResult.perPortion.calories?.toLocaleString()} kcal · ${weighResult.perPortion.protein_g ?? '–'} g protein each`,
-                        `${weighResult.cooked.toLocaleString()} g cooked` + (weighResult.servingsMade ? `, ${weighResult.servingsMade} recipe servings` : ''),
+                        weighResult.cooked
+                          ? `${weighResult.cooked.toLocaleString()} g cooked` + (weighResult.servingsMade ? `, ${weighResult.servingsMade} recipe servings` : '')
+                          : `Not weighed: split into ${count(weighResult.portions, 'portion')}`,
                         `${weighResult.totalCalories.toLocaleString()} kcal in the pot`].join('\n')"></div>
                     </div>
                     <div class="batch-cost" x-show="weighCostLine" x-cloak x-text="weighCostLine"></div>

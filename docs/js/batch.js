@@ -111,20 +111,22 @@ export function weighedTotal(loads, current) {
  * it was made (1.5 for one and a half), so the pot holds servings × times of
  * the recipe's per-serving figures. `full` is the pot weighed full, and the
  * container's empty weight comes off it; with no container, `full` is the food
- * alone (weighed with the scale zeroed on the pot). `totals` is each figure for
+ * alone (weighed with the scale zeroed on the pot). Left blank, the batch is
+ * split by count alone: a portion is a portion, with no grams to it, which is
+ * all a small batch (one chicken breast and what went with it) needs. `totals` is each figure for
  * the whole pot, added up from what went in (cook.batchOf); without it, for a
  * recipe whose ingredients were never read, the recipe's own figures are used.
  */
 export function workOut({ recipe, servings, times, full, container, portions, totals = null }) {
   const made = Number(servings) * Number(times);
-  const cooked = Number(full) - (container ? Number(container.grams) : 0);
+  const weighed = Number(full) > 0;
+  const cooked = weighed ? Number(full) - (container ? Number(container.grams) : 0) : null;
   const count = Math.round(Number(portions));
   const missing = [
     !totals && !(recipe?.calories != null && recipe.calories !== '') && 'the recipe\'s calories',
     totals && totals.calories == null && 'every ingredient\'s calories',
     !totals && !(made > 0) && 'how many servings it makes',
-    !(Number(full) > 0) && 'the weight',
-    Number(full) > 0 && !(cooked > 0) && 'a weight heavier than the empty pot',
+    weighed && !(cooked > 0) && 'a weight heavier than the empty pot',
     !(count >= 1) && 'how many portions',
   ].filter(Boolean);
   if (missing.length) return { missing };
@@ -144,9 +146,9 @@ export function workOut({ recipe, servings, times, full, container, portions, to
     missing: [],
     servingsMade: made > 0 ? round(made, 2) : null,
     totalCalories: round(pot('calories')),
-    cooked: round(cooked),
+    cooked: weighed ? round(cooked) : null,
     portions: count,
-    portionGrams: round(cooked / count, 1),
+    portionGrams: weighed ? round(cooked / count, 1) : null,
     perPortion,
   };
 }
@@ -172,9 +174,9 @@ export async function saveBatch({ recipe, result, email, date = new Date(), chan
     source: 'manual',
     serving_qty: 1,
     serving_unit: 'serving',
-    serving_size: result.portionGrams,
-    serving_size_unit: 'g',
-    serving_text: `1 of ${count(result.portions, 'portion')}, ${result.portionGrams} g${changed ? ', as cooked' : ''}`,
+    serving_size: result.portionGrams ?? null,
+    serving_size_unit: result.portionGrams ? 'g' : null,
+    serving_text: `1 of ${count(result.portions, 'portion')}${result.portionGrams ? `, ${result.portionGrams} g` : ''}${changed ? ', as cooked' : ''}`,
     ...result.perPortion,
   }, email);
   sync.nudge();
