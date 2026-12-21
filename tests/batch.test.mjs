@@ -584,3 +584,33 @@ test('Plan\'s first screen is wired: start, carry on, open a past batch, the lis
   const sql = await read('../supabase/schema.sql');
   assert.match(sql, /alter table plates\.cook_runs add column if not exists weigh jsonb;/);
 });
+
+test('the batch sheet says its amounts are the whole pot\'s, at the times made', () => {
+  const page = planPage();
+  page.openWeigh();
+  page.pickWeighRecipe(page.recipeList.find((r) => r.id === 38));
+  assert.equal(page.potAmountsHint, 'Amounts are for the whole pot, not a serving.');
+  assert.equal(page.lineUsedHint({ text: '2 lb chicken breast' }),
+    'The recipe says 2 lb chicken breast. Type what went in the whole pot.');
+  page.stepTimes(1);
+  assert.equal(page.weighing.times, 2);
+  assert.equal(page.potAmountsHint, 'Amounts are for the whole pot, the recipe 2×, not a serving.');
+  assert.equal(page.lineUsedHint({ text: '4 lb chicken breast' }),
+    'The recipe 2× says 4 lb chicken breast. Type what went in the whole pot.');
+});
+
+test('the batch sheet: the recipe\'s servings are a fact once its ingredients count, and portions say what they are', async () => {
+  const html = await read('../docs/index.html');
+  const top = html.slice(html.indexOf('<template x-if="weighRecipe">'), html.indexOf('<!-- What went in'));
+  assert.match(top, /<div class="field" x-show="cookLines\.length">\s*<span class="weigh-label">The recipe makes<\/span>\s*<span class="weigh-fixed" x-text="weighing\.servings \? count\(weighing\.servings, 'serving'\) : '–'"><\/span>/,
+    'read-only when counted from the ingredients');
+  assert.match(top, /<div class="field" x-show="!cookLines\.length">\s*<label for="weigh-servings">Recipe makes<\/label>\s*<input id="weigh-servings"/,
+    'a box only for a recipe counted from its own figures');
+
+  const lines = html.slice(html.indexOf('<!-- What went in'), html.indexOf('Add an ingredient</button>'));
+  assert.match(lines, /<span class="card-label">What went in<\/span>\s*<small class="plan-hint" x-show="cookLines\.length" x-text="potAmountsHint"><\/small>/);
+  const edit = lines.slice(lines.indexOf('<div class="cook-edit">'));
+  assert.ok(edit.indexOf('x-text="lineUsedHint(line)"') > 0 && edit.indexOf('x-text="lineUsedHint(line)"') < edit.indexOf('Used this much'),
+    'what the recipe says sits over Used this much');
+  assert.match(html, /<span class="weigh-label">Portions you'll split it into<\/span>/);
+});

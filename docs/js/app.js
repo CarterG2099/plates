@@ -6612,6 +6612,20 @@ Alpine.data('planPage', () => ({
 
   get weighCostLine() { return prices.costLine(this.weighCost, this.weighing?.portions); },
 
+  /** Over the lines: they are the whole pot's amounts, already scaled to the times made. */
+  get potAmountsHint() {
+    const times = Number(this.weighing?.times) || 1;
+    return times === 1
+      ? 'Amounts are for the whole pot, not a serving.'
+      : `Amounts are for the whole pot, the recipe ${times}×, not a serving.`;
+  },
+
+  /** Under the box a line's amount is typed in: what the recipe says, and what goes in the box. */
+  lineUsedHint(line) {
+    const times = Number(this.weighing?.times) || 1;
+    return `The recipe${times === 1 ? '' : ` ${times}×`} says ${line.text}. Type what went in the whole pot.`;
+  },
+
   /** At the right of a line that went in: what it cost. */
   lineCost(line) { return prices.lineText(this.weighCost?.lines.find((l) => l.i === line.i)); },
 
