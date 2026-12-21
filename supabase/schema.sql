@@ -1751,3 +1751,11 @@ alter policy plates_progress_delete on storage.objects
         and (plates.is_owner(pp.owner_email) or (pp.together and plates.can_read(pp.owner_email)))
     )
   );
+
+-- ---- how many of something make one serving (added 2026-12-21) ----------------
+-- "One serving is 4 pieces": a count and its word, typed in by hand when the
+-- source never said, so a food logged in servings can be logged by the piece,
+-- slice, cracker or whatever the word is. Stored entries stay in servings.
+alter table plates.foods
+  add column if not exists serving_count numeric check (serving_count is null or serving_count > 0),
+  add column if not exists serving_count_unit text check (serving_count_unit is null or length(serving_count_unit) <= 30);

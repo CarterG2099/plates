@@ -1745,6 +1745,19 @@ function averageTiles(avg) {
     }));
 }
 
+/**
+ * The count chip before a food has a count: tapping it asks what one serving
+ * is. "Pieces" until told otherwise; the word asked for can be anything.
+ */
+const UNKNOWN_COUNT = { key: 'count', label: 'Pieces', unit: 'pieces' };
+
+/** The food's two count fields from what was typed, or null if not usable. */
+function countFields(count, word) {
+  const n = Number(count);
+  const w = String(word ?? '').trim().slice(0, 30);
+  return n > 0 && w ? { serving_count: n, serving_count_unit: w } : null;
+}
+
 Alpine.data('todayPage', () => ({
   get email() { return Alpine.store('ui').viewEmail; },   // the other person's while viewing their day
   get date() { return Alpine.store('ui').date; },
@@ -2063,6 +2076,9 @@ Alpine.data('todayPage', () => ({
   edit: null,       // { entry, item, amount, lens }
   sizeInput: '',    // one-time capture, for a food with no serving size yet
   sizeUnit: 'g',
+  countInput: '',   // "one serving is 4 pieces", see applyEditCount()
+  countWord: 'pieces',
+  countEditing: false,
 
   openEdit(entry) {
     // Their entries are theirs to change: viewing someone's day is read-only.
@@ -2080,6 +2096,9 @@ Alpine.data('todayPage', () => ({
     };
     this.sizeInput = '';
     this.sizeUnit = item?.serving_size_unit ?? 'g';
+    this.countInput = '';
+    this.countWord = item?.serving_count_unit ?? 'pieces';
+    this.countEditing = false;
   },
 
   closeEdit() { this.edit = null; },
@@ -2105,6 +2124,8 @@ Alpine.data('todayPage', () => ({
       calories: entry.calories,
       serving_size: item?.serving_size ?? null,
       serving_size_unit: item?.serving_size_unit ?? null,
+      serving_count: item?.serving_count ?? null,
+      serving_count_unit: item?.serving_count_unit ?? null,
     };
   },
 
@@ -2125,6 +2146,10 @@ Alpine.data('todayPage', () => ({
     const lenses = this.editBasis ? food.lensesFor(this.editBasis) : [];
     if (this.canMeasure && !this.servingSize && !lenses.some((l) => l.key === 'measure')) {
       lenses.splice(1, 0, { key: 'measure', label: this.servingSizeUnit, unit: this.servingSizeUnit });
+    }
+    // Same for a count: offered before it is known, and asked for when tapped.
+    if (this.canMeasure && !food.servingCount(this.edit.item)) {
+      lenses.splice(1, 0, UNKNOWN_COUNT);
     }
     return lenses;
   },
@@ -2148,7 +2173,9 @@ Alpine.data('todayPage', () => ({
    * "1.5 servings (2 skewers)" would be false, and pluralising it into
    * "3 skewers" would be inventing a figure nobody published.
    */
-  get editServingText() { return this.edit?.item?.serving_text || ''; },
+  get editServingText() {
+    return this.edit?.item?.serving_text || food.servingCountText(this.edit?.item);
+  },
 
   editMax() { return food.LENS_MAX[this.edit?.lens] ?? 100; },
   editStepSize() { return food.LENS_STEP[this.edit?.lens] ?? 1; },
@@ -2156,6 +2183,7 @@ Alpine.data('todayPage', () => ({
   get editUnitLabel() {
     const lens = this.editLenses.find((l) => l.key === this.edit?.lens);
     if (!lens) return '';
+    if (lens.key === 'count') return food.countWord(this.editAmount, lens.unit);
     if (lens.key !== 'serving') return lens.unit;
     return this.editAmount === 1 ? 'serving' : 'servings';
   },
@@ -2229,6 +2257,28 @@ Alpine.data('todayPage', () => ({
     });
     this.edit.amount = Math.round(this.editAmount * size * 10) / 10;
     this.sizeInput = '';
+    await Alpine.store('data').refresh();
+  },
+
+  editCount() { return food.servingCount(this.edit?.item); },
+  get editCountText() { return food.servingCountText(this.edit?.item); },
+
+  /** The count lens is lit and has nothing to count by yet, or is being corrected. */
+  get editAsksCount() {
+    return this.edit?.lens === 'count' && (this.countEditing || !food.servingCount(this.edit.item));
+  },
+
+  /** "One serving is 4 pieces", for the food; asked once like the weight is. */
+  async applyEditCount() {
+    const fields = countFields(this.countInput, this.countWord);
+    if (!fields || !this.edit?.item) return;
+
+    const quantity = this.editQuantity;
+    this.edit.item = await food.saveFood({ ...this.edit.item, ...fields });
+    this.edit.amount = food.fromQuantity(this.editBasis, quantity, 'count');
+    this.edit.held = { amount: this.edit.amount, quantity };
+    this.countInput = '';
+    this.countEditing = false;
     await Alpine.store('data').refresh();
   },
 
@@ -2431,6 +2481,9 @@ Alpine.data('logPage', () => ({
   draft: null,
 
   servingSize: '',      // review-form converter, see applyServingSize()
+  countInput: '',       // "one serving is 4 pieces", see applySheetCount()
+  countWord: 'pieces',
+  countEditing: false,
   menu: false,
   photoBusy: '',        // '' | 'label' | 'meal' | 'describe'
   photoError: '',
@@ -2661,6 +2714,13 @@ Alpine.data('logPage', () => ({
       amount: draft.default_qty ?? draft.serving_qty ?? 1,
       prefilled: false,
     };
+    this.resetCount(draft);
+  },
+
+  resetCount(item) {
+    this.countInput = '';
+    this.countWord = item?.serving_count_unit ?? 'pieces';
+    this.countEditing = false;
   },
 
   openSheet(item) {
@@ -2675,6 +2735,7 @@ Alpine.data('logPage', () => ({
       amount: item.lastQuantity ?? item.default_qty ?? item.serving_qty ?? 1,
       prefilled: item.lastQuantity != null,
     };
+    this.resetCount(item);
   },
 
   closeSheet() { this.sheet = null; },
@@ -2693,7 +2754,49 @@ Alpine.data('logPage', () => ({
 
   /** Which chips this food can offer — a weight needs no serving size, and a
    *  food with no calorie figure cannot be logged by calories. */
-  get sheetLenses() { return this.sheet ? food.lensesFor(this.sheet.food) : []; },
+  get sheetLenses() {
+    if (!this.sheet) return [];
+    const lenses = food.lensesFor(this.sheet.food);
+    // Offered before it is known, and asked for when tapped.
+    if (lenses[0]?.key === 'serving' && !food.servingCount(this.sheet.food)) lenses.splice(1, 0, UNKNOWN_COUNT);
+    return lenses;
+  },
+
+  sheetCount() { return food.servingCount(this.sheet?.food); },
+  get sheetCountText() { return food.servingCountText(this.sheet?.food); },
+
+  /** The count lens is lit and has nothing to count by yet, or is being corrected. */
+  get sheetAsksCount() {
+    return this.sheet?.lens === 'count' && (this.countEditing || !food.servingCount(this.sheet.food));
+  },
+
+  /**
+   * "One serving is 4 pieces", for the food. A food not yet saved keeps it on
+   * the draft, written with it on Log; one already saved is written now, so it
+   * is asked once and known everywhere after.
+   */
+  async applySheetCount() {
+    const fields = countFields(this.countInput, this.countWord);
+    if (!fields || !this.sheet) return;
+
+    const quantity = this.sheetQuantity;
+    if (this.sheet.pending) {
+      Object.assign(this.sheet.pending, fields);
+      this.sheet.food = { ...this.sheet.food, ...fields };
+    } else {
+      // The stored row, not the sheet's copy: that one carries what was last
+      // logged and other search extras with no column to sync to.
+      const row = await local.get('foods', this.sheet.food.id);
+      if (!row) return;
+      const saved = await food.saveFood({ ...row, ...fields });
+      this.sheet.food = { ...this.sheet.food, ...fields, updated_at: saved.updated_at };
+      await Alpine.store('data').refresh();
+    }
+    this.sheet.amount = food.fromQuantity(this.sheet.food, quantity, 'count');
+    this.sheet.held = { amount: this.sheet.amount, quantity };
+    this.countInput = '';
+    this.countEditing = false;
+  },
 
   /**
    * The number in the box, which is the state.
@@ -2740,7 +2843,9 @@ Alpine.data('logPage', () => ({
   },
 
   /** See editServingText — same line, same reasoning. */
-  get sheetServingText() { return this.sheet?.food?.serving_text || ''; },
+  get sheetServingText() {
+    return this.sheet?.food?.serving_text || food.servingCountText(this.sheet?.food);
+  },
 
   sheetMax() { return food.LENS_MAX[this.sheet?.lens] ?? 100; },
   sheetStep() { return food.LENS_STEP[this.sheet?.lens] ?? 1; },
@@ -2749,6 +2854,7 @@ Alpine.data('logPage', () => ({
   get sheetUnitLabel() {
     const lens = this.sheetLenses.find((l) => l.key === this.sheet?.lens);
     if (!lens) return '';
+    if (lens.key === 'count') return food.countWord(this.sheetAmount, lens.unit);
     if (lens.key !== 'serving') return lens.unit;
     return this.sheetAmount === 1 ? 'serving' : 'servings';
   },
@@ -4011,6 +4117,8 @@ Alpine.data('logPage', () => ({
       serving_size: numeric(d.serving_size),
       serving_size_unit: (d.serving_size_unit ?? '').trim() || null,
       serving_text: (d.serving_text ?? '').trim() || null,
+      serving_count: numeric(d.serving_count),
+      serving_count_unit: (d.serving_count_unit ?? '').trim() || null,
       default_qty: d.default_qty == null || d.default_qty === '' ? null : Number(d.default_qty),
       // Every nutrient the label can print, not just the six Today totals.
       // Naming them individually here is what quietly threw away the saturated

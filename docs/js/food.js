@@ -1039,10 +1039,10 @@ const ML_PER_FL_OZ = 29.5735295625;
 const IMPERIAL_OF = { g: 'oz', ml: 'fl oz' };
 
 /** Fixed, so the slider means the same thing on every food. */
-export const LENS_MAX = { serving: 10, measure: 500, imperial: 20, kcal: 1500 };
+export const LENS_MAX = { serving: 10, count: 40, measure: 500, imperial: 20, kcal: 1500 };
 
 /** What one drag-step moves, so a slider lands on a number worth reading. */
-export const LENS_STEP = { serving: 0.25, measure: 5, imperial: 0.25, kcal: 10 };
+export const LENS_STEP = { serving: 0.25, count: 1, measure: 5, imperial: 0.25, kcal: 10 };
 
 const per = (food) => Number(food?.serving_qty) || 1;
 
@@ -1051,6 +1051,37 @@ function measure(food) {
   const size = Number(food?.serving_size) || null;
   const unit = (food?.serving_size_unit ?? '').trim().toLowerCase();
   return size && IMPERIAL_OF[unit] ? { size, unit } : null;
+}
+
+/**
+ * How many of something one serving is — 4 pieces, 2 slices, 12 crackers —
+ * null when nobody has said. Only for a food logged in servings, since a count
+ * of grams means nothing.
+ */
+export function servingCount(food) {
+  const unit = (food?.serving_unit ?? '').trim().toLowerCase();
+  const count = Number(food?.serving_count) || 0;
+  const word = (food?.serving_count_unit ?? '').trim();
+  return unit === 'serving' && count > 0 && word ? { count, word } : null;
+}
+
+/**
+ * The count word for an amount, spelled for it: "1 piece", "4 pieces".
+ *
+ * The word is whatever was typed, which is usually the plural, since one
+ * serving is usually several. A trailing s comes off for exactly one ("glass"
+ * keeps its double s), and amountLabel adds one for anything else.
+ */
+export function countWord(n, word) {
+  const w = (word ?? '').trim();
+  if (Number(n) === 1) return w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+  return amountLabel(2, w).replace(/^2 /, '');
+}
+
+/** "4 pieces", for the label's "One serving is" line. */
+export function servingCountText(food) {
+  const c = servingCount(food);
+  return c ? `${round(c.count, 2)} ${countWord(c.count, c.word)}` : '';
 }
 
 /**
@@ -1070,6 +1101,8 @@ export function lensesFor(food) {
 
   const out = [];
   if (unit === 'serving') out.push({ key: 'serving', label: 'Servings', unit: 'serving' });
+  const c = servingCount(food);
+  if (c) out.push({ key: 'count', label: c.word.charAt(0).toUpperCase() + c.word.slice(1), unit: c.word });
   if (m) {
     out.push({ key: 'measure', label: m.unit, unit: m.unit });
     out.push({ key: 'imperial', label: IMPERIAL_OF[m.unit], unit: IMPERIAL_OF[m.unit] });
@@ -1087,6 +1120,10 @@ function factorFor(food, lens) {
 
   switch (lens) {
     case 'serving':  return unit === 'serving' ? 1 : (m ? m.size : null);
+    case 'count': {
+      const c = servingCount(food);
+      return c ? 1 / c.count : null;
+    }
     case 'measure':  return unit === 'serving' ? (m ? 1 / m.size : null) : 1;
     case 'imperial': {
       if (!m) return null;

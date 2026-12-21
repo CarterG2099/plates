@@ -761,8 +761,8 @@ test('a food with no calories on it cannot be logged by calories', () => {
 });
 
 test('the slider means the same thing on every food', () => {
-  assert.deepEqual(food.LENS_MAX, { serving: 10, measure: 500, imperial: 20, kcal: 1500 });
-  assert.deepEqual(food.LENS_STEP, { serving: 0.25, measure: 5, imperial: 0.25, kcal: 10 });
+  assert.deepEqual(food.LENS_MAX, { serving: 10, count: 40, measure: 500, imperial: 20, kcal: 1500 });
+  assert.deepEqual(food.LENS_STEP, { serving: 0.25, count: 1, measure: 5, imperial: 0.25, kcal: 10 });
 });
 
 // ---- made vs logged -----------------------------------------------------------

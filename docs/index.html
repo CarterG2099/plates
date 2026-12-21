@@ -496,7 +496,32 @@
                 </div>
               </template>
 
-              <template x-if="edit.lens !== 'measure' || servingSize">
+              <!-- What one serving counts as, asked once and written onto the
+                   food: "4 pieces", "2 slices", whatever the word is. -->
+              <template x-if="editAsksCount">
+                <div class="notice">
+                  How many make one serving? Count them off the label once and it
+                  is known from then on.
+                  <div class="serving-fix">
+                    <label class="field">
+                      <span>One serving is</span>
+                      <input type="number" inputmode="decimal" step="any" min="0" x-model="countInput">
+                    </label>
+                    <label class="field">
+                      <span>Of what</span>
+                      <input type="text" x-model="countWord" autocomplete="off" maxlength="30">
+                    </label>
+                    <button class="btn" @click="applyEditCount()"
+                            :disabled="!(Number(countInput) &gt; 0) || !countWord.trim()">Use it</button>
+                  </div>
+                </div>
+              </template>
+              <p class="prefill" x-show="edit.lens === 'count' &amp;&amp; !editAsksCount" x-cloak>
+                One serving is <span x-text="editCountText"></span> ·
+                <button class="link-btn" @click="countInput = String(editCount()?.count ?? ''); countEditing = true">Change</button>
+              </p>
+
+              <template x-if="(edit.lens !== 'measure' || servingSize) &amp;&amp; !editAsksCount">
                 <div style="display: contents;">
                   <div class="qty">
                     <button class="qty-step" @click="editStep(-1)" aria-label="Decrease"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -1564,7 +1589,32 @@
                 </template>
               </div>
 
-              <div class="qty">
+              <!-- What one serving counts as, asked once and written onto the
+                   food: "4 pieces", "2 slices", whatever the word is. -->
+              <template x-if="sheetAsksCount">
+                <div class="notice">
+                  How many make one serving? Count them off the label once and it
+                  is known from then on.
+                  <div class="serving-fix">
+                    <label class="field">
+                      <span>One serving is</span>
+                      <input type="number" inputmode="decimal" step="any" min="0" x-model="countInput">
+                    </label>
+                    <label class="field">
+                      <span>Of what</span>
+                      <input type="text" x-model="countWord" autocomplete="off" maxlength="30">
+                    </label>
+                    <button class="btn" @click="applySheetCount()"
+                            :disabled="!(Number(countInput) &gt; 0) || !countWord.trim()">Use it</button>
+                  </div>
+                </div>
+              </template>
+              <p class="prefill" x-show="sheet.lens === 'count' &amp;&amp; !sheetAsksCount" x-cloak>
+                One serving is <span x-text="sheetCountText"></span> ·
+                <button class="link-btn" @click="countInput = String(sheetCount()?.count ?? ''); countEditing = true">Change</button>
+              </p>
+
+              <div class="qty" x-show="!sheetAsksCount">
                 <button class="qty-step" @click="step(-1)" aria-label="Decrease"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                 <label class="qty-amount">
                   <input type="number" inputmode="decimal" step="any" min="0"
@@ -1577,7 +1627,7 @@
               <!-- The slider is the fast way and the box is the exact one; both
                    write the same number. Fixed range per unit, so the travel
                    means the same thing on every food. -->
-              <input class="qty-slider" type="range" min="0"
+              <input class="qty-slider" type="range" min="0" x-show="!sheetAsksCount"
                      :max="sheetMax()" :step="sheetStep()" x-model.number="sheet.amount"
                      :aria-label="`Amount in ${sheetUnitLabel}`">
 
