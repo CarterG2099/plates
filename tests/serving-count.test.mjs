@@ -107,8 +107,9 @@ test('the word can be anything, and Change corrects the count without moving the
   p.sheet.amount = 1;
   assert.equal(p.sheetUnitLabel, 'slice');
 
-  p.countEditing = true;
+  p.startSheetCount('chip');
   assert.equal(p.sheetAsksCount, true);
+  assert.equal(p.countInput, '2', 'the form starts on the count already used');
   p.countInput = '4';
   await p.applySheetCount();
   assert.equal(p.sheetQuantity, 0.5, 'still the half serving it was');
@@ -185,10 +186,72 @@ test('both sheets ask for the count in place of the amount, and offer Change onc
   assert.match(html, /<template x-if="sheetAsksCount">[\s\S]*?@click="applySheetCount\(\)"/);
   assert.match(html, /<div class="qty" x-show="!sheetAsksCount">/);
   assert.match(html, /class="qty-slider" type="range" min="0" x-show="!sheetAsksCount"/);
-  assert.match(html, /editCount\(\)\?\.count[^"]*countEditing = true">Change</);
-  assert.match(html, /sheetCount\(\)\?\.count[^"]*countEditing = true">Change</);
+  assert.match(html, /@click="startEditCount\('chip'\)">Change</);
+  assert.match(html, /@click="startSheetCount\('chip'\)">Change</);
 
   const schema = await read('../supabase/schema.sql');
   assert.match(schema, /add column if not exists serving_count numeric/);
   assert.match(schema, /add column if not exists serving_count_unit text/);
+});
+
+// ---- Add on the label ---------------------------------------------------------
+
+test('the label offers Add under the serving size when nobody has said, and saving it leaves the amount alone', async () => {
+  const p = await logPage();
+  const row = await local.save('foods', MANGO, ME);
+  p.openSheet(row);
+  p.sheet.amount = 1.25;
+  assert.equal(p.sheetCanCount, true);
+  assert.equal(p.sheetServingText, '', 'so Add shows');
+
+  p.startSheetCount('label');
+  assert.equal(p.countEditing, 'label');
+  assert.equal(p.sheetAsksCount, false, 'asked in the label, not over the amount');
+  p.countInput = '4';
+  p.countWord = 'pieces';
+  await p.applySheetCount();
+
+  assert.equal(p.countEditing, false);
+  assert.equal(p.sheet.lens, 'serving', 'still on servings');
+  assert.equal(p.sheet.amount, 1.25, 'still the same amount');
+  assert.equal(p.sheetServingText, '4 pieces');
+  assert.equal((await local.get('foods', row.id)).serving_count, 4);
+  assert.deepEqual(p.sheetLenses.map((l) => l.label), ['Servings', 'Pieces', 'kcal']);
+});
+
+test('a food measured in grams has nothing to add', async () => {
+  const p = await logPage();
+  p.openSheet(await local.save('foods', { ...MANGO, serving_qty: 100, serving_unit: 'g' }, ME));
+  assert.equal(p.sheetCanCount, false);
+});
+
+test('Add on a logged entry\'s label saves the count and keeps the amount', async () => {
+  await local.wipe();
+  Alpine.store('auth').session = { user: { email: ME } };
+  const row = await local.save('foods', MANGO, ME);
+  const entry = await food.logFood({ food: row, quantity: 1.5, unit: 'serving', ownerEmail: ME, date: new Date() });
+  await Alpine.store('data').refreshCore();
+  const t = Alpine.reactive(components.todayPage());
+
+  t.openEdit(entry);
+  assert.equal(t.editCanCount, true);
+  t.startEditCount('label');
+  t.countInput = '4';
+  t.countWord = 'pieces';
+  await t.applyEditCount();
+  assert.equal(t.edit.lens, 'serving');
+  assert.equal(t.edit.amount, 1.5);
+  assert.equal(t.editServingText, '4 pieces');
+  assert.equal((await local.get('foods', row.id)).serving_count, 4);
+});
+
+test('both labels carry Add, Edit and the form under the serving size', async () => {
+  const html = await read('../docs/index.html');
+  for (const [pre, P] of [['edit', 'Edit'], ['sheet', 'Sheet']]) {
+    const label = html.match(new RegExp(`<div class="nf-serving nf-serving-text" x-show="${pre}ServingText \\|\\| ${pre}CanCount"[\\s\\S]*?<div class="nf-calories">`))?.[0];
+    assert.ok(label, `${pre} label row`);
+    assert.match(label, new RegExp(`x-show="${pre}CanCount &amp;&amp; !${pre}ServingText &amp;&amp; countEditing !== 'label'"\\s*@click="start${P}Count\\('label'\\)">Add<`));
+    assert.match(label, new RegExp(`x-show="${pre}Count\\(\\) &amp;&amp; countEditing !== 'label'"\\s*@click="start${P}Count\\('label'\\)">Edit<`));
+    assert.match(label, new RegExp(`<template x-if="countEditing === 'label'">[\\s\\S]*@click="apply${P}Count\\(\\)"[\\s\\S]*>Save</button>[\\s\\S]*@click="countEditing = false">Cancel<`));
+  }
 });

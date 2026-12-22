@@ -2263,9 +2263,23 @@ Alpine.data('todayPage', () => ({
   editCount() { return food.servingCount(this.edit?.item); },
   get editCountText() { return food.servingCountText(this.edit?.item); },
 
-  /** The count lens is lit and has nothing to count by yet, or is being corrected. */
+  /**
+   * The count lens is lit and has nothing to count by yet, or Change was
+   * tapped beside it. Asked over the amount; Add on the label asks there.
+   */
   get editAsksCount() {
-    return this.edit?.lens === 'count' && (this.countEditing || !food.servingCount(this.edit.item));
+    return this.edit?.lens === 'count' && (this.countEditing === 'chip' || !food.servingCount(this.edit.item));
+  },
+
+  /** Only a food counted in servings can say how many of something a serving is. */
+  get editCanCount() {
+    return this.canMeasure;
+  },
+
+  /** Open the count form, over the amount ('chip') or in the label ('label'). */
+  startEditCount(where) {
+    this.countInput = String(this.editCount()?.count ?? '');
+    this.countEditing = where;
   },
 
   /** "One serving is 4 pieces", for the food; asked once like the weight is. */
@@ -2275,7 +2289,8 @@ Alpine.data('todayPage', () => ({
 
     const quantity = this.editQuantity;
     this.edit.item = await food.saveFood({ ...this.edit.item, ...fields });
-    this.edit.amount = food.fromQuantity(this.editBasis, quantity, 'count');
+    // Spelled in whichever chip is lit: Add on the label leaves servings as servings.
+    this.edit.amount = food.fromQuantity(this.editBasis, quantity, this.edit.lens);
     this.edit.held = { amount: this.edit.amount, quantity };
     this.countInput = '';
     this.countEditing = false;
@@ -2765,9 +2780,23 @@ Alpine.data('logPage', () => ({
   sheetCount() { return food.servingCount(this.sheet?.food); },
   get sheetCountText() { return food.servingCountText(this.sheet?.food); },
 
-  /** The count lens is lit and has nothing to count by yet, or is being corrected. */
+  /**
+   * The count lens is lit and has nothing to count by yet, or Change was
+   * tapped beside it. Asked over the amount; Add on the label asks there.
+   */
   get sheetAsksCount() {
-    return this.sheet?.lens === 'count' && (this.countEditing || !food.servingCount(this.sheet.food));
+    return this.sheet?.lens === 'count' && (this.countEditing === 'chip' || !food.servingCount(this.sheet.food));
+  },
+
+  /** Only a food counted in servings can say how many of something a serving is. */
+  get sheetCanCount() {
+    return food.lensesFor(this.sheet?.food)[0]?.key === 'serving';
+  },
+
+  /** Open the count form, over the amount ('chip') or in the label ('label'). */
+  startSheetCount(where) {
+    this.countInput = String(this.sheetCount()?.count ?? '');
+    this.countEditing = where;
   },
 
   /**
@@ -2792,7 +2821,8 @@ Alpine.data('logPage', () => ({
       this.sheet.food = { ...this.sheet.food, ...fields, updated_at: saved.updated_at };
       await Alpine.store('data').refresh();
     }
-    this.sheet.amount = food.fromQuantity(this.sheet.food, quantity, 'count');
+    // Spelled in whichever chip is lit: Add on the label leaves servings as servings.
+    this.sheet.amount = food.fromQuantity(this.sheet.food, quantity, this.sheet.lens);
     this.sheet.held = { amount: this.sheet.amount, quantity };
     this.countInput = '';
     this.countEditing = false;

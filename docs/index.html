@@ -518,7 +518,7 @@
               </template>
               <p class="prefill" x-show="edit.lens === 'count' &amp;&amp; !editAsksCount" x-cloak>
                 One serving is <span x-text="editCountText"></span> ·
-                <button class="link-btn" @click="countInput = String(editCount()?.count ?? ''); countEditing = true">Change</button>
+                <button class="link-btn" @click="startEditCount('chip')">Change</button>
               </p>
 
               <template x-if="(edit.lens !== 'measure' || servingSize) &amp;&amp; !editAsksCount">
@@ -589,9 +589,33 @@
                   <span>Serving size</span><span x-text="editServingLabel"></span>
                 </div>
                 <!-- What the box calls one serving, when it calls it anything. -->
-                <div class="nf-serving nf-serving-text" x-show="editServingText" x-cloak>
-                  <span>One serving is</span><span x-text="editServingText"></span>
+                <!-- Add when nobody has said, Edit once a count is known: the
+                     count is asked for right here, under the serving size. -->
+                <div class="nf-serving nf-serving-text" x-show="editServingText || editCanCount" x-cloak>
+                  <span>One serving is</span>
+                  <span>
+                    <span x-text="editServingText"></span>
+                    <button class="link-btn" x-show="editCanCount &amp;&amp; !editServingText &amp;&amp; countEditing !== 'label'"
+                            @click="startEditCount('label')">Add</button>
+                    <button class="link-btn" x-show="editCount() &amp;&amp; countEditing !== 'label'"
+                            @click="startEditCount('label')">Edit</button>
+                  </span>
                 </div>
+                <template x-if="countEditing === 'label'">
+                  <div class="serving-fix">
+                    <label class="field">
+                      <span>How many</span>
+                      <input type="number" inputmode="decimal" step="any" min="0" x-model="countInput">
+                    </label>
+                    <label class="field">
+                      <span>Of what</span>
+                      <input type="text" x-model="countWord" autocomplete="off" maxlength="30">
+                    </label>
+                    <button class="btn" @click="applyEditCount()"
+                            :disabled="!(Number(countInput) &gt; 0) || !countWord.trim()">Save</button>
+                    <button class="link-btn" @click="countEditing = false">Cancel</button>
+                  </div>
+                </template>
 
                 <div class="nf-calories">
                   <span>Calories</span><b x-text="editLabel.calories ?? '—'"></b>
@@ -1611,7 +1635,7 @@
               </template>
               <p class="prefill" x-show="sheet.lens === 'count' &amp;&amp; !sheetAsksCount" x-cloak>
                 One serving is <span x-text="sheetCountText"></span> ·
-                <button class="link-btn" @click="countInput = String(sheetCount()?.count ?? ''); countEditing = true">Change</button>
+                <button class="link-btn" @click="startSheetCount('chip')">Change</button>
               </p>
 
               <div class="qty" x-show="!sheetAsksCount">
@@ -1678,9 +1702,33 @@
                   <span>Serving size</span><span x-text="sheetServingLabel"></span>
                 </div>
                 <!-- What the box calls one serving, when it calls it anything. -->
-                <div class="nf-serving nf-serving-text" x-show="sheetServingText" x-cloak>
-                  <span>One serving is</span><span x-text="sheetServingText"></span>
+                <!-- Add when nobody has said, Edit once a count is known: the
+                     count is asked for right here, under the serving size. -->
+                <div class="nf-serving nf-serving-text" x-show="sheetServingText || sheetCanCount" x-cloak>
+                  <span>One serving is</span>
+                  <span>
+                    <span x-text="sheetServingText"></span>
+                    <button class="link-btn" x-show="sheetCanCount &amp;&amp; !sheetServingText &amp;&amp; countEditing !== 'label'"
+                            @click="startSheetCount('label')">Add</button>
+                    <button class="link-btn" x-show="sheetCount() &amp;&amp; countEditing !== 'label'"
+                            @click="startSheetCount('label')">Edit</button>
+                  </span>
                 </div>
+                <template x-if="countEditing === 'label'">
+                  <div class="serving-fix">
+                    <label class="field">
+                      <span>How many</span>
+                      <input type="number" inputmode="decimal" step="any" min="0" x-model="countInput">
+                    </label>
+                    <label class="field">
+                      <span>Of what</span>
+                      <input type="text" x-model="countWord" autocomplete="off" maxlength="30">
+                    </label>
+                    <button class="btn" @click="applySheetCount()"
+                            :disabled="!(Number(countInput) &gt; 0) || !countWord.trim()">Save</button>
+                    <button class="link-btn" @click="countEditing = false">Cancel</button>
+                  </div>
+                </template>
 
                 <div class="nf-calories">
                   <span>Calories</span><b x-text="sheetLabel.calories ?? '—'"></b>

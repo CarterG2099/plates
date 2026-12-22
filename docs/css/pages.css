@@ -2294,6 +2294,12 @@ button.loadout:disabled { cursor: default; }
 .serving-fix .field { flex: 1; margin: 0; }
 .serving-fix .btn   { flex: none; }
 
+/* In the label, under the serving size: narrower, so it wraps rather than
+   squeezing the two boxes to nothing. */
+.nutrition .serving-fix { flex-wrap: wrap; margin-bottom: var(--space-2); }
+.nutrition .serving-fix .field { min-width: 7rem; }
+.nf-serving-text .link-btn { margin-left: var(--space-1); }
+
 /* What the source actually returned for its serving fields. Diagnostic. */
 .servingraw {
   font-family: var(--font-sans);
