@@ -37,6 +37,21 @@ test('a price linked to the ingredient wins, the newest real one before any esti
   assert.equal(prices.matchPrice('chicken breast', [list[0], list[3]]).id, 1, 'linked, even an estimate, before a name that fits');
 });
 
+test('among linked prices Walmart\'s comes first, as recipes picks, then the newest; an estimate still last', () => {
+  const list = [
+    price(1, 'Chicken Breasts', '3 lb', 9, { store: "Smith's", ingredient_key: 'chicken breast', seen_on: '2026-12-20' }),
+    price(2, 'Chicken Breasts', '3 lb', 8, { store: 'Walmart Supercenter', ingredient_key: 'chicken breast', seen_on: '2026-12-01' }),
+    price(3, 'Chicken Breasts', '3 lb', 8.5, { store: 'walmart', ingredient_key: 'chicken breast', seen_on: '2026-12-10' }),
+    estimate(4, 'Chicken', '1 lb', 1, { ingredient_key: 'chicken breast', seen_on: '2026-12-31' }),
+  ];
+  assert.equal(prices.matchPrice('chicken breast', list).id, 3, "Walmart's newest, though Smith's was seen later");
+  assert.equal(prices.matchPrice('chicken breast', [list[0], list[3]]).id, 1, "Smith's when there is no Walmart, before the estimate");
+  assert.equal(prices.matchPrice('chicken breast', [
+    price(5, 'Chicken', '1 lb', 3, { store: 'Not Walmart', ingredient_key: 'chicken breast', seen_on: '2026-12-01' }),
+    price(6, 'Chicken', '1 lb', 3, { store: "Smith's", ingredient_key: 'chicken breast', seen_on: '2026-12-02' }),
+  ]).id, 6, 'only a store starting with the word Walmart');
+});
+
 test('by name: every word whole, plurals too, real before estimate, then names ending in it, then the shortest', () => {
   const list = [
     estimate(1, 'Onions', '3 lb', 3.47),

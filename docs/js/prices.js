@@ -67,7 +67,10 @@ function wordRe(w) {
  */
 export function matchPrice(key, prices) {
   const list = prices ?? [];
-  const order = (a, b) => Number(isEstimate(a)) - Number(isEstimate(b)) || newest(a, b);
+  // Walmart's when there is one, as recipes' costs.js picks, so the two apps
+  // cost the same food at the same store; an estimate still comes last.
+  const walmartFirst = (p) => (/^\s*walmart\b/i.test(String(p.store ?? '')) ? 0 : 1);
+  const order = (a, b) => Number(isEstimate(a)) - Number(isEstimate(b)) || walmartFirst(a) - walmartFirst(b) || newest(a, b);
   const linked = list.filter((p) => p.ingredient_key === key).sort(order);
   if (linked.length) return linked[0];
   const words = String(key ?? '').split(/[^a-zà-ÿ0-9]+/).filter((w) => w.length >= 3);
