@@ -60,17 +60,36 @@ function wordRe(w) {
 }
 
 /**
+ * How well a price's name fits the product picked for a line: the number of
+ * the product's words in it, when that is at least half of them, else 0. Every
+ * price linked to the food shares its plain words ("sweet peas"), so the
+ * product's own brand is what puts one ahead; two that fit as well as each
+ * other are left to the usual order, Walmart first.
+ */
+function productFit(productName, price) {
+  const words = String(productName ?? '').toLowerCase().split(/[^a-zà-ÿ0-9]+/).filter((w) => w.length >= 3);
+  if (!words.length) return 0;
+  const name = String(price?.name ?? '').toLowerCase();
+  const fit = words.filter((w) => wordRe(w).test(name)).length;
+  return fit * 2 >= words.length ? fit : 0;
+}
+
+/**
  * The price for ingredient `key`, or null: the one linked to it, else one
  * linked to nothing whose name has each of the key's words of 3+ letters.
  * Real prices before estimates; then names ending in the key's last word
  * ("cream" is Heavy Cream before Cream Cheese), the shortest, the newest.
  */
-export function matchPrice(key, prices) {
+export function matchPrice(key, prices, product = null) {
   const list = prices ?? [];
+  // The product picked for the line in a batch is what was bought, so a price
+  // for it comes before any store's; with none that fits, the usual order.
+  const fit = (p) => (product ? productFit(product, p) : 0);
   // Walmart's when there is one, as recipes' costs.js picks, so the two apps
   // cost the same food at the same store; an estimate still comes last.
   const walmartFirst = (p) => (/^\s*walmart\b/i.test(String(p.store ?? '')) ? 0 : 1);
-  const order = (a, b) => Number(isEstimate(a)) - Number(isEstimate(b)) || walmartFirst(a) - walmartFirst(b) || newest(a, b);
+  const order = (a, b) => fit(b) - fit(a) || Number(isEstimate(a)) - Number(isEstimate(b))
+    || walmartFirst(a) - walmartFirst(b) || newest(a, b);
   const linked = list.filter((p) => p.ingredient_key === key).sort(order);
   if (linked.length) return linked[0];
   const words = String(key ?? '').split(/[^a-zà-ÿ0-9]+/).filter((w) => w.length >= 3);
@@ -79,7 +98,7 @@ export function matchPrice(key, prices) {
   const fits = list.filter((p) => !p.ingredient_key && res.every((re) => re.test(String(p.name).toLowerCase())));
   const head = new RegExp(`${wordRe(words.at(-1)).source}\\W*$`);
   const endsIn = (p) => (head.test(String(p.name).toLowerCase()) ? 0 : 1);
-  fits.sort((a, b) => Number(isEstimate(a)) - Number(isEstimate(b))
+  fits.sort((a, b) => fit(b) - fit(a) || Number(isEstimate(a)) - Number(isEstimate(b))
     || endsIn(a) - endsIn(b) || String(a.name).length - String(b.name).length || newest(a, b));
   return fits[0] ?? null;
 }
@@ -133,9 +152,9 @@ export function batchCost(recipe, lines, extras, prices, learned = []) {
   const items = Array.isArray(recipe?.ingredient_items) ? recipe.ingredient_items : [];
   const ticking = (lines ?? []).some((l) => l.done);
   const out = [];
-  const price = (at, key, name, qty, unit) => {
+  const price = (at, key, name, qty, unit, product = null) => {
     if (free(key)) return { ...at, name, kind: 'free' };
-    const p = matchPrice(key, prices);
+    const p = matchPrice(key, prices, product);
     const c = p && amountCost({ key, qty, unit }, p, learned);
     if (!c) return { ...at, name, kind: 'unpriced', price: p ?? null };
     return { ...at, name, kind: 'priced', price: p, cost: c.cost, estimate: c.estimate || isEstimate(p) };
@@ -144,7 +163,7 @@ export function batchCost(recipe, lines, extras, prices, learned = []) {
     if (items[line.i]?.staple || line.status === 'skipped' || (ticking && !line.done)) continue;
     const [qty, unit] = line.status === 'changed' ? [line.used?.qty, line.used?.unit] : [line.qty, line.unit];
     if (qty == null) continue;
-    out.push(price({ i: line.i }, line.key, line.name, qty, unit));
+    out.push(price({ i: line.i }, line.key, line.name, qty, unit, line.product?.name));
   }
   for (const extra of extras ?? []) {
     const key = String(extra?.name ?? '').toLowerCase().trim().replace(/\s+/g, ' ');

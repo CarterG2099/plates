@@ -52,6 +52,65 @@ test('among linked prices Walmart\'s comes first, as recipes picks, then the new
   ]).id, 6, 'only a store starting with the word Walmart');
 });
 
+test('the product picked for a line in a batch puts its own price first, whatever the store', () => {
+  const linked = (id, store, name, seen_on) => price(id, name, '1 each', 1, { store, ingredient_key: 'k', seen_on });
+  const peas = [
+    linked(1, "Smith's", 'Kroger® Frozen Sweet Green Peas, 12 oz', '2026-12-22'),
+    linked(2, 'Walmart', 'Great Value Sweet Peas, 12 oz (Frozen) Steamable Bag', '2026-12-17'),
+  ];
+  assert.equal(prices.matchPrice('k', peas, 'Kroger Frozen Sweet Green Peas').id, 1, "Smith's, because that is what was picked");
+  assert.equal(prices.matchPrice('k', peas, 'Great Value Frozen Sweet Peas').id, 2);
+  assert.equal(prices.matchPrice('k', peas).id, 2, 'nothing picked: Walmart');
+  assert.equal(prices.matchPrice('k', peas, 'Kirkland Organic Garden Peas').id, 2, 'a pick with no price of its own: Walmart');
+  const few = [
+    linked(1, "Smith's", 'Kroger Frozen Sweet Green Peas', '2026-12-22'),
+    linked(2, 'Walmart', 'Great Value Sweet Peas', '2026-12-17'),
+  ];
+  assert.equal(prices.matchPrice('k', few, 'Kirkland Signature Organic Frozen Sweet Peas Bag').id, 2,
+    "three of its seven words is not the Kirkland bag, so it isn't Smith's either");
+
+  // A source's brand can come out odd; the most words in common still finds it.
+  const milk = [
+    linked(1, "Smith's", 'Kroger® 1% Lowfat Milk Quart, 1 qt', '2026-12-22'),
+    linked(2, 'Walmart', 'Great Value 1% Low-Fat Milk, Gallon', '2026-12-17'),
+  ];
+  assert.equal(prices.matchPrice('k', milk, 'Wal-Mart Stores  Inc. Great value, 1% low fat milk').id, 2);
+
+  // Both fit as well as each other: the usual order decides.
+  const cottage = [
+    linked(1, "Smith's", 'Kroger® 2% Low Fat Small Curd Cottage Cheese, 16 oz', '2026-12-22'),
+    linked(2, 'Walmart', 'Great Value 2% Low-fat Cottage Cheese, 24 oz', '2026-12-17'),
+  ];
+  assert.equal(prices.matchPrice('k', cottage, 'Great Value Low Fat Small Curd Cottage Cheese').id, 2);
+
+  const estimateFits = [
+    estimate(1, 'Kroger Frozen Sweet Green Peas', '12 oz', 1, { ingredient_key: 'k' }),
+    linked(2, 'Walmart', 'Great Value Sweet Peas', '2026-12-17'),
+  ];
+  assert.equal(prices.matchPrice('k', estimateFits, 'Kroger Frozen Sweet Green Peas').id, 1, 'picked wins over even an estimate');
+
+  const unlinked = [
+    price(1, 'Frozen Peas', '12 oz', 1, { store: 'Walmart' }),
+    price(2, 'Kroger Frozen Sweet Green Peas', '12 oz', 1, { store: "Smith's" }),
+  ];
+  assert.equal(prices.matchPrice('frozen peas', unlinked, 'Kroger Frozen Sweet Green Peas').id, 2, 'by name too');
+  assert.equal(prices.matchPrice('frozen peas', unlinked).id, 1);
+});
+
+test('a batch line costs at the price of the product picked for it', () => {
+  const peasAt = cook.linesOf(RECIPE, 3, { lines: [] }).find((l) => l.key === 'frozen peas').i;
+  const list = [
+    ...LIST.filter((p) => p.id !== 3),
+    price(30, 'Great Value Sweet Peas', '12 oz', 0.98, { ingredient_key: 'frozen peas', seen_on: '2026-12-17' }),
+    price(31, 'Kroger Frozen Sweet Green Peas', '12 oz', 1.5, { store: "Smith's", ingredient_key: 'frozen peas', seen_on: '2026-12-22' }),
+  ];
+  const peas = (run) => prices.batchCost(RECIPE, linesFor(run), [], list).lines.find((l) => l.name === 'frozen peas');
+  assert.equal(peas({ lines: [] }).price.id, 30, 'Walmart when nothing is picked');
+  const picked = { lines: [{ i: peasAt, product: { food_id: 'f', name: 'Kroger Frozen Sweet Green Peas', per100: {} } }] };
+  assert.equal(peas(picked).price.id, 31);
+  assert.equal(Math.round(peas(picked).cost * 100), 450, '36 oz at 1.50 a 12 oz bag');
+});
+
 test('by name: every word whole, plurals too, real before estimate, then names ending in it, then the shortest', () => {
   const list = [
     estimate(1, 'Onions', '3 lb', 3.47),
