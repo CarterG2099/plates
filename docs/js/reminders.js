@@ -320,17 +320,21 @@ export async function save(row) {
   };
 
   const query = row.isNew
-    ? db('reminders').insert({ id: row.id, kind: row.kind, ...fields })
+    ? db('reminders').insert({ id: row.id, kind: row.kind, ...(row.owner_email ? { owner_email: row.owner_email } : {}), ...fields })
     : db('reminders').update(fields).eq('id', row.id);
   const { data, error } = await query.select(COLUMNS).single();
   if (error) throw error;
   return data;
 }
 
-/** Save a whole draft: each time's row, and the soft delete of any time taken out. */
-export async function saveSeries(draft) {
+/**
+ * Save a whole draft: each time's row, and the soft delete of any time taken
+ * out. `ownerEmail` is whose a new row is, which is the person switched to;
+ * left out, the database files it under whoever is signed in.
+ */
+export async function saveSeries(draft, ownerEmail) {
   const saved = [];
-  for (const row of rowsOf(draft)) saved.push(await save(row));
+  for (const row of rowsOf(draft)) saved.push(await save(ownerEmail ? { ...row, owner_email: ownerEmail } : row));
   for (const id of draft.removed ?? []) await remove(id);
   return saved;
 }

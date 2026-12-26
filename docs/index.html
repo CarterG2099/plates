@@ -157,14 +157,15 @@
                goes straight to the profile, as it always did. -->
           <button class="tap avatar" @click="$store.ui.openWho()"
                   :class="$store.ui.viewAs && 'is-other'"
-                  :aria-label="$store.ui.viewAs ? `Viewing ${$store.ui.viewName}, switch person` : `${$store.auth.displayName}, switch person or profile`"
+                  :aria-label="$store.ui.viewAs ? `You're ${$store.ui.viewName}, switch person` : `${$store.auth.displayName}, switch person or profile`"
                   x-text="$store.ui.viewInitial"></button>
         </div>
       </header>
 
-      <!-- Says whose day this is, the whole time it is someone else's. -->
+      <!-- Says whose this is, the whole time it is someone else's: everything
+           done here is done as them. -->
       <div class="viewing-bar" x-show="$store.ui.viewAs" x-cloak role="status">
-        <span><b x-text="`Viewing ${$store.ui.viewName}`"></b> <small>read-only</small></span>
+        <span><b x-text="`You're ${$store.ui.viewName}`"></b> <small>everything here is theirs</small></span>
         <button class="btn" @click="$store.ui.backToMe()">Back to me</button>
       </div>
 
@@ -197,7 +198,7 @@
           </button>
           <span class="status-chip" :class="`is-${status.key}`" x-text="status.text"></span>
           <button class="tap" @click="$store.ui.shiftDay(1)" aria-label="Next day"><svg class="icon icon-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-          <button class="mine-only tap day-mark" x-show="!$store.ui.isFuture"
+          <button class="tap day-mark" x-show="!$store.ui.isFuture"
                   :class="{ 'is-complete': viewMark === true, 'is-incomplete': viewMark === false }"
                   @click="toggleDayMark()"
                   :aria-label="viewMark === true ? 'Mark day incomplete' : 'Mark day complete'"><svg class="icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
@@ -424,7 +425,7 @@
                 <small x-text="amountLabel(entry.quantity, entry.unit)"></small>
               </button>
               <span class="row-num" x-text="round(entry.calories)"></span>
-              <button class="mine-only tap" @click="removeEntry(entry.id)" :aria-label="`Remove ${entry.description}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              <button class="tap" @click="removeEntry(entry.id)" :aria-label="`Remove ${entry.description}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
             </div>
 
           </template>
@@ -445,9 +446,9 @@
                     <small x-text="amountLabel(entry.quantity, entry.unit)"></small>
                   </button>
                   <span class="row-num" x-text="round(entry.calories)"></span>
-                  <button class="mine-only tap tap-primary" @click="confirmPlanned(entry)"
+                  <button class="tap tap-primary" @click="confirmPlanned(entry)"
                           :aria-label="`Ate ${entry.description}`"><svg class="icon icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-                  <button class="mine-only tap" @click="removeEntry(entry.id)"
+                  <button class="tap" @click="removeEntry(entry.id)"
                           :aria-label="`Remove ${entry.description}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
                 </div>
               </template>
@@ -656,8 +657,8 @@
         </template>
 
         <!-- Meal prep --------------------------------------------------------- -->
-        <div class="mine-only section-head" style="margin-top: var(--space-4);"><span>Meal prep</span></div>
-        <div class="mine-only chips">
+        <div class="section-head" style="margin-top: var(--space-4);"><span>Meal prep</span></div>
+        <div class="chips">
           <button class="chip" x-show="entries.length" @click="openPrep('copy')">Copy day forward</button>
           <button class="chip" x-show="entries.length" @click="openPrep('save')">Save as template</button>
           <button class="chip" x-show="templates.length" @click="openPrep('apply')">Apply template</button>
@@ -1884,9 +1885,9 @@
               <button class="chip" @click="menu = true" aria-label="More options"><svg class="icon icon-more" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></button>
             </div>
 
-            <button class="mine-only btn btn-primary btn-block" @click="startEmpty()">Start workout</button>
+            <button class="btn btn-primary btn-block" @click="startEmpty()">Start workout</button>
 
-            <div class="mine-only stack">
+            <div class="stack">
               <div class="section-head">
                 <span>Routines</span>
                 <div class="chips">
@@ -3685,7 +3686,7 @@
                   <span x-text="weightSummary && weightSummary.toGo > 0 ? 'to go' : 'past target'"></span>
                 </div>
               </div>
-              <button class="mine-only btn" @click="openWeighing()">Log</button>
+              <button class="btn" @click="openWeighing()">Log</button>
             </div>
 
             <!-- One series, so the heading names it and no legend is needed.
@@ -4195,8 +4196,10 @@
               </div>
             </div>
 
+            <!-- Saved on the member row, which stays each person's own even
+                 when switched to them, so asked only of yourself. -->
             <template x-if="!mySex">
-              <div class="mine-only compare-ask">
+              <div class="compare-ask" x-show="!$store.ui.viewAs">
                 <p>Standards differ for men and women. Which should yours be measured against?</p>
                 <div class="btn-row">
                   <button class="btn" :disabled="sexSaving" @click="setSex('male')">Men's</button>
@@ -4307,7 +4310,7 @@
                   </span>
                 </div>
               </div>
-              <button class="mine-only btn" @click="editGoal()" x-text="goal ? 'Edit' : 'Set'"></button>
+              <button class="btn" @click="editGoal()" x-text="goal ? 'Edit' : 'Set'"></button>
             </div>
 
             <div class="macros" x-show="goal && goal.protein_target_g">
@@ -5003,7 +5006,7 @@
 
       <!-- The way food gets added. Log is a panel over this screen, not a
            destination you navigate to and come back from. -->
-      <div class="fab-stack" x-show="$store.ui.view === 'today' && !$store.ui.logOpen && !$store.ui.viewAs">
+      <div class="fab-stack" x-show="$store.ui.view === 'today' && !$store.ui.logOpen">
         <button class="fab fab-secondary" x-show="$store.ui.canScan"
                 @click="$store.ui.startScan()" aria-label="Scan a barcode">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -5191,7 +5194,7 @@
                 <span class="who-check" x-show="$store.ui.viewAs"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
               </button>
             </div>
-            <p class="setting-meta">Switching shows their Today, Train and Stats, read-only, until you switch back.</p>
+            <p class="setting-meta">Switching makes every screen theirs, to log, train and change as them, until you switch back. Messages stay yours.</p>
             <div class="card list-card">
               <button class="notify-row" @click="$store.ui.whoOpen = false; $store.ui.openProfile()">
                 <span class="notify-text"><b>Profile and settings</b><small>Watch, sign out</small></span>

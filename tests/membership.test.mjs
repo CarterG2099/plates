@@ -124,7 +124,8 @@ test('the schema closes the hash column to the members list and serves only your
 
 test('the partner label and the training chips both skip members who do not share', async () => {
   const app = await readFile(fileURLToPath(new URL('../docs/js/app.js', import.meta.url)), 'utf8');
-  assert.match(app, /partnerOf\(Alpine\.store\('auth'\)\.members, this\.me\)/);
+  // The other person from whoever the screens are acting as: switched to her, "theirs" is yours.
+  assert.match(app, /partnerOf\(Alpine\.store\('auth'\)\.members, this\.email\)\?\.display_name \|\| 'Theirs'/);
   assert.match(app, /m\.email\.toLowerCase\(\) !== me\.toLowerCase\(\) && m\.sharing !== false/);
 });
 

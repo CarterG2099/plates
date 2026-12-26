@@ -1759,3 +1759,73 @@ alter policy plates_progress_delete on storage.objects
 alter table plates.foods
   add column if not exists serving_count numeric check (serving_count is null or serving_count > 0),
   add column if not exists serving_count_unit text check (serving_count_unit is null or length(serving_count_unit) <= 30);
+
+-- ---- either of you can act as the other (added 2026-12-22) ---------------------
+-- Switching to the person you share with makes every screen theirs: you log,
+-- train, weigh in, set goals and reminders as them. So everything of theirs you
+-- can read, you can also change. Grants are mutual, so it works both ways; the
+-- test account has none and can change nothing of anyone's. Messages, chat keys,
+-- push subscriptions, membership and the grants themselves stay each person's
+-- own: an encrypted chat can't be read as someone else, and the rest is identity.
+create or replace function plates.can_write(row_owner text) returns boolean
+  language sql security definer stable set search_path = ''
+as $$
+  select plates.can_read(row_owner);
+$$;
+
+do $$
+declare
+  p record;
+  q text;
+  c text;
+  stmt text;
+begin
+  for p in
+    select tablename, policyname, cmd, qual, with_check from pg_policies
+    where schemaname = 'plates' and cmd <> 'SELECT'
+      and tablename in ('day_marks', 'day_templates', 'exercise_notes', 'exercises', 'food_log', 'foods',
+        'goals', 'meal_combos', 'progress_photos', 'routine_exercises', 'routines', 'session_sets',
+        'sessions', 'weight_log', 'notification_prefs', 'reminders')
+  loop
+    q := replace(replace(p.qual, 'plates.is_owner(owner_email)', 'plates.can_write(owner_email)'),
+                 '(owner_email = auth.email())', 'plates.can_write(owner_email)');
+    c := replace(replace(p.with_check, 'plates.is_owner(owner_email)', 'plates.can_write(owner_email)'),
+                 '(owner_email = auth.email())', 'plates.can_write(owner_email)');
+    stmt := format('alter policy %I on plates.%I', p.policyname, p.tablename);
+    if q is not null then stmt := stmt || format(' using (%s)', q); end if;
+    if c is not null then stmt := stmt || format(' with check (%s)', c); end if;
+    execute stmt;
+  end loop;
+end $$;
+
+alter policy plates_progress_delete on storage.objects
+  using (
+    bucket_id = 'plates-progress'
+    and exists (
+      select 1 from plates.progress_photos pp
+      where pp.object_path = storage.objects.name
+        and (plates.can_write(pp.owner_email) or (pp.together and plates.can_read(pp.owner_email)))
+    )
+  );
+
+-- A dose can be ticked as the other person too; the send is filed under the
+-- reminder's owner, not whoever tapped it.
+create or replace function plates.set_reminder_taken(p_reminder uuid, p_day date, p_taken boolean)
+  returns timestamptz
+  language plpgsql security definer set search_path = ''
+as $$
+declare
+  stamp timestamptz := case when p_taken then now() end;
+  who text;
+begin
+  select owner_email into who from plates.reminders
+    where id = p_reminder and kind not in ('morning', 'evening');
+  if who is null or not plates.can_write(who) then
+    raise exception 'not your reminder';
+  end if;
+  insert into plates.reminder_sends (reminder_id, owner_email, local_date, taken_at)
+    values (p_reminder, who, p_day, stamp)
+    on conflict (reminder_id, local_date) do update set taken_at = stamp;
+  return stamp;
+end;
+$$;

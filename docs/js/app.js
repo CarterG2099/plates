@@ -475,8 +475,7 @@ const MEMBERSHIP_KEY = 'plates:membership';
 let otherIndex = null;   // { email, version, index }
 
 function indexFor(email) {
-  const auth = Alpine.store('auth');
-  if (!email || email === auth.email) return raw.index;
+  if (!email || email === raw.indexEmail) return raw.index;
   const version = Alpine.store('data').trainVersion;
   if (otherIndex?.email !== email || otherIndex.version !== version) {
     otherIndex = { email, version, index: workout.buildIndex(raw.sessionSets, raw.sessions, email) };
@@ -939,17 +938,21 @@ Alpine.store('data', {
     Object.assign(raw, { exercises, routines, routineExercises, sessions, sessionSets, exerciseNotes });
 
     // Indexed once per refresh rather than per render.
-    raw.index = workout.buildIndex(sessionSets, sessions, Alpine.store('auth').email);
+    // Whoever the screens are acting as: switching to the other person makes
+    // Train theirs, their workout in progress and their history.
+    const who = Alpine.store('ui').viewEmail;
+    raw.index = workout.buildIndex(sessionSets, sessions, who);
+    raw.indexEmail = who;
     // Excluding the workout in progress, which is what makes "previous" mean the
     // last time rather than the set you just did — and makes a PR a PR against
     // history rather than against yourself ten seconds ago.
-    const running = workout.activeSession(sessions, Alpine.store('auth').email);
+    const running = workout.activeSession(sessions, who);
     raw.prior = workout.priorForm(raw.index, running?.id ?? null);
     // Same exclusion, so a stall flag describes the sessions before today and
     // does not vanish halfway through the set that would end it.
     raw.stalls = stats.stallMap(raw.index, running?.id ?? null);
     // A workout can be going on the watch too; check for its sets more often.
-    sync.workoutRunning(Boolean(running));
+    sync.workoutRunning(Boolean(running || workout.activeSession(sessions, Alpine.store('auth').email)));
     this.trainVersion++;
   },
 
@@ -1198,10 +1201,10 @@ Alpine.store('ui', {
     this.readyEstimate = null;
     writeReadyEstimate(null);
   },
-  /** The waiting estimate, if it is this account's. */
+  /** The waiting estimate, if it is for whoever the screens are acting as. */
   get myReadyEstimate() {
     const r = this.readyEstimate;
-    return r && r.owner === Alpine.store('auth').email ? r : null;
+    return r && r.owner === this.viewEmail ? r : null;
   },
   /** Open the log panel, which opens the waiting estimate where it belongs. */
   reviewEstimate() {
@@ -1271,7 +1274,12 @@ Alpine.store('ui', {
       this.notifications = (await push.isSubscribed()) ? 'on' : 'off';
     }
 
-    const email = Alpine.store('auth').email;
+    await this.loadPrefs();
+  },
+
+  /** The alerts' switches of whoever the screens are acting as. */
+  async loadPrefs() {
+    const email = this.viewEmail;
     if (!email) return;
     try { this.prefs = await push.loadPrefs(email); } catch { /* keep the defaults */ }
   },
@@ -1297,10 +1305,11 @@ Alpine.store('ui', {
 
   // ---- each other's day ----------------------------------------------------------
   //
-  // The two of you see everything of each other's: tap the avatar, pick the
-  // other person, and Today, Train and Stats show their day, read-only, under a
-  // bar that says so. Nothing here writes as them — every control that would is
-  // hidden while viewing (.mine-only), and RLS would refuse it anyway.
+  // The two of you can be each other: tap the avatar, pick the other person,
+  // and every screen is theirs, under a bar that says so. Logging, training,
+  // weighing in, goals and reminders all act as them (plates.can_write lets
+  // them land). Messages, the profile's sign-in and this phone's notification
+  // permission stay the signed-in person's.
 
   viewAs: '',        // the other person's email while viewing their day; '' is you
   whoOpen: false,    // the "whose day?" sheet
@@ -1333,9 +1342,14 @@ Alpine.store('ui', {
     this.viewAs = !email || email.toLowerCase() === me.toLowerCase() ? '' : email;
     this.whoOpen = false;
     this.nudgeOpen = false;
+    // Everything kept for one person is rebuilt for the other.
+    this.reminderList = reminders.ownedBy(this.reminderAll ?? [], this.viewEmail);
+    this.prefs = { ...push.DEFAULT_PREFS };
+    this.loadPrefs();
+    return Alpine.store('data').refreshTraining();
   },
 
-  backToMe() { this.viewPerson(''); },
+  backToMe() { return this.viewPerson(''); },
 
   /** One person's day in a line or two, for the switcher. */
   daySummary(email) {
@@ -1468,8 +1482,7 @@ Alpine.store('ui', {
   async loadReminders() {
     try {
       const all = await reminders.load();
-      const me = Alpine.store('auth').email;
-      this.reminderList = reminders.ownedBy(all, me);
+      this.reminderList = reminders.ownedBy(all, this.viewEmail);
       this.reminderAll = all;
       this.reminderToday = await reminders.loadToday();
       this.reminderError = '';
@@ -1569,7 +1582,7 @@ Alpine.store('ui', {
     this.reminderBusy = true;
     const { key, removed } = this.reminderDraft;
     try {
-      const saved = await reminders.saveSeries(this.reminderDraft);
+      const saved = await reminders.saveSeries(this.reminderDraft, this.viewEmail);
       const keep = this.reminderList.filter((r) => (r.series_id ?? r.id) !== key && !removed.includes(r.id));
       this.reminderList = reminders.sorted([...keep, ...saved]);
       this.reminderDraft = null;
@@ -1647,7 +1660,7 @@ Alpine.store('ui', {
 
   /** The automatic alerts' switches, saved straight away and put back on failure. */
   async togglePref(key) {
-    const email = Alpine.store('auth').email;
+    const email = this.viewEmail;
     const before = this.prefs[key];
     this.prefs = { ...this.prefs, [key]: !before };
     this.prefsBusy = true;
@@ -1960,8 +1973,7 @@ Alpine.data('todayPage', () => ({
   /** Every meds reminder that is on, whatever its days. */
   get allMeds() {
     const ui = Alpine.store('ui');
-    const list = ui.viewAs ? reminders.ownedBy(ui.reminderAll, ui.viewAs) : ui.reminderList;
-    return list.filter((r) => r.kind === 'meds' && r.enabled);
+    return ui.reminderList.filter((r) => r.kind === 'meds' && r.enabled);
   },
 
   /** The day on screen's doses: the meds that fall on its weekday. */
@@ -1976,11 +1988,8 @@ Alpine.data('todayPage', () => ({
    */
   get hasMeds() { return this.allMeds.length > 0; },
 
-  /** Your own doses, on today or a day gone — a dose ahead hasn't happened. */
-  get canTakeMeds() {
-    const ui = Alpine.store('ui');
-    return !ui.viewAs && !ui.isFuture;
-  },
+  /** On today or a day gone — a dose ahead hasn't happened. */
+  get canTakeMeds() { return !Alpine.store('ui').isFuture; },
 
   medTaken(m) { return Alpine.store('ui').takenLabel(m, Alpine.store('ui').viewDate); },
 
@@ -2081,8 +2090,6 @@ Alpine.data('todayPage', () => ({
   countEditing: false,
 
   openEdit(entry) {
-    // Their entries are theirs to change: viewing someone's day is read-only.
-    if (Alpine.store('ui').viewAs) return;
     const item = this.data.foods.find((f) => f.id === entry.food_id) ?? null;
     const basis = this.basisFor(entry, item);
     this.edit = {
@@ -2572,7 +2579,7 @@ Alpine.data('logPage', () => ({
     document.removeEventListener('paste', this.onLabelPaste);
   },
 
-  get email() { return Alpine.store('auth').email; },
+  get email() { return Alpine.store('ui').viewEmail; },   // the other person's while switched to them
   get data() { return snapshot(); },
 
   /** The most recent past day with entries and no verdict, or null. */
@@ -4238,7 +4245,7 @@ Alpine.data('trainPage', () => ({
     if (left > 0) restBuzz = setTimeout(() => { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }, left);
   },
 
-  get email() { return Alpine.store('auth').email; },
+  get email() { return Alpine.store('ui').viewEmail; },   // the other person's while switched to them
   get data() { return snapshotTraining(); },
 
   // Off the index, which resolved it once when the data was last refreshed.
@@ -5373,7 +5380,7 @@ Alpine.data('trainPage', () => ({
     ];
   },
 
-  get viewingOwner() { return Alpine.store('ui').viewAs || this.historyOwner || this.email; },
+  get viewingOwner() { return this.historyOwner || this.email; },
   get viewingSelf() { return this.viewingOwner.toLowerCase() === this.email.toLowerCase(); },
 
   get history() {
@@ -5988,7 +5995,7 @@ Alpine.store('pots', {
 });
 
 Alpine.data('planPage', () => ({
-  get email() { return Alpine.store('auth').email; },
+  get email() { return Alpine.store('ui').viewEmail; },   // the other person's while switched to them
 
   term: '',             // the recipe search
   picks: [],            // [{recipe_id, portions}] — unsaved
@@ -7071,14 +7078,15 @@ Alpine.data('statsPage', () => ({
 
   // While viewing the other person, their email, and their training index in
   // place of yours: every card below reads through these two.
-  // Always the signed-in person: Messages, the camera, progress photos, the PIN
-  // and anything saved here are yours, whoever's day the cards are showing.
+  // `me` is always the signed-in person: Messages, the photo PIN and the member
+  // row stay theirs. Everything else here, weigh-ins, goals and photos, is
+  // `email`'s, whoever the screens are acting as.
   get me() { return Alpine.store('auth').email; },
   get email() { return Alpine.store('ui').viewEmail; },
   get data() {
     const all = snapshotAll();
     const who = Alpine.store('ui').viewEmail;
-    return who === Alpine.store('auth').email ? all : { ...all, index: indexFor(who) };
+    return who === raw.indexEmail ? all : { ...all, index: indexFor(who) };
   },
 
   // ---- body weight ---------------------------------------------------------
@@ -7197,7 +7205,7 @@ Alpine.data('statsPage', () => ({
     const lb = Number(this.newWeight);
     if (!Number.isFinite(lb) || lb <= 0) return;
 
-    await stats.logWeight(lb, this.me);
+    await stats.logWeight(lb, this.email);
     this.newWeight = '';
     this.weighing = false;
     await Alpine.store('data').refresh();
@@ -7597,14 +7605,14 @@ Alpine.data('statsPage', () => ({
   },
 
   async saveGoal() {
-    await food.updateGoal(this.goal ?? {}, this.draft, this.me);
+    await food.updateGoal(this.goal ?? {}, this.draft, this.email);
     this.editing = false;
     await Alpine.store('data').refresh();
     Alpine.store('ui').flash('Targets updated');
   },
 
   async saveNewPhase() {
-    await food.startPhase(this.draft, this.goal, this.me);
+    await food.startPhase(this.draft, this.goal, this.email);
     this.editing = false;
     await Alpine.store('data').refresh();
     Alpine.store('ui').flash(`Started ${this.draft.phase}`);
@@ -7733,13 +7741,13 @@ Alpine.data('statsPage', () => ({
   ownerFilter: 'mine',
 
   get partnerName() {
-    return partnerOf(Alpine.store('auth').members, this.me)?.display_name || 'Theirs';
+    return partnerOf(Alpine.store('auth').members, this.email)?.display_name || 'Theirs';
   },
 
   /** Whose timeline is showing: yours, or the other person's. */
   get timelineEmail() {
-    if (this.ownerFilter === 'mine') return this.me;
-    return partnerOf(Alpine.store('auth').members, this.me)?.email ?? '';
+    if (this.ownerFilter === 'mine') return this.email;
+    return partnerOf(Alpine.store('auth').members, this.email)?.email ?? '';
   },
 
   /** Their own photos, and the ones of you both, which show in either timeline. */
@@ -7860,13 +7868,13 @@ Alpine.data('statsPage', () => ({
     return '';
   },
 
-  /** By who is signed in, not whose stats are open: email is the latter. */
+  /** As whoever the screens are acting as, the way they'd see it. */
   canEditPhoto(p) {
-    return progress.canEdit(p, this.me);
+    return progress.canEdit(p, this.email);
   },
 
   ownedBy(p) {
-    if (p.owner_email === this.me) return '';
+    if (p.owner_email === this.email) return '';
     const other = Alpine.store('auth').members
       .find((m) => m.email?.toLowerCase() === p.owner_email?.toLowerCase());
     return other?.display_name || p.owner_email;
@@ -8084,7 +8092,7 @@ Alpine.data('statsPage', () => ({
     this.retake();
     this.cameraSaving++;
     try {
-      await progress.addPhoto({ file: blob, takenOn: food.toDateOnly(new Date()), pose, note: '', together, ownerEmail: this.me });
+      await progress.addPhoto({ file: blob, takenOn: food.toDateOnly(new Date()), pose, note: '', together, ownerEmail: this.email });
       await Alpine.store('data').refresh();
       Alpine.store('ui').flash(`${together ? 'Together, ' : ''}${pose} saved`);
     } catch (error) {
@@ -8157,7 +8165,7 @@ Alpine.data('statsPage', () => ({
         pose: this.photoDraft.pose,
         note: this.photoDraft.note.trim(),
         together: this.photoDraft.together,
-        ownerEmail: this.me,
+        ownerEmail: this.email,
       });
       this.addingPhoto = false;
       this.photoFile = null;

@@ -2974,8 +2974,6 @@ button.time-chip:disabled { cursor: inherit; }
 
 /* ---- each other's day ------------------------------------------------------------ */
 
-/* Anything that would write is the signed-in person's alone; viewing hides it. */
-.app.is-viewing .mine-only { display: none !important; }
 
 .viewing-bar {
   display: flex;

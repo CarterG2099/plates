@@ -243,15 +243,15 @@ test('either of you can change a photo of you both; only its owner can change an
   assert.equal(progress.canEdit(solo, 'CARTER@example.com'), true, 'case does not matter');
 });
 
-test('the viewer offers editing by who is signed in, not whose stats are open', async () => {
+test('the viewer offers editing as whoever the screens are acting as, the way they would see it', async () => {
   const fs = await import('node:fs');
   const html = fs.readFileSync('docs/index.html', 'utf8');
   const viewer = html.slice(html.indexOf('class="photo-full"'), html.indexOf('<!-- Compare two'));
   assert.match(viewer, /<template x-if="canEditPhoto\(viewingPhoto\)">[\s\S]*Delete photo/);
   assert.match(viewer, /x-show="viewingPhoto\.note && !canEditPhoto\(viewingPhoto\)"/, 'the note shows read-only otherwise');
-  assert.doesNotMatch(viewer, /owner_email [!=]== email/, 'email is whose stats are open: the other person\'s in partner view');
+  assert.doesNotMatch(viewer, /owner_email [!=]== email/, 'compared in canEditPhoto, not in the markup');
   const app = fs.readFileSync('docs/js/app.js', 'utf8');
-  assert.match(app, /canEditPhoto\(p\) \{\s*return progress\.canEdit\(p, this\.me\);/);
+  assert.match(app, /canEditPhoto\(p\) \{\s*return progress\.canEdit\(p, this\.email\);/);
 });
 
 test('the database lets either of you change a photo of you both, and only that', async () => {

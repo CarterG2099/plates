@@ -1,9 +1,9 @@
 /**
  * Each other's day: switching to the other person shows their Today, Train and
- * Stats, read-only; nudges and cheers go to their phone through send-nudge.
+ * Stats; nudges and cheers go to their phone through send-nudge. Acting as
+ * them once switched is act-as.test.mjs.
  *
- * The two of you see everything of each other's. What must never happen is a
- * write landing as them, or their rows mixing into your own lists.
+ * What must never happen is their rows mixing into your own lists.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -118,16 +118,6 @@ test('the switcher sums up each person\'s day', async () => {
   assert.deepEqual(ui().daySummary(ME), ['1,449 of 2,100 kcal']);
 });
 
-test('viewing is read-only: an entry of hers does not open for editing', async () => {
-  signIn();
-  await seed();
-  const today = Alpine.reactive(components.todayPage());
-  ui().viewPerson(HER);
-  today.openEdit({ id: 'x', description: 'Hers', quantity: 1, unit: 'serving' });
-  assert.equal(today.edit ?? null, null);
-  ui().backToMe();
-});
-
 test('her Stats read her training, not yours', async () => {
   signIn();
   await seed();
@@ -212,24 +202,4 @@ test('send-nudge only reaches someone who shares with the sender, and records ea
   const a = await readFile(new URL('../supabase/functions/send-nudge/webpush.ts', import.meta.url), 'utf8');
   const b = await readFile(new URL('../supabase/functions/notify-idle-workouts/webpush.ts', import.meta.url), 'utf8');
   assert.equal(a, b, 'the webpush copies stay byte-identical');
-});
-
-// ---- markup ------------------------------------------------------------------------
-
-test('every control that writes is hidden while viewing, and the bar says whose day it is', async () => {
-  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
-  const css = await readFile(new URL('../docs/css/pages.css', import.meta.url), 'utf8');
-  assert.match(css, /\.app\.is-viewing \.mine-only \{ display: none !important; \}/);
-  assert.match(html, /'is-viewing': \$store\.ui\.viewAs/);
-  for (const control of [
-    'class="mine-only tap day-mark"',
-    'class="mine-only tap" @click="removeEntry(entry.id)"',
-    'class="mine-only tap tap-primary" @click="confirmPlanned(entry)"',
-    'class="mine-only btn btn-primary btn-block" @click="startEmpty()"',
-    'class="mine-only btn" @click="openWeighing()"',
-    'class="mine-only btn" @click="editGoal()"',
-  ]) assert.ok(html.includes(control), control);
-  assert.match(html, /x-show="\$store\.ui\.view === 'today' && !\$store\.ui\.logOpen && !\$store\.ui\.viewAs"/, 'no adding food to her day');
-  assert.match(html, /x-text="`Viewing \$\{\$store\.ui\.viewName\}`"/);
-  assert.match(html, /@click="\$store\.ui\.backToMe\(\)"/);
 });

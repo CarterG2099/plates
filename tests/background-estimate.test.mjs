@@ -53,7 +53,9 @@ test('closing either sheet mid-estimate raises the running banner', () => {
 
 test('the kept result is stored with whose it is, and reopened in the right place', () => {
   assert.match(fn('keepForLater(result, target, label) {'), /owner: this\.email/);
-  assert.match(app, /return r && r\.owner === Alpine\.store\('auth'\)\.email \? r : null;/);
+  // Whoever the screens are acting as: an estimate kept while switched to the
+  // other person is theirs, and comes back when switched to them again.
+  assert.match(app, /return r && r\.owner === this\.viewEmail \? r : null;/);
   assert.match(app, /if \(ready\.target === 'meal'\) this\.mealFromEstimate\(ready\.result\);\s*else this\.estimate = ready\.result;/);
 });
 
