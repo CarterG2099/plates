@@ -3206,8 +3206,8 @@
               <!-- A product that never said how much a serving is. -->
               <template x-if="weighing.weightFor">
                 <div class="weigh-step">
-                  <span class="card-label" x-text="`How much is one serving of ${usedLabel(weighing.weightFor.food)}?`"></span>
-                  <small class="plan-hint">The batch needs it to count this food. It's kept on the food, so you're asked once.</small>
+                  <span class="card-label" x-text="weightForQuestion"></span>
+                  <small class="plan-hint">Logging it by the serving never needed this, but the batch has to know how much of the recipe's amount a serving is. It's kept on the food, so you're asked once.</small>
                   <div class="cook-amount">
                     <input type="number" inputmode="decimal" step="any" min="0" x-model="weighing.weightFor.size" aria-label="One serving">
                     <select x-model="weighing.weightFor.unit" aria-label="Unit">

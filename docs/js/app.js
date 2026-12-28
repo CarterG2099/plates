@@ -6439,6 +6439,21 @@ Alpine.data('planPage', () => ({
 
   usedLabel(item) { return cook.productName(item); },
 
+  /**
+   * The question when a picked food never said how big its serving is. It's
+   * the label's serving being asked about, not the recipe's amount, which read
+   * as the same thing when it only said "How much is one serving of".
+   */
+  get weightForQuestion() {
+    const w = this.weighing?.weightFor;
+    if (!w) return '';
+    const name = this.usedLabel(w.food);
+    const kcal = w.food.calories == null || w.food.calories === '' ? null : Math.round(Number(w.food.calories));
+    return kcal == null
+      ? `How big is one serving of ${name} on its label?`
+      : `One serving of ${name} is ${kcal} kcal. How big is that serving on its label?`;
+  },
+
   /** A food that never said how much a serving is: asked once, and kept on the food. */
   async saveWeightFor() {
     const wf = this.weighing.weightFor;

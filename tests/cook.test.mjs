@@ -708,6 +708,12 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     assert.equal(ui.choosing, null);
     assert.equal((await local.all('food_log')).length, logged, 'still nothing logged');
     assert.equal(page.weighing.weightFor.food.id, 'f-plain', 'it never said what a serving weighs, so it asks');
+    assert.equal(page.weightForQuestion, 'One serving of Chicken breast, unweighed is 150 kcal. How big is that serving on its label?',
+      'about the label\'s serving, not the recipe\'s amount');
+    const kcal = page.weighing.weightFor.food.calories;
+    page.weighing.weightFor.food.calories = null;
+    assert.equal(page.weightForQuestion, 'How big is one serving of Chicken breast, unweighed on its label?', 'no calories to quote');
+    page.weighing.weightFor.food.calories = kcal;
     assert.equal(page.cookLines[0].product.name, 'Freshness Guaranteed Boneless, Skinless Chicken Breasts', 'nothing changes yet');
 
     page.weighing.weightFor.size = '';
@@ -776,6 +782,7 @@ test('the sheet\'s checklist, its line editor, added ingredients and the match p
   assert.match(sheet, /x-for="x in cookRun\.extras \?\? \[\]"[\s\S]*?@click="openMatch\(x\)"[\s\S]*?x-text="extraTag\(x\)"/);
   assert.match(sheet, /@click="pickMatch\(r\)"/);
   assert.match(sheet, /<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?@click="openUsed\(line\)"[\s\S]*?x-show="line\.product" @click="useGeneric\(line\)"/);
+  assert.match(sheet, /<template x-if="weighing\.weightFor">\s*<div class="weigh-step">\s*<span class="card-label" x-text="weightForQuestion"><\/span>/);
   assert.match(sheet, /<template x-if="weighing\.weightFor">[\s\S]*?x-model="weighing\.weightFor\.size"[\s\S]*?@click="saveWeightFor\(\)"/);
   // The weight question takes the sheet's place, as the match picker does.
   assert.equal((sheet.match(/!weighing\.matching && !weighing\.weightFor/g) ?? []).length, 3);
