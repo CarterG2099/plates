@@ -243,36 +243,6 @@ test('amounts read the way a recipe writes them, and round up', () => {
   assert.equal(g.roundUp(10.2), 11);
 });
 
-test('the week starts on Monday', () => {
-  assert.equal(g.weekOf(new Date(2026, 10, 5)), '2026-11-02');    // a Thursday
-  assert.equal(g.weekOf(new Date(2026, 10, 2)), '2026-11-02');    // the Monday itself
-  assert.equal(g.weekOf(new Date(2026, 10, 8)), '2026-11-02');    // the Sunday after
-});
-
-test('the plan on screen is the latest accepted, ignoring discarded ones', () => {
-  const plans = [
-    { id: 'a', accepted_at: '2026-11-01T00:00:00Z' },
-    { id: 'b', accepted_at: '2026-11-04T00:00:00Z' },
-    { id: 'c', accepted_at: '2026-11-05T00:00:00Z', deleted_at: 'x' },
-  ];
-  assert.equal(g.currentPlan(plans).id, 'b');
-  assert.equal(g.currentPlan([]), null);
-});
-
-test('the scale line says how much of the recipe to cook', () => {
-  assert.equal(g.scaleLine({ portions: 5, makes: 4 }), 'Makes 4 → cook ×1¼');
-  assert.equal(g.scaleLine({ portions: 4, makes: 4 }), 'Makes 4 → cook ×1');
-  assert.equal(g.scaleLine({ portions: 5, makes: 18 }), 'Makes 18 → cook ×0.28');
-  assert.equal(g.scaleLine({ portions: 5, makes: null }), 'Servings not listed · cook enough for 5');
-});
-
-const BRISKET = { id: 5, title: 'Texas Style Smoked Beef Brisket', servings_count: '18', calories: '955', protein_g: '56', carbs_g: '1', fat_g: '79', fiber_g: null };
-
-test('a recipe on the plan carries its portions and what it makes', () => {
-  assert.deepEqual(g.batchFor(RECIPES.get(1), 6), { recipe_id: 1, title: 'Peanut Chicken', portions: 6, makes: 4 });
-  assert.deepEqual(g.batchFor(RECIPES.get(3), 2), { recipe_id: 3, title: 'Mystery Stew', portions: 2, makes: null });
-});
-
 const ME = 'cgividen20@gmail.com';
 const AANA = 'aanabraithwaite@gmail.com';
 
@@ -314,18 +284,6 @@ test('Gemini reads only the recipes the recipes app has not', withPlanWeek({
   await g.ingredientsFor([1], byId);
   assert.equal(calls.length, 0, 'all read already: no call at all');
 }));
-
-test('accepting saves the batches as the plan locally, and no shopping list', async () => {
-  const batches = [g.batchFor(RECIPES.get(1), 4)];
-  const before = (await local.all('shopping_items')).length;
-  const plan = await g.acceptPlan({ batches, email: ME, now: new Date(2026, 10, 5, 12) });
-  assert.equal(plan.week_of, '2026-11-02');
-  assert.equal(plan.meals[0].portions, 4);
-  assert.equal(plan.meals[0].title, 'Peanut Chicken');
-  assert.equal((await local.all('shopping_items')).length, before, 'no shopping list is made');
-  const queued = (await local.outbox()).map((e) => e.table);
-  assert.ok(queued.includes('meal_plans'), 'queued for sync');
-});
 
 /** Answer plan-week the way the function does, and record what was asked. */
 function withPlanWeek(answers, fn) {
@@ -411,75 +369,6 @@ test('weights are asked once and kept; asking again for one already known update
 
 // ---- the Plan tab ---------------------------------------------------------------
 
-function planPage() {
-  Alpine.store('auth').session = { user: { email: ME } };
-  const page = Alpine.reactive(components.planPage());
-  page.recipeList = [...RECIPES.values(), { ...BRISKET, id: 5, created_by: ME }];
-  return page;
-}
-
-test('search finds recipes, adding one sets its portions to what it makes, and steps stay 1 to 99', () => {
-  const page = planPage();
-  page.term = 'chick';
-  assert.deepEqual(page.searchRows.map((r) => r.title), ['Peanut Chicken', 'Chicken Tacos']);
-  page.add(page.searchRows[0]);
-  assert.equal(page.term, '', 'the search clears for the next one');
-  assert.deepEqual(page.batches.map((b) => [b.title, b.portions]), [['Peanut Chicken', 4]]);
-  page.term = 'chick';
-  assert.deepEqual(page.searchRows.map((r) => r.title), ['Chicken Tacos'], 'an added recipe leaves the results');
-
-  page.add(RECIPES.get(3));
-  assert.equal(page.batches[1].portions, 4, 'a recipe that does not say what it makes starts at four');
-  page.step(0, 2);
-  assert.equal(page.batches[0].portions, 6);
-  page.step(1, -10);
-  assert.equal(page.batches[1].portions, 1);
-  page.removePick(0);
-  assert.deepEqual(page.batches.map((b) => b.title), ['Mystery Stew']);
-});
-
-test('saving the week keeps each recipe at its portions, asks nothing, and returns to Plan', withPlanWeek({}, async (calls) => {
-  const page = planPage();
-  page.planning = true;
-  page.add(RECIPES.get(1));
-  page.add({ ...BRISKET, id: 5 });
-  page.step(0, 4);                    // Peanut Chicken: 8 portions of a recipe that makes 4
-  // The plan on screen is the latest; a few ms after the last test's, not a tie with it.
-  await new Promise((resolve) => setTimeout(resolve, 3));
-  const online = navigator.onLine;
-  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
-  try { await page.savePlan(); } finally { Object.defineProperty(navigator, 'onLine', { value: online, configurable: true }); }
-  assert.equal(page.error, '');
-  assert.equal(calls.length, 0, 'nothing is fetched, so it works offline');
-  assert.equal(page.mode, 'home');
-  assert.deepEqual(page.plan.meals.map((b) => [b.title, b.portions]), [['Peanut Chicken', 8], ['Texas Style Smoked Beef Brisket', 18]]);
-  assert.deepEqual(page.picks, []);
-  assert.equal(page.busy, '');
-}));
-
-test('saving with no recipes chosen saves nothing', async () => {
-  const page = planPage();
-  await Alpine.store('data').refreshCore();
-  const was = page.plan?.id;
-  page.planning = true;
-  await page.savePlan();
-  assert.equal(page.plan?.id, was);
-  assert.equal(page.mode, 'prep');
-});
-
-test('Plan opens on the batches; a new week is a tap away and Back keeps the current one', async () => {
-  const page = planPage();
-  await Alpine.store('data').refreshCore();
-  assert.ok(page.plan, 'there is a plan');
-  assert.equal(page.mode, 'home');
-  assert.equal(page.openShopping, undefined, 'there is no shopping list to open');
-  page.planNext();
-  assert.equal(page.mode, 'prep');
-  page.cancelPlanning();
-  assert.equal(page.mode, 'home', 'and the current plan is kept until a new one is saved');
-  assert.ok(page.plan);
-});
-
 const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const html = await read('../docs/index.html');
 
@@ -489,14 +378,10 @@ test('Plan is a tab, mounted only while open, and swipeable', async () => {
   assert.match(await read('../docs/js/app.js'), /const TABS = \['today', 'plan', 'train', 'stats'\]/);
 });
 
-test('one screen to choose the week\'s recipes, and no shopping list or product sheet', () => {
-  assert.match(html, /<template x-if="mode === 'prep'">/);
-  assert.match(html, /<input type="search" x-model="term" placeholder="Search your recipes"/);
-  assert.match(html, /<button class="setting setting-text" @click="add\(r\)">/);
-  assert.match(html, /@click="step\(i, -1\)"/);
-  assert.match(html, /@click="savePlan\(\)"[^>]*x-text="[^"]*`Save the week · \$\{\$store\.ui\.count\(batches\.length, 'recipe'\)\}`/);
+test('no screen to choose the week\'s recipes, no shopping list or product sheet', () => {
   assert.match(html, /<template x-if="\$store\.ui\.naming">/);
   assert.match(html, /@click="\$store\.ui\.saveNaming\(\)">Save<\/button>/);
+  assert.doesNotMatch(html, /mode === 'prep'|savePlan|planNext|cancelPlanning|removePick|searchRows/, 'no weekly plan');
   assert.doesNotMatch(html, /mode === 'list'|x-if="choosing"|openProduct|toggleHave|openShopping|Shopping list|Walmart cart|cart\.url/);
   assert.doesNotMatch(html, /suggest\(|setCount|openSwap|mode === 'week'|takeShared|x-if="sharing"/);
 });

@@ -225,11 +225,11 @@ test('a batch that is not ready says what it needs and saves nothing; a pot can 
   assert.equal(page.weighing, null);
 });
 
-test('with nothing searched, the recipes on the current list come first', () => {
+test('with nothing searched, the sheet lists your recipes; there is no plan to put first', () => {
   const page = planPage();
-  Object.defineProperty(page, 'plan', { value: { meals: [{ recipe_id: 39 }] } });
   page.openWeigh();
-  assert.deepEqual(page.weighRows.map((r) => r.id), [39]);
+  assert.deepEqual(page.weighRows.map((r) => r.id), page.recipeList.slice(0, 12).map((r) => r.id));
+  assert.equal(page.plan, undefined);
 });
 
 // ---- wiring ------------------------------------------------------------------------
@@ -256,7 +256,7 @@ test('containers are shared with the household through can_read, never world-rea
 test('the Plan tab opens the sheet, and its steps are wired', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
-  assert.match(home, /<button @click="openWeigh\(\)"><span>Start a batch<\/span>/);
+  assert.match(home, /<button class="btn btn-primary btn-block" @click="openWeigh\(\)">Start a batch<\/button>/);
   const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'), html.indexOf('<!-- A shared product that came without its name'));
   assert.match(sheet, /x-for="r in weighRows"[\s\S]*?@click="pickWeighRecipe\(r\)"/);
   assert.match(sheet, /@click="stepTimes\(-0\.5\)"[\s\S]*?@click="stepTimes\(0\.5\)"/);
@@ -564,7 +564,7 @@ test('a cook under way is listed with how far along it is, and tapping it carrie
   assert.deepEqual([page.weighing.recipeId, page.weighing.runId, page.weighing.foodId], [62, runId, null]);
 });
 
-test('Plan\'s first screen is wired: start, carry on, open a past batch, a new week, and the sheet says when it is changing one', async () => {
+test('Plan\'s first screen is wired: start, carry on, open a past batch, and the sheet says when it is changing one', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
   assert.match(home, /x-for="c in cooking"[\s\S]*?x-text="cookingDetail\(c\)"[\s\S]*?@click="continueCooking\(c\)" x-text="cookingAction\(c\)"/);
@@ -572,9 +572,6 @@ test('Plan\'s first screen is wired: start, carry on, open a past batch, a new w
   const all = html.slice(html.indexOf('<template x-if="mode === \'batches\'">'), html.indexOf('<template x-if="mode === \'samsung\'">'));
   assert.match(all, /x-for="b in pastBatches"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="batchLine\(b\)"/);
   assert.match(all, /@click="homeView = null" aria-label="Back to Plan"/);
-  assert.match(home, /<div class="week-more" x-show="plan">[\s\S]*?@click="planNext\(\)">New week/);
-  const prep = html.slice(html.indexOf('<template x-if="mode === \'prep\'">'), html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
-  assert.match(prep, /@click="cancelPlanning\(\)" :disabled="busy">Back<\/button>/);
   const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
   assert.match(sheet, /x-text="weighing\.foodId \? 'Change this batch' : 'Weigh a cooked batch'"/);
   assert.match(sheet, /x-show="!weighing\.foodId" @click="weighing\.recipeId = null">Change/);

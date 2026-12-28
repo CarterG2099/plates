@@ -2912,50 +2912,18 @@
 
         <template x-if="mode === 'home'">
           <div class="plan-stack plan-home">
-            <!-- The week's recipes, each with Made it; weighing is a tap on one. -->
-            <section class="card week-card">
-              <div class="week-head">
-                <span class="card-label">This week</span>
-                <small x-text="weekSummary"></small>
+            <!-- No weekly plan: start a batch when you cook, carry on one under way. -->
+            <button class="btn btn-primary btn-block" @click="openWeigh()">Start a batch</button>
+            <template x-for="c in cooking" :key="c.run.id">
+              <div class="card week-cooking">
+                <span class="card-label">Cooking now</span>
+                <b x-text="c.recipe.title"></b>
+                <small x-text="cookingDetail(c)"></small>
+                <button class="btn btn-primary btn-block" @click="continueCooking(c)" x-text="cookingAction(c)"></button>
               </div>
-              <template x-if="weekAction">
-                <button class="btn btn-primary btn-block week-action" @click="doWeekAction()">
-                  <span x-text="weekAction.label"></span>
-                  <small x-show="weekAction.detail" x-text="weekAction.detail"></small>
-                </button>
-              </template>
+            </template>
 
-              <template x-for="c in cooking" :key="c.run.id">
-                <div class="week-cooking">
-                  <span class="card-label">Cooking now</span>
-                  <b x-text="c.recipe.title"></b>
-                  <small x-text="cookingDetail(c)"></small>
-                  <button class="btn btn-primary btn-block" @click="continueCooking(c)" x-text="cookingAction(c)"></button>
-                </div>
-              </template>
-
-              <div class="week-recipes" x-show="week.recipes.length">
-                <template x-for="r in week.recipes" :key="r.recipe_id">
-                  <div class="week-recipe">
-                    <button class="week-recipe-main" @click="weekTap(r)">
-                      <span class="row-text">
-                        <b x-text="r.title"></b>
-                        <small x-text="weekLine(r)"></small>
-                      </span>
-                      <span class="week-chip" :class="`is-${r.status}`" x-text="weekChip(r)"></span>
-                    </button>
-                    <button class="btn btn-primary week-made" x-show="r.status === 'ready'" @click="markMade(r)"
-                            :aria-label="`${r.title}: made it`">Made it</button>
-                  </div>
-                </template>
-              </div>
-
-              <div class="week-more" x-show="plan">
-                <button class="btn" @click="planNext()">New week</button>
-              </div>
-            </section>
-
-            <!-- What's been made and not eaten yet. Logs count down; you can say how many are left. -->
+            <!-- What's been made, until someone says none is left. -->
             <section class="plan-section">
               <div class="week-head">
                 <span class="card-label">In the fridge</span>
@@ -2977,7 +2945,6 @@
             </section>
 
             <nav class="plan-links">
-              <button @click="openWeigh()"><span>Start a batch</span><small>›</small></button>
               <button @click="$store.pots.show()"><span>Your pots</span><small>›</small></button>
               <button x-show="samsungMeals.length" @click="homeView = 'samsung'">
                 <span>Meals from Samsung</span><small class="is-due" x-text="`${samsungMeals.length} to go through ›`"></small>
@@ -3054,47 +3021,6 @@
             <p class="plan-review-help" x-text="reviewTotals"></p>
             <button class="btn btn-primary btn-block" @click="keepReviewed()" :disabled="!reviewReady">Keep</button>
             <button class="btn btn-block" @click="removeReviewed()">Remove</button>
-          </div>
-        </template>
-
-        <!-- Choosing: search a recipe, add it, set its portions; as many as you're cooking. -->
-        <template x-if="mode === 'prep'">
-          <div class="plan-stack">
-            <template x-for="(b, i) in batches" :key="b.recipe_id">
-              <article class="card plan-batch">
-                <div class="plan-batch-head">
-                  <div class="plan-batch-title">
-                    <h2 x-text="b.title"></h2>
-                    <small class="plan-scale" x-text="scaleLine(b)"></small>
-                  </div>
-                  <button class="tap" @click="removePick(i)" :aria-label="`Remove ${b.title}`"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-                </div>
-                <div class="plan-count">
-                  <span class="plan-count-name">Portions</span>
-                  <button class="chip" @click="step(i, -1)" :aria-label="`Fewer portions of ${b.title}`"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                  <span class="plan-count-n" x-text="b.portions"></span>
-                  <button class="chip" @click="step(i, 1)" :aria-label="`More portions of ${b.title}`"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                </div>
-              </article>
-            </template>
-
-            <div class="search">
-              <input type="search" x-model="term" placeholder="Search your recipes" aria-label="Search your recipes">
-            </div>
-            <div class="plan-swap-list">
-              <template x-for="r in searchRows" :key="r.id">
-                <button class="setting setting-text" @click="add(r)">
-                  <b x-text="r.title"></b>
-                  <small x-text="[(r.created_by || '').toLowerCase() === email.toLowerCase() ? 'Yours' : '', r.servings_count ? `Makes ${r.servings_count}` : ''].filter(Boolean).join(' · ')"></small>
-                </button>
-              </template>
-              <p class="empty" x-show="!searchRows.length" x-text="recipeList.length ? 'No recipe matches that.' : 'Loading your recipes…'"></p>
-            </div>
-
-            <p class="notice notice-error" x-show="error" x-text="error"></p>
-            <button class="btn btn-primary btn-block" @click="savePlan()" :disabled="busy || !batches.length"
-                    x-text="busy === 'saving' ? 'Saving…' : batches.length ? `Save the week · ${$store.ui.count(batches.length, 'recipe')}` : 'Add a recipe to start'"></button>
-            <button class="btn btn-block" @click="cancelPlanning()" :disabled="busy">Back</button>
           </div>
         </template>
 

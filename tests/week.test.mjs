@@ -11,68 +11,11 @@ import { loadApp } from './helpers/app.mjs';
 
 const { Alpine, components } = await loadApp();
 const week = await import('../docs/js/week.js');
-const grocery = await import('../docs/js/grocery.js');
 const local = await import('../docs/js/local.js');
 
 const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const ME = 'me@example.com';
 const PARTNER = 'partner@example.com';
-const HOUR = 3_600_000;
-
-const PLAN = { id: 'plan', accepted_at: '2026-12-14T10:00:00.000Z', meals: [
-  { recipe_id: 38, title: 'White Chili', portions: 6 },
-  { recipe_id: 39, title: 'Burrito Bowls', portions: 6 },
-  { recipe_id: 40, title: 'Lemon Chicken', portions: 4 },
-] };
-const item = (label, recipes, have, extra = {}) => ({ id: label, plan_id: 'plan', label, recipes, have, ...extra });
-const NOW = Date.parse('2026-12-14T18:00:00.000Z');
-
-// ---- the week ------------------------------------------------------------------------
-
-test('no plan yet: the week starts at picking its recipes', () => {
-  assert.deepEqual(week.weekOf({ plan: null, runs: [] }), { stage: 'list', recipes: [], made: 0 });
-});
-
-test('there is no shopping step: a plan with an old unbought list goes straight to cooking', () => {
-  const items = [item('chicken', ['White Chili'], false), item('beans', ['White Chili'], false)];
-  const w = week.weekOf({ plan: PLAN, items, runs: [], now: NOW });
-  assert.equal(w.stage, 'cook');
-  assert.deepEqual(w.recipes.map((r) => r.status), ['ready', 'ready', 'ready']);
-  assert.deepEqual(w.recipes[0], { recipe_id: 38, title: 'White Chili', portions: 6, run: null, status: 'ready' });
-  assert.deepEqual(Object.keys(w).sort(), ['made', 'recipes', 'stage']);
-});
-
-test('made, cooking and ready: a batch since the list was made, a cook under way, or neither', () => {
-  const runs = [
-    { id: 'made', recipe_id: 38, food_id: 'f', started_at: '2026-12-14T12:00:00.000Z', updated_at: '2026-12-14T13:00:00.000Z' },
-    { id: 'old', recipe_id: 40, food_id: 'g', started_at: '2026-12-01T12:00:00.000Z', updated_at: '2026-12-01T13:00:00.000Z' },
-    { id: 'cook', recipe_id: '39', food_id: null, started_at: '2026-12-14T17:00:00.000Z', updated_at: '2026-12-14T17:30:00.000Z' },
-    { id: 'gone', recipe_id: 40, food_id: 'h', started_at: '2026-12-14T12:00:00.000Z', deleted_at: '2026-12-14T12:30:00Z' },
-  ];
-  const w = week.weekOf({ plan: PLAN, runs, now: NOW });
-  assert.deepEqual(w.recipes.map((r) => [r.title, r.status, r.run?.id ?? null]),
-    [['White Chili', 'made', 'made'], ['Burrito Bowls', 'cooking', 'cook'], ['Lemon Chicken', 'ready', null]],
-    'a batch from before the list, or one removed, is not this week\'s');
-  assert.equal(w.made, 1);
-  assert.equal(w.stage, 'cook');
-});
-
-test('the newest batch since the list is the one a made recipe points at', () => {
-  const runs = [
-    { id: 'first', recipe_id: 38, food_id: 'f', started_at: '2026-12-14T11:00:00.000Z' },
-    { id: 'second', recipe_id: 38, food_id: 'g', started_at: '2026-12-14T15:00:00.000Z' },
-  ];
-  assert.equal(week.weekOf({ plan: PLAN, runs, now: NOW }).recipes[0].run.id, 'second');
-});
-
-test('done once every recipe is made, else cooking', () => {
-  const base = { plan: PLAN, runs: [], now: NOW };
-  assert.equal(week.weekOf(base).stage, 'cook');
-  const runs = PLAN.meals.map((m, i) => ({ id: `r${i}`, recipe_id: m.recipe_id, food_id: `f${i}`, started_at: '2026-12-14T12:00:00.000Z' }));
-  assert.equal(week.weekOf({ ...base, runs }).stage, 'done');
-  assert.equal(week.weekOf({ ...base, runs: runs.slice(1) }).stage, 'cook', 'one still to make');
-  assert.equal(week.weekOf({ ...base, plan: { ...PLAN, meals: [] } }).stage, 'cook', 'an empty plan is not done');
-});
 
 // ---- the fridge ------------------------------------------------------------------------
 
@@ -120,98 +63,31 @@ function planPage() {
   return page;
 }
 
-let clock = Date.parse('2026-12-14T09:00:00.000Z');
-async function newPlan() {
-  clock += HOUR;
-  const now = new Date(clock);
-  const batches = [grocery.batchFor(CHILI, 9), grocery.batchFor(BOWLS, 4)];
-  const plan = await grocery.acceptPlan({ batches, email: ME, now });
-  await Alpine.store('data').refreshCore();
-  return plan;
-}
-
-test('the week on screen: summary, no big button while there is cooking to do, each recipe\'s chip and line', async () => {
+test('a cook started from Start a batch shows under Cooking now, and tapping it carries it on', async () => {
   const page = planPage();
-  await newPlan();
-  assert.equal(page.week.stage, 'cook', 'straight to cooking once the recipes are picked');
-  assert.equal(page.weekSteps, undefined, 'there is no step bar');
-  assert.equal(page.weekSummary, '2 recipes · 13 portions');
-  assert.equal(page.weekAction, null, 'each recipe has its own Made it; weighing is a tap on it');
-  assert.deepEqual(page.week.recipes.map((r) => page.weekChip(r)), ['Weigh ›', 'Weigh ›']);
-  assert.equal(page.weekLine(page.week.recipes[0]), '9 portions · $1.00 each',
-    'the chili at 9 portions is 1.5 times: 3 lb of chicken at $12 for 4 lb, over 9');
-  assert.equal(page.weekLine(page.week.recipes[1]), '4 portions', 'nothing in the bowls is priced');
-});
-
-test('weighing from the week: tapping a recipe starts a cook, and tapping it again carries it on', async () => {
-  const page = planPage();
-  await newPlan();
-
-  page.weekTap(page.week.recipes[0]);
-  assert.equal(page.weighing.recipeId, 138, 'tapping a recipe not started opens the sheet on it');
+  page.openWeigh();
+  assert.deepEqual(page.weighRows.map((r) => r.id), [138, 139, 140], 'with nothing searched, your recipes');
+  page.weighing.term = 'bowl';
+  assert.deepEqual(page.weighRows.map((r) => r.id), [139]);
+  page.weighing.term = '';
+  await page.pickWeighRecipe(CHILI);
   for (const line of page.cookLines) await page.toggleCookLine(line);
   page.closeWeigh();
 
-  assert.equal(page.weekAction, null);
-  assert.equal(page.week.stage, 'cook');
   const c = page.cooking.find((x) => x.recipe.id === 138);
   assert.equal(page.cookingAction(c), 'Weigh it');
   assert.equal(page.cookingDetail(c), '2 of 2 in · $6.00 so far', '2 lb of chicken at $3 a lb; the onion has no price');
-  assert.equal(page.weekChip(page.week.recipes[0]), 'Cooking');
-  assert.equal(page.weekLine(page.week.recipes[0]), '9 portions', 'no estimate while it cooks');
-
-  page.weekTap(page.week.recipes[0]);
-  assert.equal(page.weighing.runId, c.run.id, 'tapping a cooking recipe carries it on');
+  assert.equal(page.cookingAction({ ...c, done: 1 }), 'Carry on');
+  page.continueCooking(c);
+  assert.equal(page.weighing.runId, c.run.id, 'tapping it carries it on');
   page.closeWeigh();
-  page.weekTap(page.week.recipes[1]);
-  assert.equal(page.weighing.recipeId, 139, 'tapping one not started starts it');
-  page.closeWeigh();
-});
 
-test('a times-and-a-half cook says so, and a made recipe shows its batch', async () => {
-  const page = planPage();
-  await newPlan();
-  await local.save('foods', { id: 'f-week', name: 'Week Chili', serving_size: 400, calories: 486.4, protein_g: 58 }, ME);
-  await local.save('cook_runs', { id: 'r-week', recipe_id: 138, food_id: 'f-week', times: 1.5, lines: [], extras: [],
-    started_at: new Date(clock + 60_000).toISOString(), weigh: { portions: 10 } }, ME);
+  const half = { run: { times: 1.5, lines: [], extras: [] }, recipe: BOWLS, done: 0, total: 1 };
+  assert.equal(page.cookingDetail(half), '0 of 1 in · ×1.5');
+  for (const r of await local.all('cook_runs')) {
+    if (!r.food_id) await local.save('cook_runs', { ...r, deleted_at: new Date().toISOString() }, ME);
+  }
   await Alpine.store('data').refreshCore();
-  const r = page.week.recipes[0];
-  assert.equal(r.status, 'made');
-  assert.equal(page.weekChip(r), 'Made');
-  assert.equal(page.weekLine(r), '10 portions · $0.90 each · 486 kcal', 'the portions it made, not the plan\'s 9: 3 lb of chicken at $3 over 10');
-  assert.equal(page.weekSummary, '1 of 2 made');
-  page.weekTap(r);
-  assert.equal(page.weighing.foodId, 'f-week', 'opens the batch to change it');
-  page.closeWeigh();
-
-  const c = { run: { times: 1.5, lines: [], extras: [] }, recipe: BOWLS, done: 0, total: 1 };
-  assert.equal(page.cookingDetail(c), '0 of 1 in · ×1.5');
-  assert.equal(page.weekLine({ status: 'made', run: { id: 'nowhere', weigh: {} }, portions: 3 }), '3 portions');
-  assert.equal(page.weekTap({ status: 'made', run: { id: 'nowhere' } }), undefined);
-  assert.equal(page.weekTap({ status: 'cooking', recipe_id: 999 }), undefined);
-  assert.equal(page.startRecipe({ recipe_id: 999 }), undefined);
-});
-
-test('no plan, and every recipe made: the button picks recipes', async () => {
-  const page = planPage();
-  Object.defineProperty(page, 'plan', { value: null });
-  assert.equal(page.week.stage, 'list');
-  assert.equal(page.weekSummary, '');
-  assert.deepEqual(page.weekAction, { label: 'Pick this week\'s recipes', detail: '' });
-  page.doWeekAction();
-  assert.equal(page.mode, 'prep');
-  page.cancelPlanning();
-
-  const done = planPage();
-  Object.defineProperty(done, 'week', { value: { stage: 'done', recipes: [{ status: 'made' }], made: 1 } });
-  assert.deepEqual(done.weekAction, { label: 'Pick the next recipes', detail: '' });
-  done.doWeekAction();
-  assert.equal(done.mode, 'prep');
-  done.cancelPlanning();
-
-  const cooking = planPage();
-  Object.defineProperty(cooking, 'week', { value: { stage: 'cook', recipes: [{ status: 'ready' }], made: 0 } });
-  assert.equal(cooking.weekAction, null, 'recipes still to make: no big button');
 });
 
 test('the fridge on screen: what it made, cost each, no countdown, and None left on the batch', async () => {
@@ -278,84 +154,6 @@ test('a fridge batch opens straight to the batch, and correcting it keeps the co
   assert.equal(page.weighing, null, 'a batch whose recipe is gone has nothing to open');
 });
 
-test('a recipe logged from the recipe itself since the list counts as made, by either of you', () => {
-  const foods = [
-    { id: 'chili-recipe', source: 'recipe', recipe_id: '38' },
-    { id: 'bowls-batch', source: 'batch', recipe_id: 39 },
-    { id: 'lemon-recipe', source: 'recipe', recipe_id: 40 },
-    { id: 'no-recipe', source: 'recipe', recipe_id: null },
-  ];
-  const log = [
-    { food_id: 'chili-recipe', logged_at: '2026-12-14T19:00:00+00:00', owner_email: PARTNER },
-    { food_id: 'bowls-batch', logged_at: '2026-12-14T19:00:00Z' },
-    { food_id: 'lemon-recipe', logged_at: '2026-12-13T19:00:00Z' },
-    { food_id: 'lemon-recipe', logged_at: '2026-12-14T19:00:00Z', is_planned: true },
-    { food_id: 'lemon-recipe', logged_at: '2026-12-14T19:00:00Z', deleted_at: '2026-12-14T20:00:00Z' },
-    { food_id: 'no-recipe', logged_at: '2026-12-14T19:00:00Z' },
-  ];
-  const w = week.weekOf({ plan: PLAN, runs: [], log, foods, now: NOW });
-  assert.deepEqual(w.recipes.map((r) => [r.title, r.status, r.run]),
-    [['White Chili', 'made', null], ['Burrito Bowls', 'ready', null], ['Lemon Chicken', 'ready', null]],
-    'a batch\'s food, a log from before the list, a planned or removed one, do not count');
-  const named = { ...PLAN, meals: [{ ...PLAN.meals[0], recipe_id: '38' }] };
-  assert.equal(week.weekOf({ plan: named, runs: [], log, foods, now: NOW }).made, 1, 'an id kept as text still matches');
-  assert.equal(week.weekOf({ plan: PLAN, runs: [], log, foods: undefined, now: NOW }).made, 0);
-  assert.equal(week.weekOf({ plan: PLAN, runs: [], log, foods: null, now: NOW }).made, 0);
-  assert.equal(week.weekOf({ plan: PLAN, runs: [], log: null, foods, now: NOW }).made, 0);
-  assert.equal(week.weekOf({ plan: PLAN, runs: [], log: undefined, foods, now: NOW }).made, 0);
-});
-
-test('a recipe made without weighing counts as made, and the plan keeps it', async () => {
-  const w = week.weekOf({ plan: { ...PLAN, meals: [{ ...PLAN.meals[0], made_at: '2026-12-14T12:00:00Z' }, ...PLAN.meals.slice(1)] },
-    runs: [], now: NOW });
-  assert.deepEqual(w.recipes[0], { recipe_id: 38, title: 'White Chili', portions: 6, run: null, status: 'made' });
-  assert.equal(w.made, 1);
-  const weighed = [{ id: 'made', recipe_id: 38, food_id: 'f', started_at: '2026-12-14T13:00:00.000Z' }];
-  assert.equal(week.weekOf({ plan: { ...PLAN, meals: [{ ...PLAN.meals[0], made_at: 'x' }] }, runs: weighed, now: NOW })
-    .recipes[0].run.id, 'made', 'weighed after all: the batch is shown');
-});
-
-test('Made it on screen: the week finishes without weighing', async () => {
-  const page = planPage();
-  // Cooks left open by the tests above would make the chili Cooking.
-  for (const r of await local.all('cook_runs')) {
-    if (!r.food_id && [138, 139].includes(Number(r.recipe_id))) await local.save('cook_runs', { ...r, deleted_at: new Date().toISOString() }, ME);
-  }
-  const plan = await newPlan();
-  assert.equal(page.week.stage, 'cook');
-
-  const inFridge = page.fridge.length;
-  await page.markMade(page.week.recipes[1]);
-  const bowls = page.week.recipes[1];
-  assert.equal(bowls.status, 'made');
-  assert.equal(page.weekChip(bowls), 'Made');
-  assert.equal(page.weekLine(bowls), '4 portions · not weighed');
-  assert.equal(page.weekSummary, '1 of 2 made');
-  page.weekTap(bowls);
-  assert.equal(page.weighing.recipeId, 139, 'tapping it can still weigh it');
-  page.closeWeigh();
-  assert.equal(page.week.recipes[0].status, 'ready', 'the other recipe is untouched');
-
-  await page.markMade(page.week.recipes[0]);
-  assert.equal(page.week.stage, 'done');
-  assert.deepEqual(page.weekAction, { label: 'Pick the next recipes', detail: '' });
-  const saved = (await local.all('meal_plans')).find((p) => p.id === plan.id);
-  assert.ok(saved.meals.every((m) => m.made_at), 'kept on the plan');
-  assert.equal(saved.meals.length, 2);
-  assert.equal(saved.owner_email, ME);
-  assert.equal(page.fridge.length, inFridge, 'nothing goes in the fridge without a batch');
-});
-
-test('marking one made changes only that one', async () => {
-  const plan = await local.save('meal_plans', { week_of: '2026-12-14', accepted_at: '2026-01-01T00:00:00Z',
-    meals: [{ recipe_id: 1, title: 'A' }, { recipe_id: '2', title: 'B' }] }, PARTNER);
-  const row = await week.markMade(plan, 2, new Date('2026-12-14T20:00:00.000Z'));
-  assert.deepEqual(row.meals, [{ recipe_id: 1, title: 'A' }, { recipe_id: '2', title: 'B', made_at: '2026-12-14T20:00:00.000Z' }]);
-  assert.equal(row.owner_email, PARTNER, 'still the plan of whoever made it');
-  assert.equal(row.id, plan.id);
-  assert.deepEqual((await week.markMade({ ...plan, meals: null }, 2)).meals, []);
-});
-
 test('All batches lists more than the ten the old screen did', async () => {
   for (let i = 0; i < 12; i += 1) {
     await local.save('foods', { id: `f-many-${i}`, name: `Many ${i}`, serving_size: 300 }, ME);
@@ -378,19 +176,19 @@ test('All batches and Samsung meals open over the screen and come back', () => {
   assert.equal(page.mode, 'home');
 });
 
-test('the screen is wired: the week, the fridge, None left on the batch and the small links', async () => {
+test('the screen is wired: Start a batch, cooking now, the fridge, None left on the batch and the small links', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
   assert.doesNotMatch(html, /weekSteps|week-steps|fridgeShare|fridgeCount|is-low'/, 'no step bar and no countdown');
-  assert.match(home, /<template x-if="weekAction">\s*<button[^>]*@click="doWeekAction\(\)">\s*<span x-text="weekAction\.label"><\/span>\s*<small x-show="weekAction\.detail" x-text="weekAction\.detail">/);
-  assert.match(home, /x-for="r in week\.recipes"[\s\S]*?@click="weekTap\(r\)"[\s\S]*?x-text="weekLine\(r\)"[\s\S]*?:class="`is-\$\{r\.status\}`" x-text="weekChip\(r\)"/);
-  assert.match(home, /<button class="btn btn-primary week-made" x-show="r\.status === 'ready'" @click="markMade\(r\)"[\s\S]*?>Made it<\/button>/);
-  assert.match(home, /<div class="week-more" x-show="plan">\s*<button class="btn" @click="planNext\(\)">New week<\/button>\s*<\/div>/);
+  assert.match(home, /^<template x-if="mode === 'home'">\s*<div class="plan-stack plan-home">\s*<!--[^>]*-->\s*<button class="btn btn-primary btn-block" @click="openWeigh\(\)">Start a batch<\/button>/,
+    'Start a batch comes first');
+  assert.match(home, /<template x-for="c in cooking" :key="c\.run\.id">\s*<div class="card week-cooking">[\s\S]*?x-text="cookingDetail\(c\)"[\s\S]*?@click="continueCooking\(c\)" x-text="cookingAction\(c\)"/);
+  assert.doesNotMatch(html, /weekAction|weekTap|weekChip|weekLine|weekSummary|markMade|planNext|savePlan|mode === 'prep'|>This week<|New week|Made it</, 'no weekly plan');
   assert.doesNotMatch(html, /boughtAll|boughtShare|openShopping|Bought it all|'shop'/, 'no shopping step left on screen');
   assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?x-show="fridgeLine\(b\)" x-text="fridgeLine\(b\)"/);
   assert.match(home, /x-text="count\(fridge\.length, 'batch', 'batches'\)"/);
-  assert.match(home, /<nav class="plan-links">[\s\S]*?Start a batch[\s\S]*?Your pots[\s\S]*?x-show="samsungMeals\.length" @click="homeView = 'samsung'"/);
-  assert.ok(home.indexOf('week-card') < home.indexOf('In the fridge'), 'the week, then the fridge');
+  assert.match(home, /<nav class="plan-links">\s*<button @click="\$store\.pots\.show\(\)"><span>Your pots[\s\S]*?x-show="samsungMeals\.length" @click="homeView = 'samsung'"/);
+  assert.ok(home.indexOf('week-cooking') < home.indexOf('In the fridge'), 'cooking now, then the fridge');
   assert.ok(home.indexOf('In the fridge') < home.indexOf('plan-links'), 'the links last');
 
   const samsung = html.slice(html.indexOf('<template x-if="mode === \'samsung\'">'), html.indexOf('<template x-if="mode === \'review\'">'));
@@ -403,20 +201,8 @@ test('the screen is wired: the week, the fridge, None left on the batch and the 
   assert.doesNotMatch(html, /leftForm|openLeft|saveLeft|stepLeft|leftToBatch|How many are left\?/, 'no left sheet');
 
   const css = await read('../docs/css/pages.css');
-  assert.doesNotMatch(css, /\.week-steps|\.bar\b|\.week-skip/, 'their styles are gone too');
-  assert.match(css, /\.week-made \{/);
+  assert.doesNotMatch(css, /\.week-steps|\.bar\b|\.week-skip|\.week-made|\.week-card|\.week-recipe|\.week-chip|\.plan-batch|\.plan-count/, 'their styles are gone too');
 
   const sw = await read('../docs/sw.js');
   assert.match(sw, /'\/js\/week\.js',/);
-});
-
-test('on screen, the chili logged from its recipe after the list says Made, not weighed', async () => {
-  const page = planPage();
-  await newPlan();
-  assert.equal(page.week.recipes[0].status, 'ready');
-  await local.save('foods', { id: 'f-chili-recipe', name: 'Week Chili', source: 'recipe', recipe_id: 138, brand: 'Recipe' }, ME);
-  await local.save('food_log', { food_id: 'f-chili-recipe', quantity: 1, unit: 'serving', logged_at: new Date(clock + 60_000).toISOString() }, ME);
-  await Alpine.store('data').refreshCore();
-  assert.equal(page.week.recipes[0].status, 'made');
-  assert.equal(page.weekLine(page.week.recipes[0]), '9 portions · not weighed');
 });

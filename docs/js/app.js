@@ -5895,9 +5895,9 @@ const tracksPointer = (event) =>
   event.pointerType === 'mouse' || event.type === 'pointerdown' || event.buttons > 0;
 
 /**
- * The Plan tab: meal prep. Search your recipes and add the ones you're cooking
- * this week with how many portions of each. Shared by the household — see
- * grocery.js. The recipes stay a draft here until saved as the week's plan.
+ * The Plan tab: meal prep. What's cooking now, the batches in the fridge, and
+ * weighing a new one. There's no weekly plan: recipes are cooked as they come
+ * and rarely all eaten in a week.
  */
 
 /** Weights already asked of Gemini this session, so a failed or empty answer isn't asked again in a loop. */
@@ -5995,11 +5995,6 @@ Alpine.store('pots', {
 Alpine.data('planPage', () => ({
   get email() { return Alpine.store('ui').viewEmail; },   // the other person's while switched to them
 
-  term: '',             // the recipe search
-  picks: [],            // [{recipe_id, portions}] — unsaved
-  planning: false,      // choosing the week's recipes
-  busy: '',             // '' | 'saving'
-  error: '',
   recipeList: [],       // every recipe, yours first
   weighing: null,       // the batch sheet: {recipeId, term, servings, times, containerId, full, portions, error, saving}
   potForm: null,        // a container being added or changed: {id, name, grams, error}
@@ -6020,104 +6015,15 @@ Alpine.data('planPage', () => ({
     this.recipeList = ours(await book.load());
   },
 
-  get plan() { return grocery.currentPlan(snapshot().mealPlans); },
-
-  /**
-   * Which screen. Plan opens on the batches (home); choosing the week's
-   * recipes is a tap away.
-   */
+  /** Which screen: Plan opens on cooking now and the fridge (home). */
   get mode() {
     if (this.reviewing) return 'review';
-    if (this.planning) return 'prep';
     return this.homeView ?? 'home';
   },
 
-  // ---- the week: recipes, cook, weigh ---------------------------------------------
-
   count(n, singular, plural) { return stats.count(n, singular, plural); },
 
-  get week() {
-    const data = snapshot();
-    return week.weekOf({ plan: this.plan, runs: data.cookRuns, log: data.log, foods: data.foods });
-  },
-
-  /** "3 recipes · 18 portions", "1 of 3 made", or nothing with no list. */
-  get weekSummary() {
-    const w = this.week;
-    if (!w.recipes.length) return '';
-    if (w.made) return `${w.made} of ${w.recipes.length} made`;
-    const portions = w.recipes.reduce((n, r) => n + (Number(r.portions) || 0), 0);
-    return `${stats.count(w.recipes.length, 'recipe')} · ${stats.count(portions, 'portion')}`;
-  },
-
-  /**
-   * The big button, only when there's nothing to cook: picking recipes. Each
-   * recipe on the week has its own Made it, and weighing is a tap on it.
-   */
-  get weekAction() {
-    const w = this.week;
-    if (w.stage === 'list') return { label: 'Pick this week\'s recipes', detail: '' };
-    if (w.stage === 'done') return { label: 'Pick the next recipes', detail: '' };
-    return null;
-  },
-
-  doWeekAction() { return this.planNext(); },
-
-  /** On the chip at a recipe's right. */
-  weekChip(r) {
-    if (r.status === 'made') return 'Made';
-    if (r.status === 'cooking') return 'Cooking';
-    return 'Weigh ›';
-  },
-
-  /** "6 portions · ~$1.74 each", from the batch once it's made, else the recipe at the plan's portions. */
-  weekLine(r) {
-    if (r.status === 'made' && !r.run) return `${stats.count(r.portions, 'portion')} · not weighed`;
-    if (r.status === 'made') {
-      const b = this.pastBatches.find((x) => x.run.id === r.run.id);
-      const each = b ? this.costEach(b) : '';
-      const kcal = b?.food.calories != null ? `${Math.round(b.food.calories)} kcal` : '';
-      const portions = Number(r.run.weigh?.portions) || r.portions;
-      return [stats.count(portions, 'portion'), each && `${each} each`, kcal].filter(Boolean).join(' · ');
-    }
-    const recipe = this.recipesById.get(Number(r.recipe_id));
-    let each = '';
-    if (recipe && r.status !== 'cooking') {
-      const makes = grocery.recipeYield(recipe);
-      const times = makes ? r.portions / makes : 1;
-      const data = snapshot();
-      const cost = prices.batchCost(recipe, cook.linesOf(recipe, times, null, data.ingredientProducts), [], this.priceList,
-        data.ingredientMeasures);
-      if (cost.total != null && r.portions > 0) each = `${cost.estimate ? '~' : ''}${prices.money(cost.total / r.portions)} each`;
-    }
-    return [stats.count(r.portions, 'portion'), each].filter(Boolean).join(' · ');
-  },
-
-  /** Made it without weighing: the recipe counts as made, with no batch. */
-  async markMade(r) {
-    await week.markMade(this.plan, r.recipe_id);
-    await Alpine.store('data').refreshCore();
-  },
-
-  /** A recipe on the week, tapped: its batch, its cook, or a new cook of it. */
-  weekTap(r) {
-    if (r.status === 'made' && r.run) {
-      const b = this.pastBatches.find((x) => x.run.id === r.run.id);
-      return b ? this.openBatch(b) : undefined;
-    }
-    if (r.status === 'cooking') {
-      const recipe = this.recipesById.get(Number(r.recipe_id));
-      return recipe ? this.continueCooking({ recipe }) : undefined;
-    }
-    return this.startRecipe(r);
-  },
-
-  startRecipe(r) {
-    const recipe = this.recipesById.get(Number(r.recipe_id));
-    if (!recipe) return undefined;
-    this.openWeigh();
-    return this.pickWeighRecipe(recipe);
-  },
+  // ---- cooking now --------------------------------------------------------------
 
   /** A cook under way, every line in: weigh it; else carry on. */
   cookingAction(c) { return c.total > 0 && c.done === c.total ? 'Weigh it' : 'Carry on'; },
@@ -6318,59 +6224,7 @@ Alpine.data('planPage', () => ({
     return this.fillCook();
   },
 
-  // ---- choosing recipes --------------------------------------------------------
-
   get recipesById() { return new Map(this.recipeList.map((r) => [r.id, r])); },
-
-  /** The search's matches, yours first, the ones already added left out. */
-  get searchRows() {
-    const added = new Set(this.picks.map((p) => p.recipe_id));
-    return recipes.searchRecipes(this.recipeList, this.term).filter((r) => !added.has(r.id));
-  },
-
-  get batches() {
-    return this.picks.map((p) => grocery.batchFor(this.recipesById.get(p.recipe_id) ?? { id: p.recipe_id }, p.portions));
-  },
-
-  /** Added at what the recipe makes, or four when it doesn't say. */
-  add(recipe) {
-    this.picks = [...this.picks, { recipe_id: recipe.id, portions: grocery.recipeYield(recipe) ?? 4 }];
-    this.term = '';
-  },
-
-  step(index, by) {
-    this.picks = this.picks.map((p, i) => (i === index ? { ...p, portions: Math.max(1, Math.min(99, p.portions + by)) } : p));
-  },
-
-  removePick(index) { this.picks = this.picks.filter((_, i) => i !== index); },
-
-  scaleLine(batch) { return grocery.scaleLine(batch); },
-
-  /** Save the week's recipes as the plan. Nothing to fetch, so it works offline. */
-  async savePlan() {
-    const batches = this.batches;
-    if (!batches.length) return;
-    this.error = '';
-    this.busy = 'saving';
-    try {
-      await grocery.acceptPlan({ batches, email: this.email });
-      await Alpine.store('data').refreshCore();
-      this.planning = false;
-      this.picks = [];
-    } catch (e) {
-      this.error = e.message ?? String(e);
-    } finally {
-      this.busy = '';
-    }
-  },
-
-  planNext() {
-    this.planning = true;
-    this.picks = [];
-    this.term = '';
-  },
-
-  cancelPlanning() { this.planning = false; this.picks = []; this.error = ''; },
 
   // ---- weighing a cooked batch ----------------------------------------------------
   //
@@ -6393,13 +6247,12 @@ Alpine.data('planPage', () => ({
     return this.weighing?.recipeId == null ? null : this.recipesById.get(this.weighing.recipeId) ?? null;
   },
 
-  /** The recipes on the current list first, then the search's matches. */
+  /** Your recipes, or the search's matches. */
   get weighRows() {
     if (!this.weighing) return [];
     const term = this.weighing.term.trim();
     if (term) return recipes.searchRecipes(this.recipeList, term).slice(0, 12);
-    const planned = (this.plan?.meals ?? []).map((m) => this.recipesById.get(m.recipe_id)).filter(Boolean);
-    return planned.length ? planned : this.recipeList.slice(0, 12);
+    return this.recipeList.slice(0, 12);
   },
 
   /**

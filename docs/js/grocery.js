@@ -19,7 +19,7 @@
 import { supabase } from './supabase.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
-import { toDateOnly, STORE_BRANDS } from './food.js';
+import { STORE_BRANDS } from './food.js';
 import { MASS, VOLUME, nutritionLines, packagesFor, REFERENCE, singular } from './measures.js';
 
 /**
@@ -324,46 +324,6 @@ export function cartLink(lines) {
   };
 }
 
-// ---- the plan -----------------------------------------------------------------
-
-/** A recipe on the plan: its portions, and what it makes so the list can scale it. */
-export function batchFor(recipe, portions) {
-  return {
-    recipe_id: recipe.id,
-    title: recipe.title ?? 'Recipe',
-    portions,
-    makes: recipeYield(recipe),
-  };
-}
-
-/** "Makes 4 → cook ×1¼", or what to do when the recipe doesn't say what it makes. */
-export function scaleLine(batch) {
-  if (!batch.makes) return `Servings not listed · cook enough for ${batch.portions}`;
-  const scale = batch.portions / batch.makes;
-  const quarter = Math.round(scale * 4) / 4;
-  const shown = Math.abs(quarter - scale) < 0.01 && quarter > 0
-    ? amountLabel(quarter, null)
-    : String(Math.round(scale * 100) / 100);
-  return `Makes ${batch.makes} → cook ×${shown}`;
-}
-
-/** The plan on screen: the most recently accepted one either of you can see. */
-export function currentPlan(plans) {
-  let best = null;
-  for (const p of plans) {
-    if (p.deleted_at) continue;
-    if (!best || p.accepted_at > best.accepted_at) best = p;
-  }
-  return best;
-}
-
-/** The Monday of the week a date falls in, as a date-only string. */
-export function weekOf(date = new Date()) {
-  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return toDateOnly(d);
-}
-
 async function ask(body) {
   if (!navigator.onLine) throw new Error('Making a list needs a connection.');
   const { data, error } = await supabase.functions.invoke('plan-week', { body });
@@ -407,17 +367,6 @@ export async function ingredientsFor(recipeIds, recipesById) {
 export async function readIngredients(recipeIds) {
   const data = await ask({ mode: 'ingredients', recipe_ids: recipeIds });
   return data.recipes ?? {};
-}
-
-/** Save the week's batches as its plan. */
-export async function acceptPlan({ batches, email, now = new Date() }) {
-  const plan = await local.save('meal_plans', {
-    week_of: weekOf(now),
-    meals: batches,
-    accepted_at: now.toISOString(),
-  }, email);
-  sync.nudge();
-  return plan;
 }
 
 /** Tick or untick. The row keeps its owner when the other of you does it. */

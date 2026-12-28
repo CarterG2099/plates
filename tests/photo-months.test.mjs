@@ -85,7 +85,7 @@ test('Take photo sits above the photos', () => {
   assert.ok(at('x-for="m in photoMonths"') < at('x-for="p in m.photos"'), 'each month holds its photos');
 });
 
-test('a new week and pots sit above the Samsung meals on Plan', () => {
-  assert.ok(at('@click="planNext()">New week') < at('Meals from Samsung'));
+test('Start a batch and pots sit above the Samsung meals on Plan', () => {
+  assert.ok(at('@click="openWeigh()">Start a batch') < at('Meals from Samsung'));
   assert.ok(at('$store.pots.show()"><span>Your pots') < at('Meals from Samsung'));
 });
