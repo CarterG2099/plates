@@ -6458,8 +6458,11 @@ Alpine.data('planPage', () => ({
   async saveWeightFor() {
     const wf = this.weighing.weightFor;
     if (!(Number(wf.size) > 0)) return;
-    const saved = await food.saveFood({ ...wf.food, serving_size: Number(wf.size), serving_size_unit: wf.unit },
-      wf.food.owner_email ?? this.email);
+    // The stored row, not the pick: the logger's copy carries how often it was
+    // logged and other ranking extras with no column to sync to.
+    const row = await local.get('foods', wf.food.id) ?? wf.food;
+    const saved = await food.saveFood({ ...row, serving_size: Number(wf.size), serving_size_unit: wf.unit },
+      row.owner_email ?? this.email);
     this.weighing.weightFor = null;
     await this.useFood(wf.i, wf.key, saved);
   },

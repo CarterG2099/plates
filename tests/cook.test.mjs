@@ -703,7 +703,10 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     await local.save('foods', { id: 'f-plain', name: 'Chicken breast, unweighed', serving_qty: 1, serving_unit: 'serving', calories: 150, protein_g: 28 }, ME);
     await Alpine.store('data').refreshCore();
     picking = page.openUsed(page.cookLines[0]);
-    await logger().quickLog(await local.get('foods', 'f-plain'));
+    // Tapped in the list, as it really is: the ranked copy, carrying count, frecency and the last amount.
+    const listed = logger().ranked.find((f) => f.id === 'f-plain');
+    assert.ok('count' in listed);
+    await logger().quickLog(listed);
     await picking;
     assert.equal(ui.choosing, null);
     assert.equal((await local.all('food_log')).length, logged, 'still nothing logged');
@@ -724,6 +727,9 @@ test('a food the logger finds online, or the + on a row, is chosen the same way;
     assert.equal(page.weighing.weightFor, null);
     const food = await local.get('foods', 'f-plain');
     assert.deepEqual([food.serving_size, food.serving_size_unit], [150, 'g'], 'kept on the food, for everywhere else too');
+    for (const extra of ['count', 'frecency', 'logged', 'lastLoggedAt']) {
+      assert.ok(!(extra in food), `${extra} has no column; written, the sync is refused and the queue sticks`);
+    }
     assert.equal(page.cookLines[0].product.name, 'Chicken breast, unweighed');
     assert.equal(page.cookBatch.lines[0].calories, 500, '150 kcal in 150 g, for 500 g');
   },

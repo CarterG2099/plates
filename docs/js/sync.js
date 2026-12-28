@@ -113,6 +113,25 @@ function fillDefaults(table, row) {
   return filled;
 }
 
+/**
+ * Keys the app puts on a copy of a row that have no column. The food logger's
+ * list ranks each food with how often it was logged and the last amount, and a
+ * batch saved that copy as the food; the database refused the unknown column on
+ * every pass, holding up everything queued behind it. Dropped here so a row
+ * already in the outbox from before the fix still goes.
+ */
+const NOT_COLUMNS = {
+  foods: ['count', 'frecency', 'logged', 'lastLoggedAt', 'lastQuantity', 'lastUnit'],
+};
+
+function dropNotColumns(table, row) {
+  const keys = NOT_COLUMNS[table];
+  if (!keys?.some((k) => k in row)) return row;
+  const kept = { ...row };
+  for (const k of keys) delete kept[k];
+  return kept;
+}
+
 /** Where refused changes are kept, so nothing is lost and they can be looked at. */
 const REJECTED = 'sync-rejected';
 
@@ -165,7 +184,7 @@ async function push() {
   for (const [table, entries] of byTable) {
     // Later writes to the same row supersede earlier ones; send one row each.
     const latest = new Map();
-    for (const entry of entries) latest.set(entry.row.id, fillDefaults(table, entry.row));
+    for (const entry of entries) latest.set(entry.row.id, fillDefaults(table, dropNotColumns(table, entry.row)));
     const rows = [...latest.values()];
 
     // Chunked because a bulk import (a Hevy export is thousands of sets) would

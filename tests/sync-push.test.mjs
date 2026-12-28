@@ -153,6 +153,30 @@ test('only the database\'s data and constraint errors, and row-level security, s
   assert.equal(sync.refusesRows(null), false);
 });
 
+test('a food saved from the logger\'s ranked copy still goes, and what was queued behind it', async () => {
+  await local.wipe();
+  server.tables.clear();
+  const EXTRAS = ['count', 'frecency', 'logged', 'lastLoggedAt', 'lastQuantity', 'lastUnit'];
+  // PostgREST's answer to a key with no column: not the rows' fault by its code, so retried forever.
+  server.refuse = (table, row) => {
+    const bad = EXTRAS.find((k) => k in row);
+    return bad ? { code: 'PGRST204', message: `Could not find the '${bad}' column of '${table}' in the schema cache` } : null;
+  };
+  // Already in the outbox from before the fix, as the batch's serving size wrote it.
+  const sauce = await local.save('foods', { name: 'Honey Mustard', serving_size: 28, serving_size_unit: 'g',
+    count: 3, frecency: 1.2, logged: true, lastLoggedAt: '2026-12-27T18:00:00.000Z', lastQuantity: 1, lastUnit: 'serving' }, ME);
+  const lunch = await local.save('food_log', { description: 'Lunch' }, ME);
+  let state;
+  try { state = await syncOnce(); } finally { server.refuse = null; }
+  assert.equal(state.status, 'idle');
+  assert.equal(state.pending, 0, 'nothing stuck retrying');
+  assert.equal(state.rejected, 0, 'and nothing set aside: the food itself was fine');
+  const sent = rows('foods').get(sauce.id);
+  assert.equal(sent.serving_size, 28, 'the change it carried arrived');
+  for (const k of EXTRAS) assert.ok(!(k in sent), k);
+  assert.ok(rows('food_log').has(lunch.id), 'the food queued behind it went too');
+});
+
 test('a new cook run sent with an older one gets a start time rather than a NULL the database refuses', async () => {
   await local.wipe();
   server.tables.clear();
