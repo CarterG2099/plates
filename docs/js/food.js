@@ -1088,7 +1088,8 @@ export function servingCount(food) {
 export function countWord(n, word) {
   const w = (word ?? '').trim();
   if (Number(n) === 1) return w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
-  return amountLabel(2, w).replace(/^2 /, '');
+  // A unit like mL is written up against its number ("2mL"), with no space to cut at.
+  return amountLabel(2, w).replace(/^2 ?/, '');
 }
 
 /** "4 pieces", for the label's "One serving is" line. */

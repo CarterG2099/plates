@@ -44,6 +44,10 @@ test('the word is spelled for the amount', () => {
   assert.equal(food.countWord(4, 'pieces'), 'pieces');
   assert.equal(food.countWord(4, 'piece'), 'pieces');
   assert.equal(food.countWord(1, 'glass'), 'glass', 'a double s is not a plural');
+  assert.equal(food.countWord(240, 'mL'), 'mL', 'a unit is not "2mL": it was 240 2mL on the label');
+  assert.equal(food.countWord(30, 'g'), 'g');
+  assert.equal(food.countWord(2, 'tbsp'), 'tbsp');
+  assert.equal(food.servingCountText({ ...MANGO, serving_count: 240, serving_count_unit: 'mL' }), '240 mL');
   assert.equal(food.servingCountText({ ...MANGO, serving_count: 4, serving_count_unit: 'pieces' }), '4 pieces');
   assert.equal(food.servingCountText({ ...MANGO, serving_count: 1, serving_count_unit: 'bars' }), '1 bar');
   assert.equal(food.servingCountText(MANGO), '');
