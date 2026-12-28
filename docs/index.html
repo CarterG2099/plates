@@ -2217,7 +2217,7 @@
 
                 <div class="setgrid">
                   <div class="sethead">
-                    <span>#</span><span>Prev</span>
+                    <span>#</span><span class="sethead-prev">Prev</span>
                     <span x-text="isCardioGroup(group) ? 'mi' : 'lb'"></span>
                     <span x-text="isCardioGroup(group) ? 'min' : 'Reps'"></span>
                     <span></span><span></span>
@@ -2234,13 +2234,16 @@
                            behind the numbers. -->
                       <div class="setrow" :class="{ done: !!currentSet(set).completed_at,
                                         record: isRecord(currentSet(set), group) }">
-                        <span class="idx" :class="{ warm: set.is_warmup }" x-text="set.is_warmup ? 'W' : i + 1"></span>
-                        <!-- What this set was last time, so you can see the whole
-                             progression without opening the history sheet. -->
-                        <span class="prev-cell"
-                              x-text="isCardioGroup(group)
-                                ? cardioLine(placeholderFor(group, i) || {})
-                                : previousLabel(group, i)"></span>
+                        <!-- The set number with what it was last time in small type
+                             beneath, sharing one narrow column so the weight and
+                             reps boxes get the room. Cardio lays them side by side. -->
+                        <span class="set-lead">
+                          <span class="idx" :class="{ warm: set.is_warmup }" x-text="set.is_warmup ? 'W' : i + 1"></span>
+                          <span class="prev-cell"
+                                x-text="isCardioGroup(group)
+                                  ? cardioLine(placeholderFor(group, i) || {})
+                                  : previousLabel(group, i)"></span>
+                        </span>
                         <!-- value, not placeholder, once you have typed something:
                              an empty box with a grey suggestion is a box you can
                              tap and type into without clearing anything first.

@@ -84,3 +84,18 @@ test('the boxes carry their ‹ and ›, hidden on a finished set, and cardio ha
   assert.match(css, /\.cell-step \.step-dn \{ left: 1px; \}/);
   assert.match(css, /\.cell-step \.step-up \{ right: 1px; \}/);
 });
+
+test('last time sits under the set number, so the boxes get the room; cardio keeps its own Prev column', async () => {
+  const html = await read('../docs/index.html');
+  assert.match(html, /<span>#<\/span><span class="sethead-prev">Prev<\/span>/);
+  assert.match(html, /<span class="set-lead">\s*<span class="idx"[^>]*><\/span>\s*<span class="prev-cell"[\s\S]*?previousLabel\(group, i\)"><\/span>\s*<\/span>/);
+  const css = await read('../docs/css/pages.css');
+  assert.match(css, /\.sethead,\n\.setrow \{[^}]*grid-template-columns: 40px minmax\(44px, 1fr\) minmax\(36px, 1fr\) 36px 36px;/,
+    'five tracks: number and last time, weight, reps, plates, tick');
+  assert.match(css, /\.card:not\(\.is-cardio\):not\(:has\(\.setrow \.loadout b\)\) \.setrow \{\s*grid-template-columns: 40px minmax\(44px, 1fr\) minmax\(36px, 1fr\) 0 36px;/);
+  assert.match(css, /\.sethead-prev \{ display: none; \}/);
+  assert.match(css, /\.set-lead \{ display: flex; flex-direction: column;/);
+  assert.match(css, /\.card\.is-cardio \.sethead-prev \{ display: block; \}/);
+  assert.match(css, /\.card\.is-cardio \.set-lead \{ display: contents; \}/, 'cardio lays number and Prev side by side, as before');
+  assert.match(css, /\.card\.is-cardio \.setrow \{[^}]*grid-template-columns: 22px minmax\(0, 2\.4fr\)/);
+});

@@ -1279,28 +1279,26 @@ button.nf-tap:active { background: var(--color-hover); }
 .sethead,
 .setrow {
   display: grid;
-  /* The fifth track is the plate maths.
+  /* Set number (with last time beneath it), weight, reps, plates, tick.
    *
-   * A fixed width, not `auto`. The header and every row are separate grids, so
-   * `auto` resolved separately in each: the labels drifted off their columns and
-   * a row showing "45" sat a dozen pixels wide of one showing "45x4". A load
-   * needing two different plate sizes wraps inside the track instead, which
-   * costs that one row some height and keeps every column true.
+   * Prev used to have its own 40px track beside the number. On a 360px phone
+   * with plates showing that left the weight box 59px, which the ‹ › cut down
+   * to "22" for 225, and Prev itself ellipsised. Tucked under the number it
+   * costs only 18px more than the number did, and the boxes get about 78px.
    *
-   * The weight and reps tracks carry a floor too: as bare fr units they gave up
-   * width to the plates until a three-digit weight was clipped to two. */
-  /* Prev is 40px flat, not a fraction, so a set row reads the same width on
-     every card. "135x8" measures 36, and an exact fit still ellipsises on
-     sub-pixel rounding — which cost the reps, the half you cannot infer from the
-     box alongside. The plate track is 40 too: the chips stack, so it only ever
-     has to hold the widest single one. */
-  grid-template-columns: 22px 40px minmax(44px, 1fr) minmax(36px, 1fr) 40px 38px;
-  /* Tighter than it was. Six tracks on a 360px phone, and the gaps were costing
-     the Prev column more than the plate chips did. */
-  gap: var(--space-1);
+   * The plate track is fixed, not `auto`: the header and every row are separate
+   * grids, and `auto` resolved separately in each, so columns drifted. The
+   * chips stack, so it only has to hold the widest single one. */
+  grid-template-columns: 40px minmax(44px, 1fr) minmax(36px, 1fr) 36px 36px;
+  gap: 3px;
   align-items: center;
-  padding: var(--space-2) var(--space-2);
+  padding: var(--space-2) 6px;
 }
+
+/* One column: the number, then last time in small type. */
+.sethead-prev { display: none; }
+.set-lead { display: flex; flex-direction: column; align-items: center; min-width: 0; line-height: 1.1; }
+.set-lead .prev-cell { max-width: 100%; font-size: 10px; }
 
 .sethead {
   font-family: var(--font-sans);
@@ -1546,19 +1544,23 @@ button.nf-tap:active { background: var(--color-hover); }
 }
 
 /* Nothing to load on a dumbbell or a machine, so that card gives the track back
-   rather than holding a column of empty space down every row. Prev keeps its 40:
-   the point of a fixed width is that the rows match from card to card. */
+   rather than holding a column of empty space down every row. The number
+   column keeps its 40: the point of a fixed width is that the rows match from
+   card to card. */
 /* :not(.is-cardio) is load-bearing, not decoration. `:not(:has(...))` takes the
    specificity of its argument, so this selector outweighs the cardio rule below
    and was overriding it on the one card that rule exists for. */
 .card:not(.is-cardio):not(:has(.setrow .loadout b)) .sethead,
 .card:not(.is-cardio):not(:has(.setrow .loadout b)) .setrow {
-  grid-template-columns: 22px 40px minmax(44px, 1fr) minmax(36px, 1fr) 0 38px;
+  grid-template-columns: 40px minmax(44px, 1fr) minmax(36px, 1fr) 0 36px;
 }
 
 /* Cardio is the exception, and the only one. Its Prev cell carries a whole line
    — "3.23 mi · 26:00 · 8:03 /mi" — rather than one number and a rep count, and
    there are no plates competing for the room. */
+.card.is-cardio .sethead-prev { display: block; }
+.card.is-cardio .set-lead { display: contents; }
+.card.is-cardio .set-lead .prev-cell { font-size: var(--text-xs); }
 .card.is-cardio .sethead,
 .card.is-cardio .setrow {
   /* Wider floors than the weight row's: a distance is "3.23", four characters
