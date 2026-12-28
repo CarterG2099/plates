@@ -2968,7 +2968,7 @@
                 <small x-show="fridge.length" x-text="count(fridgeCount, 'portion')"></small>
               </div>
               <template x-for="b in fridge" :key="b.run.id">
-                <button class="card fridge-card" @click="openLeft(b)" :aria-label="`How many ${b.food.name} are left`">
+                <button class="card fridge-card" @click="openBatch(b)" :disabled="!b.recipe" :aria-label="`Open ${b.food.name}`">
                   <span class="fridge-top"><b x-text="b.food.name"></b><small x-text="madeOn(b)"></small></span>
                   <span class="fridge-macros">
                     <span class="is-kcal" x-text="`${Math.round(b.food.calories ?? 0)} kcal`"></span>
@@ -3025,28 +3025,6 @@
               </button>
             </template>
             <p class="empty" x-show="!samsungMeals.length">Nothing left to go through.</p>
-          </div>
-        </template>
-
-        <!-- How many of a batch are left, for when not every portion gets logged. -->
-        <template x-if="leftForm">
-          <div class="sheet-backdrop" @click.self="leftForm = null">
-            <div class="sheet" x-init="$swipe($el, () => { leftForm = null })">
-              <div class="grabber"></div>
-              <div class="sheet-head">
-                <h2 x-text="leftForm.name"></h2>
-                <button class="tap" @click="leftForm = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-              </div>
-              <span class="weigh-label">How many are left?</span>
-              <div class="qty left-qty">
-                <button class="qty-step" @click="stepLeft(-1)" aria-label="One fewer"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                <span class="qty-amount" x-text="count(leftForm.portions, 'portion')"></span>
-                <button class="qty-step" @click="stepLeft(1)" aria-label="One more"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-              </div>
-              <button class="btn btn-primary btn-block" @click="saveLeft()">Save</button>
-              <button class="btn btn-block" @click="saveLeft(0)">None left</button>
-              <button class="btn btn-ghost btn-block" @click="leftToBatch()">Open the batch</button>
-            </div>
           </div>
         </template>
 
@@ -3406,6 +3384,8 @@
                   <p class="notice notice-error" x-show="weighing.error" x-text="weighing.error"></p>
                   <button class="btn btn-primary btn-block" @click="saveWeighed()" :disabled="weighing.saving || weighResult.missing.length > 0"
                           x-text="weighResult.missing.length ? `Needs ${weighResult.missing[0]}` : weighing.foodId ? 'Save changes' : 'Save the batch'"></button>
+                  <!-- Not every portion gets logged: the fridge is cleared from here. -->
+                  <button class="btn btn-block" x-show="weighLeft" @click="noneLeft()" :disabled="weighing.saving">None left</button>
                 </div>
               </template>
             </div>

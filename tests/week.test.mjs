@@ -258,7 +258,7 @@ test('no plan, and every recipe made: the button picks recipes', async () => {
   assert.equal(await nothing.doWeekAction(), undefined);
 });
 
-test('the fridge on screen: portions left, cost each, running low, and saying how many are left', async () => {
+test('the fridge on screen: portions left, cost each, running low, and None left on the batch', async () => {
   const page = planPage();
   const started = '2026-12-06T12:00:00.000Z';
   await local.save('foods', { id: 'f-fridge', name: 'Fridge Chili', serving_size: 400, calories: 486.4, protein_g: 58.2 }, ME);
@@ -280,29 +280,32 @@ test('the fridge on screen: portions left, cost each, running low, and saying ho
   assert.equal(page.costEach({ ...b, run: { ...b.run, weigh: {} } }), '');
   assert.equal(page.fridgeLine({ ...b, food: { serving_size: null } }), '4 of 8 left');
 
-  page.openLeft(b);
-  assert.deepEqual([page.leftForm.name, page.leftForm.portions], ['Fridge Chili', 4]);
-  page.stepLeft(-1);
-  page.stepLeft(-1);
-  assert.equal(page.leftForm.portions, 2);
-  await page.saveLeft();
-  assert.equal(page.leftForm, null);
+  await week.setLeft(run, 2, ME);
+  await Alpine.store('data').refreshCore();
   b = page.fridge.find((x) => x.run.id === 'r-fridge');
   assert.deepEqual([b.left, b.low], [2, true]);
   assert.equal(page.fridgeLine(b), '2 of 8 left · eat these first');
 
-  page.openLeft(b);
-  for (let i = 0; i < 120; i += 1) page.stepLeft(1);
-  assert.equal(page.leftForm.portions, 99, 'the stepper stops');
-  for (let i = 0; i < 120; i += 1) page.stepLeft(-1);
-  assert.equal(page.leftForm.portions, 0);
-  await page.saveLeft(0);
+  page.openWeigh();
+  assert.equal(page.weighLeft, null, 'a new batch has nothing to clear');
+  await page.noneLeft();
+  assert.ok(page.weighing, 'and None left does nothing there');
+  page.closeWeigh();
+
+  page.openBatch(b);
+  assert.deepEqual([page.weighing.foodId, page.weighing.runId], ['f-fridge', 'r-fridge'], 'tapping it opens the batch');
+  assert.equal(page.weighLeft.run.id, 'r-fridge', 'None left shows while it is in the fridge');
+  await page.noneLeft();
+  assert.equal(page.weighing, null, 'and closes the batch');
   assert.equal(page.fridge.find((x) => x.run.id === 'r-fridge'), undefined, 'none left: out of the fridge');
+  page.openBatch({ ...b, recipe: page.recipesById.get(138) });
+  assert.equal(page.weighLeft, null, 'reopened, it has nothing left to clear');
+  page.closeWeigh();
   const kept = (await local.all('cook_runs')).find((r) => r.id === run.id);
   assert.deepEqual([kept.weigh.portions, kept.weigh.full, kept.weigh.left.portions], [8, '5000', 0], 'what it made is kept');
 });
 
-test('the left sheet opens the batch, and correcting a batch keeps the count someone gave', async () => {
+test('a fridge batch opens straight to the batch, and correcting it keeps the count someone gave', async () => {
   const page = planPage();
   await local.save('foods', { id: 'f-keep', name: 'Keep Chili', serving_size: 500, calories: 450 }, ME);
   await local.save('containers', { id: 'pot-keep', name: 'Pot', grams: 1000 }, ME);
@@ -311,9 +314,7 @@ test('the left sheet opens the batch, and correcting a batch keeps the count som
     weigh: { container_id: 'pot-keep', loads: [], full: '4000', portions: 6, servings: 6, left: { portions: 3, at: '2026-12-12T12:00:00.000Z' } } }, ME);
   await Alpine.store('data').refreshCore();
 
-  page.openLeft(page.fridge.find((x) => x.run.id === 'r-keep'));
-  page.leftToBatch();
-  assert.equal(page.leftForm, null);
+  page.openBatch(page.fridge.find((x) => x.run.id === 'r-keep'));
   assert.deepEqual([page.weighing.foodId, page.weighing.runId], ['f-keep', 'r-keep']);
   page.weighing.portions = 5;
   await page.saveWeighed();
@@ -322,8 +323,8 @@ test('the left sheet opens the batch, and correcting a batch keeps the count som
   assert.equal(run.weigh.portions, 5);
   assert.deepEqual(run.weigh.left, { portions: 3, at: '2026-12-12T12:00:00.000Z' });
 
-  page.leftForm = { run: { id: 'not-listed', recipe_id: 999 }, food: { id: 'x', name: 'X' }, name: 'X', portions: 1 };
-  page.leftToBatch();
+  page.closeWeigh();
+  assert.equal(page.openBatch({ run: { id: 'not-listed', recipe_id: 999 }, food: { id: 'x', name: 'X' }, recipe: null }), undefined);
   assert.equal(page.weighing, null, 'a batch whose recipe is gone has nothing to open');
 });
 
@@ -427,7 +428,7 @@ test('All batches and Samsung meals open over the screen and come back', () => {
   assert.equal(page.mode, 'home');
 });
 
-test('the screen is wired: the week, the fridge, the left sheet and the small links', async () => {
+test('the screen is wired: the week, the fridge, None left on the batch and the small links', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
   assert.match(home, /x-for="s in weekSteps"[\s\S]*?:class="`is-\$\{s\.state\}`" x-text="s\.label"/);
@@ -436,22 +437,20 @@ test('the screen is wired: the week, the fridge, the left sheet and the small li
   assert.match(home, /x-show="r\.status === 'ready'" @click="markMade\(r\)"[\s\S]*?>Made it<\/button>/);
   assert.match(home, /<div class="week-more" x-show="plan">\s*<button class="btn" @click="planNext\(\)">New week<\/button>\s*<\/div>/);
   assert.doesNotMatch(html, /boughtAll|boughtShare|openShopping|Bought it all|'shop'/, 'no shopping step left on screen');
-  assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openLeft\(b\)"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?:style="`width: \$\{fridgeShare\(b\)\}`"[\s\S]*?x-text="fridgeLine\(b\)"/);
+  assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?:style="`width: \$\{fridgeShare\(b\)\}`"[\s\S]*?x-text="fridgeLine\(b\)"/);
   assert.match(home, /x-text="count\(fridgeCount, 'portion'\)"/);
   assert.match(home, /<nav class="plan-links">[\s\S]*?Start a batch[\s\S]*?Your pots[\s\S]*?x-show="samsungMeals\.length" @click="homeView = 'samsung'"/);
   assert.ok(home.indexOf('week-card') < home.indexOf('In the fridge'), 'the week, then the fridge');
   assert.ok(home.indexOf('In the fridge') < home.indexOf('plan-links'), 'the links last');
 
-  const samsung = html.slice(html.indexOf('<template x-if="mode === \'samsung\'">'), html.indexOf('<template x-if="leftForm">'));
+  const samsung = html.slice(html.indexOf('<template x-if="mode === \'samsung\'">'), html.indexOf('<template x-if="mode === \'review\'">'));
   assert.match(samsung, /x-for="c in samsungMeals"[\s\S]*?@click="openReview\(c\)"/);
   assert.match(samsung, /@click="homeView = null" aria-label="Back to Plan"/);
 
-  const sheet = html.slice(html.indexOf('<template x-if="leftForm">'), html.indexOf('<template x-if="mode === \'review\'">'));
-  assert.match(sheet, /How many are left\?/);
-  assert.match(sheet, /@click="stepLeft\(-1\)"[\s\S]*?x-text="count\(leftForm\.portions, 'portion'\)"[\s\S]*?@click="stepLeft\(1\)"/);
-  assert.match(sheet, /@click="saveLeft\(\)">Save<\/button>/);
-  assert.match(sheet, /@click="saveLeft\(0\)">None left<\/button>/);
-  assert.match(sheet, /@click="leftToBatch\(\)">Open the batch<\/button>/);
+  const batch = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
+  assert.match(batch, /@click="saveWeighed\(\)"[\s\S]*?<button class="btn btn-block" x-show="weighLeft" @click="noneLeft\(\)"[^>]*>None left<\/button>/,
+    'None left sits under Save on the batch');
+  assert.doesNotMatch(html, /leftForm|openLeft|saveLeft|stepLeft|leftToBatch|How many are left\?/, 'no left sheet');
 
   const css = await read('../docs/css/pages.css');
   assert.match(css, /\.week-steps \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/, 'one column a step');

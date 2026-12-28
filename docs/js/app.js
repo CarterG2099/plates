@@ -6006,7 +6006,6 @@ Alpine.data('planPage', () => ({
   reviewing: null,      // a Samsung meal being gone through: {combo, rows: [{item, food, quantity, skip}]}
   priceList: [],        // the household's prices, from the recipes app's list
   homeView: null,       // over the Plan screen: 'batches' (every past batch) or 'samsung'
-  leftForm: null,       // saying how many of a batch are left: {run, food, name, portions}
 
   init() {
     this.loadRecipes();
@@ -6189,28 +6188,18 @@ Alpine.data('planPage', () => ({
 
   fridgeShare(b) { return `${Math.round((b.left / b.made) * 100)}%`; },
 
-  openLeft(b) {
-    this.leftForm = { run: b.run, food: b.food, name: b.food.name, portions: Math.round(b.left) };
+  /** The open batch, while it is still in the fridge: None left can clear it. */
+  get weighLeft() {
+    const id = this.weighing?.runId;
+    return id ? this.fridge.find((b) => b.run.id === id) ?? null : null;
   },
 
-  stepLeft(by) {
-    const f = this.leftForm;
-    f.portions = Math.max(0, Math.min(99, (Number(f.portions) || 0) + by));
-  },
-
-  async saveLeft(portions = this.leftForm.portions) {
-    const f = this.leftForm;
-    await week.setLeft(f.run, portions, this.email);
+  async noneLeft() {
+    const b = this.weighLeft;
+    if (!b) return;
+    await week.setLeft(b.run, 0, this.email);
     await Alpine.store('data').refreshCore();
-    this.leftForm = null;
-  },
-
-  /** From the left sheet: the batch itself, to change what went in or its portions. */
-  leftToBatch() {
-    const b = this.pastBatches.find((x) => x.run.id === this.leftForm.run.id)
-      ?? { run: this.leftForm.run, food: this.leftForm.food, recipe: this.recipesById.get(Number(this.leftForm.run.recipe_id)) ?? null };
-    this.leftForm = null;
-    return this.openBatch(b);
+    this.closeWeigh();
   },
 
   // ---- meals from Samsung, to go through ---------------------------------------

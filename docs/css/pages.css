@@ -3059,4 +3059,3 @@ button.time-chip:disabled { cursor: inherit; }
 }
 .plan-links small { color: var(--color-text-dim); }
 .plan-links small.is-due { color: var(--color-warning); }
-.left-qty { justify-content: center; margin: var(--space-2) 0 var(--space-4); }
