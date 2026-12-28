@@ -1,8 +1,8 @@
 /**
  * week.js — where the week's cooking is at, for the Plan screen.
  *
- * The week goes list → shop → cook → weigh. Which of those it is comes from
- * what is already kept: the plan and its shopping list, the cook records and
+ * The week goes list → cook → weigh. Which of those it is comes from
+ * what is already kept: the plan, the cook records and
  * the batches they became. Nothing here is stored except how many portions of
  * a batch are left, when someone says so.
  *
@@ -13,7 +13,6 @@
  * the portions it made.
  */
 import { openRunFor, pastBatches, saveRun } from './cook.js';
-import { setHave } from './grocery.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
 
@@ -31,34 +30,29 @@ function madeSince(recipeId, runs, since) {
  * The week on the plan: its stage and each recipe's status.
  *
  * `cooking` is the screen's cooks under way, each {run, done, total}. Stage is
- * 'list' with no plan, 'done' once every recipe on it is made, 'shop' while
- * anything on the list is still to buy, 'weigh' when a cook under way has
- * every line in, else 'cook'. Each recipe is {recipe_id, title, portions,
- * status, toBuy, run}: status 'made' (run is the batch, or null when it was
- * made without weighing: marked so, or logged from the recipe itself since), 'cooking' (run is the cook), 'buy' (toBuy items on
- * the list name it) or 'ready'.
+ * 'list' with no plan, 'done' once every recipe on it is made, 'weigh' when a
+ * cook under way has every line in, else 'cook'. Each recipe is {recipe_id,
+ * title, portions, status, run}: status 'made' (run is the batch, or null when
+ * it was made without weighing: marked so, or logged from the recipe itself
+ * since), 'cooking' (run is the cook) or 'ready'.
  */
-export function weekOf({ plan, items, runs, cooking = [], log = [], foods = [], now = Date.now() }) {
-  if (!plan) return { stage: 'list', recipes: [], toBuy: 0, bought: 0, total: 0, made: 0 };
-  const list = (items ?? []).filter((i) => !i.deleted_at && i.plan_id === plan.id);
-  const toBuy = list.filter((i) => !i.have);
+export function weekOf({ plan, runs, cooking = [], log = [], foods = [], now = Date.now() }) {
+  if (!plan) return { stage: 'list', recipes: [], made: 0 };
   const eaten = eatenFromRecipe(log ?? [], foods ?? [], plan.accepted_at);
   const recipes = (plan.meals ?? []).map((meal) => {
-    const base = { recipe_id: meal.recipe_id, title: meal.title, portions: meal.portions, toBuy: 0, run: null };
+    const base = { recipe_id: meal.recipe_id, title: meal.title, portions: meal.portions, run: null };
     const made = madeSince(meal.recipe_id, runs, plan.accepted_at);
     if (made) return { ...base, status: 'made', run: made };
     if (meal.made_at || eaten.has(Number(meal.recipe_id))) return { ...base, status: 'made' };
     const open = openRunFor(meal.recipe_id, runs, now);
     if (open) return { ...base, status: 'cooking', run: open };
-    const need = toBuy.filter((i) => (i.recipes ?? []).includes(meal.title)).length;
-    return { ...base, status: need ? 'buy' : 'ready', toBuy: need };
+    return { ...base, status: 'ready' };
   });
   const madeCount = recipes.filter((r) => r.status === 'made').length;
   let stage = 'cook';
   if (recipes.length && madeCount === recipes.length) stage = 'done';
-  else if (toBuy.length) stage = 'shop';
   else if (cooking.some((c) => c.total > 0 && c.done === c.total)) stage = 'weigh';
-  return { stage, recipes, toBuy: toBuy.length, bought: list.length - toBuy.length, total: list.length, made: madeCount };
+  return { stage, recipes, made: madeCount };
 }
 
 /**
@@ -86,11 +80,6 @@ export async function markMade(plan, recipeId, now = new Date()) {
   const row = await local.save('meal_plans', { ...plan, meals }, plan.owner_email);
   sync.nudge();
   return row;
-}
-
-/** Shopped without the app: everything on the list still to buy, ticked. */
-export async function boughtAll(items) {
-  for (const item of items ?? []) if (!item.have) await setHave(item, true);
 }
 
 /** How many portions an entry is: a serving each, or its grams over a portion's. */

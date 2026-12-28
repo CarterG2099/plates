@@ -5895,11 +5895,9 @@ const tracksPointer = (event) =>
   event.pointerType === 'mouse' || event.type === 'pointerdown' || event.buttons > 0;
 
 /**
- * The Plan tab: meal prep. Search your recipes, add the ones you're cooking with
- * how many portions of each, and make one shopping list from them. The list
- * picks a Walmart product for each line and works out how many to buy; tick
- * what you have and the rest goes to the cart. Shared by the household — see
- * grocery.js. The recipes stay a draft here until "Make the list" saves them.
+ * The Plan tab: meal prep. Search your recipes and add the ones you're cooking
+ * this week with how many portions of each. Shared by the household — see
+ * grocery.js. The recipes stay a draft here until saved as the week's plan.
  */
 
 /** Weights already asked of Gemini this session, so a failed or empty answer isn't asked again in a loop. */
@@ -5999,14 +5997,10 @@ Alpine.data('planPage', () => ({
 
   term: '',             // the recipe search
   picks: [],            // [{recipe_id, portions}] — unsaved
-  planning: false,      // choosing recipes for a new shopping list
-  shopping: false,      // the shopping list open, over the batches
+  planning: false,      // choosing the week's recipes
   busy: '',             // '' | 'saving'
-  learning: false,      // asking what some ingredients weigh
   error: '',
   recipeList: [],       // every recipe, yours first
-  choosing: null,       // the product sheet: {item, term, itemId, link, name, qty}
-  choosingError: '',
   weighing: null,       // the batch sheet: {recipeId, term, servings, times, containerId, full, portions, error, saving}
   potForm: null,        // a container being added or changed: {id, name, grams, error}
   reviewing: null,      // a Samsung meal being gone through: {combo, rows: [{item, food, quantity, skip}]}
@@ -6016,7 +6010,6 @@ Alpine.data('planPage', () => ({
 
   init() {
     this.loadRecipes();
-    this.learn();
     prices.loadPrices((list) => { this.priceList = list; });
   },
 
@@ -6031,31 +6024,29 @@ Alpine.data('planPage', () => ({
   get plan() { return grocery.currentPlan(snapshot().mealPlans); },
 
   /**
-   * Which screen. Plan opens on the batches (home); the shopping list and
-   * choosing recipes for a new one are each a tap away. It used to open on the
-   * list every time, which is the least used of the three.
+   * Which screen. Plan opens on the batches (home); choosing the week's
+   * recipes is a tap away.
    */
   get mode() {
     if (this.reviewing) return 'review';
     if (this.planning) return 'prep';
-    if (this.shopping && this.plan) return 'list';
     return this.homeView ?? 'home';
   },
 
-  // ---- the week: list, shop, cook, weigh ---------------------------------------------
+  // ---- the week: recipes, cook, weigh ---------------------------------------------
 
   count(n, singular, plural) { return stats.count(n, singular, plural); },
 
   get week() {
     const data = snapshot();
-    return week.weekOf({ plan: this.plan, items: data.shoppingItems, runs: data.cookRuns, cooking: this.cooking,
+    return week.weekOf({ plan: this.plan, runs: data.cookRuns, cooking: this.cooking,
       log: data.log, foods: data.foods });
   },
 
-  /** The four steps across the top, each done, now or to come. */
+  /** The three steps across the top, each done, now or to come. */
   get weekSteps() {
-    const order = ['list', 'shop', 'cook', 'weigh'];
-    const labels = { list: 'List', shop: 'Shop', cook: 'Cook', weigh: 'Weigh' };
+    const order = ['list', 'cook', 'weigh'];
+    const labels = { list: 'Recipes', cook: 'Cook', weigh: 'Weigh' };
     const stage = this.week.stage;
     const at = stage === 'done' ? order.length : order.indexOf(stage);
     return order.map((key, i) => ({
@@ -6075,9 +6066,8 @@ Alpine.data('planPage', () => ({
   /** The big button: what to do next, or null while a cook under way has its own. */
   get weekAction() {
     const w = this.week;
-    if (w.stage === 'list') return { label: 'Make a shopping list', detail: '' };
-    if (w.stage === 'done') return { label: 'Make the next list', detail: '' };
-    if (w.stage === 'shop') return { label: 'Shop', detail: `${w.bought} of ${w.total} bought` };
+    if (w.stage === 'list') return { label: 'Pick this week\'s recipes', detail: '' };
+    if (w.stage === 'done') return { label: 'Pick the next recipes', detail: '' };
     if (this.cooking.length) return null;
     const next = w.recipes.find((r) => r.status === 'ready');
     return next ? { label: 'Start cooking', detail: next.title } : null;
@@ -6086,20 +6076,15 @@ Alpine.data('planPage', () => ({
   async doWeekAction() {
     const w = this.week;
     if (w.stage === 'list' || w.stage === 'done') return this.planNext();
-    if (w.stage === 'shop') return this.openShopping();
     const next = w.recipes.find((r) => r.status === 'ready');
     if (next) return this.startRecipe(next);
   },
-
-  /** Bought, as a share of the list, for the bar under Shop. */
-  get boughtShare() { const w = this.week; return w.total ? Math.round((w.bought / w.total) * 100) : 0; },
 
   /** On the chip at a recipe's right. */
   weekChip(r) {
     if (r.status === 'made') return 'Made';
     if (r.status === 'cooking') return 'Cooking';
-    if (r.status === 'buy') return `${r.toBuy} to buy`;
-    return this.week.stage === 'shop' ? 'All bought' : 'Start ›';
+    return 'Start ›';
   },
 
   /** "6 portions · ~$1.74 each", from the batch once it's made, else the recipe at the plan's portions. */
@@ -6125,18 +6110,13 @@ Alpine.data('planPage', () => ({
     return [stats.count(r.portions, 'portion'), each].filter(Boolean).join(' · ');
   },
 
-  async boughtAll() {
-    await week.boughtAll(this.items);
-    await Alpine.store('data').refreshCore();
-  },
-
   /** Made it without weighing: the recipe counts as made, with no batch. */
   async markMade(r) {
     await week.markMade(this.plan, r.recipe_id);
     await Alpine.store('data').refreshCore();
   },
 
-  /** A recipe on the week, tapped: its batch, its cook, the list, or a new cook of it. */
+  /** A recipe on the week, tapped: its batch, its cook, or a new cook of it. */
   weekTap(r) {
     if (r.status === 'made' && r.run) {
       const b = this.pastBatches.find((x) => x.run.id === r.run.id);
@@ -6146,7 +6126,6 @@ Alpine.data('planPage', () => ({
       const recipe = this.recipesById.get(Number(r.recipe_id));
       return recipe ? this.continueCooking({ recipe }) : undefined;
     }
-    if (r.status === 'buy') return this.openShopping();
     return this.startRecipe(r);
   },
 
@@ -6233,9 +6212,6 @@ Alpine.data('planPage', () => ({
     this.leftForm = null;
     return this.openBatch(b);
   },
-
-  openShopping() { this.shopping = true; },
-  closeShopping() { this.shopping = false; },
 
   // ---- meals from Samsung, to go through ---------------------------------------
 
@@ -6402,27 +6378,22 @@ Alpine.data('planPage', () => ({
 
   scaleLine(batch) { return grocery.scaleLine(batch); },
 
-  /** Read the recipes' ingredients, add them up, save the plan and its list. */
-  async makeList() {
+  /** Save the week's recipes as the plan. Nothing to fetch, so it works offline. */
+  async savePlan() {
     const batches = this.batches;
     if (!batches.length) return;
     this.error = '';
     this.busy = 'saving';
     try {
-      const ingredients = await grocery.ingredientsFor(batches.map((b) => b.recipe_id), this.recipesById);
-      const lines = grocery.combine(batches.map((b) => ({ recipe_id: b.recipe_id, servings: b.portions })),
-        ingredients, this.recipesById);
-      await grocery.acceptPlan({ batches, lines, email: this.email });
+      await grocery.acceptPlan({ batches, email: this.email });
       await Alpine.store('data').refreshCore();
       this.planning = false;
       this.picks = [];
-      this.shopping = true;
     } catch (e) {
       this.error = e.message ?? String(e);
     } finally {
       this.busy = '';
     }
-    await this.learn();
   },
 
   planNext() {
@@ -6591,7 +6562,7 @@ Alpine.data('planPage', () => ({
 
   /**
    * Look up what the changes need: a weight for a unit nobody has weighed
-   * (Gemini, as the shopping list does) and an ingredient's nutrition (USDA).
+   * (Gemini) and an ingredient's nutrition (USDA).
    * Both are remembered, so each is asked once.
    */
   async fillCook() {
@@ -6843,166 +6814,6 @@ Alpine.data('planPage', () => ({
     await Alpine.store('data').refreshCore();
     if (this.weighing?.containerId === id) this.weighing.containerId = null;
     this.potForm = null;
-  },
-
-  // ---- the list -------------------------------------------------------------------
-
-  get items() {
-    const plan = this.plan;
-    if (!plan) return [];
-    return snapshot().shoppingItems
-      .filter((i) => i.plan_id === plan.id)
-      .sort((a, b) => Number(a.have) - Number(b.have) || a.label.localeCompare(b.label));
-  },
-
-  get catalog() {
-    const data = snapshot();
-    return { products: data.walmartProducts, usuals: data.walmartItems, measures: data.ingredientMeasures };
-  },
-
-  /** Each item with its product and how many to buy. */
-  get lines() {
-    const catalog = this.catalog;
-    return this.items.map((item) => grocery.lineFor(item, catalog));
-  },
-
-  get toBuyCount() { return this.items.filter((i) => !i.have).length; },
-  get haveCount() { return this.items.filter((i) => i.have).length; },
-
-  get cart() { return grocery.cartLink(this.lines); },
-
-  amount(item) { return grocery.amountLabel(item.qty, item.unit); },
-
-  /** The tag on the right of a row: had, how many, or the gap. */
-  productTag(line) {
-    if (line.item.have) return 'Have';
-    if (!line.product) return 'No product';
-    return `×${line.count}`;
-  },
-
-  /** Under the amount: the product, and whether its count is still being worked out. */
-  productLine(line) {
-    if (line.item.have || !line.product) return '';
-    const label = grocery.productLabel(line.product);
-    return this.learning && line.need.length ? `${label} · working out how many…` : label;
-  },
-
-  async toggleHave(item) {
-    await grocery.setHave(item, !item.have);
-    await Alpine.store('data').refreshCore();
-  },
-
-  /**
-   * Counts that need an ingredient's weight nobody knows yet: ask Gemini once,
-   * keep the answers, and the counts redo themselves. Offline, or if it
-   * fails, the count stays at 1 and it's asked again next session.
-   */
-  async learn() {
-    if (!navigator.onLine) return;
-    const needs = [];
-    for (const line of this.lines) {
-      if (line.item.have) continue;
-      for (const n of line.need) {
-        const id = `${n.key}|${n.unit}`;
-        if (askedMeasures.has(id)) continue;
-        askedMeasures.add(id);
-        needs.push({ key: n.key, name: line.item.label, unit: n.unit });
-      }
-    }
-    if (!needs.length) return;
-    this.learning = true;
-    try {
-      await grocery.learnMeasures(needs, this.email, snapshot().ingredientMeasures);
-      await Alpine.store('data').refreshCore();
-    } catch { /* the count stays at 1; asked again next session */ } finally {
-      this.learning = false;
-    }
-  },
-
-  // ---- choosing a line's product ---------------------------------------------------
-
-  openProduct(line) {
-    if (line.item.have) return;
-    this.choosingError = '';
-    this.choosing = {
-      item: line.item,
-      chosen: line.chosen,
-      was: line.product?.walmart_item_id ?? '',
-      term: '',
-      itemId: line.product?.walmart_item_id ?? '',
-      link: '',
-      name: '',
-      qty: line.count ?? 1,
-    };
-  },
-
-  /**
-   * The products that fit this line, best first; the whole catalog when none
-   * do; or whatever matches what's typed.
-   */
-  get productRows() {
-    if (!this.choosing) return [];
-    const key = this.choosing.item.ingredient_key;
-    const term = this.choosing.term.trim();
-    const all = this.catalog.products.filter((p) => !p.deleted_at);
-    const fitting = all.filter((p) => grocery.fit(key, p.name) > 0);
-    const shown = term ? all.filter((p) => grocery.fit(term, `${p.brand ?? ''} ${p.name}`) > 0) : (fitting.length ? fitting : all);
-    return shown.sort((a, b) => grocery.fit(key, b.name) - grocery.fit(key, a.name) || a.name.localeCompare(b.name));
-  },
-
-  /** Picking a product redoes the count for it. */
-  pickProduct(product) {
-    const c = this.choosing;
-    c.itemId = product.walmart_item_id;
-    c.link = '';
-    c.qty = grocery.countFor({ ...c.item, buy_qty: null }, product.name, this.catalog.measures);
-  },
-
-  stepQty(by) { this.choosing.qty = Math.max(1, Math.min(99, (Number(this.choosing.qty) || 1) + by)); },
-
-  /**
-   * Save the line's product and count. A pasted link adds its product to the
-   * catalog. A different product is remembered for this ingredient; a count
-   * other than the worked-out one is kept on this line only.
-   */
-  async saveProduct() {
-    const c = this.choosing;
-    this.choosingError = '';
-    try {
-      let itemId = c.itemId;
-      let name = this.catalog.products.find((p) => p.walmart_item_id === itemId)?.name ?? '';
-      if (c.link.trim()) {
-        itemId = grocery.walmartItemId(c.link);
-        if (!itemId) throw new Error('That isn\'t a Walmart product link. It should look like walmart.com/ip/…/12345678.');
-        name = (await grocery.addProduct({ itemId, name: c.name }, this.email, this.catalog.products)).name;
-      }
-      if (!itemId) throw new Error('Pick a product, or paste a Walmart link.');
-
-      const key = c.item.ingredient_key;
-      if (itemId !== c.was || c.chosen) {
-        const existing = grocery.usualFor(key, this.catalog.usuals);
-        await grocery.saveUsual({ key, link: itemId, label: name, qty: 1 }, this.email, existing);
-      }
-      const worked = grocery.countFor({ ...c.item, buy_qty: null }, name, this.catalog.measures);
-      const typed = Number(c.qty) === worked ? null : Number(c.qty);
-      if (typed !== (c.item.buy_qty ?? null)) await grocery.setBuyQty(c.item, typed);
-
-      await Alpine.store('data').refreshCore();
-      this.choosing = null;
-      await this.learn();
-    } catch (e) {
-      this.choosingError = e.message ?? String(e);
-    }
-  },
-
-  /** Back to the catalog's best fit and the worked-out count. */
-  async resetProduct() {
-    const c = this.choosing;
-    const existing = grocery.usualFor(c.item.ingredient_key, this.catalog.usuals);
-    if (existing) await grocery.removeUsual(existing.id);
-    if (c.item.buy_qty != null) await grocery.setBuyQty(c.item, null);
-    await Alpine.store('data').refreshCore();
-    this.choosing = null;
   },
 }));
 

@@ -409,29 +409,13 @@ export async function readIngredients(recipeIds) {
   return data.recipes ?? {};
 }
 
-/**
- * Save the week's batches and their list. Pantry staples start ticked as
- * already had — salt and oil on every week's list would bury what actually
- * needs buying.
- */
-export async function acceptPlan({ batches, lines, email, now = new Date() }) {
+/** Save the week's batches as its plan. */
+export async function acceptPlan({ batches, email, now = new Date() }) {
   const plan = await local.save('meal_plans', {
     week_of: weekOf(now),
     meals: batches,
     accepted_at: now.toISOString(),
   }, email);
-
-  for (const line of lines) {
-    await local.save('shopping_items', {
-      plan_id: plan.id,
-      ingredient_key: line.key,
-      label: line.label,
-      qty: line.qty,
-      unit: line.unit,
-      recipes: line.recipes,
-      have: line.staple,
-    }, email);
-  }
   sync.nudge();
   return plan;
 }

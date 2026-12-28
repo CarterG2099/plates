@@ -2614,31 +2614,6 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; d
 .plan-batch-title h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: 1.25; }
 .plan-scale { font-family: var(--font-sans); font-size: var(--text-sm); color: var(--color-text-muted); }
 
-.plan-list { display: flex; flex-direction: column; }
-.plan-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) 2px;
-  border-bottom: 1px solid var(--color-surface-raised);
-}
-.plan-item input[type="checkbox"] { flex: none; width: 22px; height: 22px; accent-color: var(--color-success); }
-.plan-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.plan-item-text small { font-family: var(--font-sans); font-size: var(--text-xs); color: var(--color-text-dim); }
-.plan-item-text .plan-item-product { color: var(--color-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-item-tag {
-  flex: none;
-  min-height: 44px;
-  padding: 0 var(--space-2);
-  font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-.plan-item.is-unmapped .plan-item-tag { color: var(--color-warning); }
-.plan-item.is-had b { color: var(--color-text-dim); text-decoration: line-through; font-weight: 400; }
-.plan-item.is-had .plan-item-tag { color: var(--color-text-dim); }
-.plan-skipped { margin: 0; font-family: var(--font-sans); font-size: var(--text-xs); line-height: 1.6; color: var(--color-warning); }
-
 .plan-swap-list { display: flex; flex-direction: column; gap: var(--space-2); max-height: 50vh; overflow-y: auto; }
 .plan-swap-list .setting { width: 100%; text-align: left; align-items: flex-start; }
 .plan-swap-list .setting[aria-pressed="true"] { border-color: var(--color-primary); box-shadow: inset 0 0 0 1px var(--color-primary); }
@@ -3034,7 +3009,7 @@ button.time-chip:disabled { cursor: inherit; }
 .week-card { display: flex; flex-direction: column; gap: var(--space-3); border-radius: var(--radius-lg); }
 .week-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
 .week-head small { color: var(--color-text-muted); font-size: var(--text-sm); }
-.week-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.week-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
 .week-steps li {
   text-align: center; font-size: var(--text-sm); padding: 6px 0; border-radius: 999px;
   background: rgba(243, 246, 250, .07); color: var(--color-text-muted);
@@ -3045,7 +3020,6 @@ button.time-chip:disabled { cursor: inherit; }
 .week-action small { font-weight: 500; opacity: .9; }
 .bar { display: block; height: 6px; border-radius: 999px; background: rgba(243, 246, 250, .07); overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--color-primary); }
-.week-card .bar > span { background: var(--color-success); }
 .bar.is-low > span { background: var(--color-warning); }
 .week-cooking {
   display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3);

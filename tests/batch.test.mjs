@@ -564,7 +564,7 @@ test('a cook under way is listed with how far along it is, and tapping it carrie
   assert.deepEqual([page.weighing.recipeId, page.weighing.runId, page.weighing.foodId], [62, runId, null]);
 });
 
-test('Plan\'s first screen is wired: start, carry on, open a past batch, the list, and the sheet says when it is changing one', async () => {
+test('Plan\'s first screen is wired: start, carry on, open a past batch, a new week, and the sheet says when it is changing one', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
   assert.match(home, /x-for="c in cooking"[\s\S]*?x-text="cookingDetail\(c\)"[\s\S]*?@click="continueCooking\(c\)" x-text="cookingAction\(c\)"/);
@@ -572,10 +572,8 @@ test('Plan\'s first screen is wired: start, carry on, open a past batch, the lis
   const all = html.slice(html.indexOf('<template x-if="mode === \'batches\'">'), html.indexOf('<template x-if="mode === \'samsung\'">'));
   assert.match(all, /x-for="b in pastBatches"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="batchLine\(b\)"/);
   assert.match(all, /@click="homeView = null" aria-label="Back to Plan"/);
-  assert.match(home, /<div class="week-more" x-show="plan">[\s\S]*?@click="planNext\(\)">New list[\s\S]*?@click="openShopping\(\)">Shopping list/);
-  const list = html.slice(html.indexOf('<template x-if="mode === \'list\'">'));
-  assert.match(list.slice(0, 600), /@click="closeShopping\(\)" aria-label="Back to Plan"/);
-  const prep = html.slice(html.indexOf('<template x-if="mode === \'prep\'">'), html.indexOf('<template x-if="mode === \'list\'">'));
+  assert.match(home, /<div class="week-more" x-show="plan">[\s\S]*?@click="planNext\(\)">New week/);
+  const prep = html.slice(html.indexOf('<template x-if="mode === \'prep\'">'), html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
   assert.match(prep, /@click="cancelPlanning\(\)" :disabled="busy">Back<\/button>/);
   const sheet = html.slice(html.indexOf('<template x-if="weighing && !$store.ui.choosing">'));
   assert.match(sheet, /x-text="weighing\.foodId \? 'Change this batch' : 'Weigh a cooked batch'"/);

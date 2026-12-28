@@ -315,27 +315,16 @@ test('Gemini reads only the recipes the recipes app has not', withPlanWeek({
   assert.equal(calls.length, 0, 'all read already: no call at all');
 }));
 
-test('accepting saves the batches and their list locally, staples already ticked', async () => {
+test('accepting saves the batches as the plan locally, and no shopping list', async () => {
   const batches = [g.batchFor(RECIPES.get(1), 4)];
-  const plan = await g.acceptPlan({
-    batches,
-    lines: [
-      { key: 'kale', label: 'curly kale', qty: 3, unit: 'cup', staple: false, recipes: ['Peanut Chicken'] },
-      { key: 'salt', label: 'salt', qty: 0.25, unit: 'tsp', staple: true, recipes: ['Peanut Chicken'] },
-    ],
-    email: ME,
-    now: new Date(2026, 10, 5, 12),
-  });
+  const before = (await local.all('shopping_items')).length;
+  const plan = await g.acceptPlan({ batches, email: ME, now: new Date(2026, 10, 5, 12) });
   assert.equal(plan.week_of, '2026-11-02');
   assert.equal(plan.meals[0].portions, 4);
   assert.equal(plan.meals[0].title, 'Peanut Chicken');
-
-  const items = (await local.all('shopping_items')).filter((i) => i.plan_id === plan.id);
-  assert.equal(items.length, 2);
-  assert.equal(items.find((i) => i.ingredient_key === 'salt').have, true);
-  assert.equal(items.find((i) => i.ingredient_key === 'kale').have, false);
+  assert.equal((await local.all('shopping_items')).length, before, 'no shopping list is made');
   const queued = (await local.outbox()).map((e) => e.table);
-  assert.ok(queued.includes('meal_plans') && queued.includes('shopping_items'), 'queued for sync');
+  assert.ok(queued.includes('meal_plans'), 'queued for sync');
 });
 
 /** Answer plan-week the way the function does, and record what was asked. */
@@ -449,244 +438,47 @@ test('search finds recipes, adding one sets its portions to what it makes, and s
   assert.deepEqual(page.batches.map((b) => b.title), ['Mystery Stew']);
 });
 
-test('making the list reads the ingredients at each recipe\'s portions and saves one list', withPlanWeek({
-  ingredients: { recipes: {
-    1: [{ key: 'black bean', name: 'black bean', qty: 1, unit: 'cup', staple: false }],
-    5: [{ key: 'black bean', name: 'black bean', qty: 2, unit: 'cup', staple: false },
-      { key: 'salt', name: 'salt', qty: 1, unit: 'tsp', staple: true }],
-  } },
-}, async (calls) => {
+test('saving the week keeps each recipe at its portions, asks nothing, and returns to Plan', withPlanWeek({}, async (calls) => {
   const page = planPage();
+  page.planning = true;
   page.add(RECIPES.get(1));
   page.add({ ...BRISKET, id: 5 });
   page.step(0, 4);                    // Peanut Chicken: 8 portions of a recipe that makes 4
-  await page.makeList();
-  assert.equal(page.error, '');
-  assert.deepEqual(calls.map((c) => c.body), [{ mode: 'ingredients', recipe_ids: [1, 5] }]);
-  assert.equal(page.mode, 'list');
-  assert.deepEqual(page.plan.meals.map((b) => [b.title, b.portions]), [['Peanut Chicken', 8], ['Texas Style Smoked Beef Brisket', 18]]);
-  const beans = page.items.find((i) => i.ingredient_key === 'black bean');
-  assert.deepEqual([beans.qty, beans.unit], [4, 'cup'], 'two of the first recipe plus one of the second');
-  assert.deepEqual(page.picks, []);
-}));
-
-test('a list from recipes the recipes app has read is made without asking Gemini', withPlanWeek({}, async (calls) => {
-  const page = planPage();
-  page.recipeList = [{ id: 71, title: 'Bean Chili', servings_count: 4, ingredient_items: ITEMS }];
-  page.add(page.recipeList[0]);
-  page.step(0, 4);                    // 8 portions of a recipe that makes 4
   // The plan on screen is the latest; a few ms after the last test's, not a tie with it.
   await new Promise((resolve) => setTimeout(resolve, 3));
-  await page.makeList();
+  const online = navigator.onLine;
+  Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  try { await page.savePlan(); } finally { Object.defineProperty(navigator, 'onLine', { value: online, configurable: true }); }
   assert.equal(page.error, '');
-  assert.equal(calls.filter((c) => c.body.mode === 'ingredients').length, 0);
-  const beans = page.items.find((i) => i.ingredient_key === 'great northern bean');
-  assert.deepEqual([beans.qty, beans.unit], [60, 'oz'], 'two 15 oz cans, doubled');
-  assert.equal(page.items.find((i) => i.ingredient_key === 'salt').have, true, 'a staple starts as had');
-  await local.remove('meal_plans', page.plan.id);
-}));
-
-test('a failed list says why and leaves the recipes chosen', withPlanWeek({ ingredients: { error: 'The reader is slow right now.' } }, async () => {
-  const page = planPage();
-  page.planning = true;
-  page.add(RECIPES.get(2));
-  await page.makeList();
-  assert.match(page.error, /slow right now/);
-  assert.equal(page.picks.length, 1);
+  assert.equal(calls.length, 0, 'nothing is fetched, so it works offline');
+  assert.equal(page.mode, 'home');
+  assert.deepEqual(page.plan.meals.map((b) => [b.title, b.portions]), [['Peanut Chicken', 8], ['Texas Style Smoked Beef Brisket', 18]]);
+  assert.deepEqual(page.picks, []);
   assert.equal(page.busy, '');
 }));
 
-test('Plan opens on the batches, not the shopping list; the list and a new one are a tap away', async () => {
+test('saving with no recipes chosen saves nothing', async () => {
   const page = planPage();
   await Alpine.store('data').refreshCore();
-  assert.ok(page.plan, 'there is a list');
-  assert.equal(page.mode, 'home', 'and Plan still opens on the batches');
-  page.openShopping();
-  assert.equal(page.mode, 'list');
-  page.closeShopping();
+  const was = page.plan?.id;
+  page.planning = true;
+  await page.savePlan();
+  assert.equal(page.plan?.id, was);
+  assert.equal(page.mode, 'prep');
+});
+
+test('Plan opens on the batches; a new week is a tap away and Back keeps the current one', async () => {
+  const page = planPage();
+  await Alpine.store('data').refreshCore();
+  assert.ok(page.plan, 'there is a plan');
   assert.equal(page.mode, 'home');
+  assert.equal(page.openShopping, undefined, 'there is no shopping list to open');
   page.planNext();
   assert.equal(page.mode, 'prep');
   page.cancelPlanning();
-  assert.equal(page.mode, 'home', 'and the current list is kept until a new one is made');
+  assert.equal(page.mode, 'home', 'and the current plan is kept until a new one is saved');
   assert.ok(page.plan);
 });
-
-/** A plan on screen with these lines, and these products in the catalog. */
-async function listOf(lines, products = []) {
-  const plan = await g.acceptPlan({ batches: [g.batchFor(RECIPES.get(1), 4)], lines, email: ME, now: new Date(Date.now() + 60 * 60_000 + Math.random() * 1000) });
-  for (const p of products) {
-    // A few ms apart, so "newest" means the order given, not a tie inside one millisecond.
-    await new Promise((resolve) => setTimeout(resolve, 3));
-    await g.addProduct(p, ME, await local.all('walmart_products'));
-  }
-  await Alpine.store('data').refreshCore();
-  return plan;
-}
-
-test('the list puts what to buy first, with each line\'s product and count, and the cart follows', async () => {
-  const page = planPage();
-  const plan = await listOf([
-    { key: 'black bean', label: 'black bean', qty: 3, unit: 'cup', staple: false, recipes: [] },
-    { key: 'curly kale', label: 'curly kale', qty: 6, unit: 'cup', staple: false, recipes: [] },
-    { key: 'salt', label: 'salt', qty: null, unit: null, staple: true, recipes: [] },
-  ], [{ itemId: '10315396', name: 'Great Value Black Beans, 15 oz Can' }]);
-  try {
-    assert.deepEqual(page.lines.map((l) => l.item.label), ['black bean', 'curly kale', 'salt']);
-    assert.deepEqual(page.lines.map((l) => page.productTag(l)), ['×2', 'No product', 'Have']);
-    assert.equal(page.productLine(page.lines[0]), 'Great Value Black Beans, 15 oz Can', 'a row from before brands');
-    assert.equal(page.productLine(page.lines[1]), '');
-    assert.deepEqual([page.toBuyCount, page.haveCount], [2, 1]);
-    assert.equal(page.cart.url, 'https://www.walmart.com/sc/cart/addToCart?items=10315396|2');
-    assert.deepEqual(page.cart.skipped, ['curly kale']);
-  } finally { await local.remove('meal_plans', plan.id); }
-});
-
-test('counts nobody can work out are asked once, kept, and the counts redo themselves', withPlanWeek({
-  measures: { measures: [{ key: 'quark spread', unit: 'cup', grams: 240 }] },
-}, async (calls) => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'quark spread', label: 'quark spread', qty: 4, unit: 'cup', staple: false, recipes: [] }],
-    [{ itemId: '66666666', name: 'Quark Spread, 16 oz' }]);
-  try {
-    assert.equal(page.lines[0].count, 1);
-    const asking = page.learn();
-    assert.equal(page.learning, true);
-    assert.match(page.productLine(page.lines[0]), /working out how many/);
-    await asking;
-    assert.equal(page.learning, false);
-    assert.deepEqual(calls.map((c) => c.body), [{ mode: 'measures', items: [{ key: 'quark spread', name: 'quark spread', unit: 'cup' }] }]);
-    assert.equal(page.lines[0].count, 3, '4 cups at 240 g is 960 g: three 16 oz tubs');
-    await page.learn();
-    assert.equal(calls.length, 1, 'never asked twice');
-  } finally { await local.remove('meal_plans', plan.id); }
-}));
-
-test('a line already ticked as had is never asked about', withPlanWeek({ measures: { measures: [] } }, async (calls) => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'labneh', label: 'labneh', qty: 1, unit: 'cup', staple: true, recipes: [] }],
-    [{ itemId: '66666668', name: 'Labneh, 8 oz' }]);
-  try {
-    assert.equal(page.lines[0].item.have, true, 'a staple starts ticked');
-    assert.deepEqual(page.lines[0].need, [{ key: 'labneh', unit: 'cup' }]);
-    await page.learn();
-    assert.equal(calls.length, 0);
-  } finally { await local.remove('meal_plans', plan.id); }
-}));
-
-test('a failed ask leaves the count at one and is not retried in a loop', withPlanWeek({ measures: { error: 'busy' } }, async (calls) => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'skyr dip', label: 'skyr dip', qty: 4, unit: 'cup', staple: false, recipes: [] }],
-    [{ itemId: '66666667', name: 'Skyr Dip, 16 oz' }]);
-  try {
-    await page.learn();
-    await page.learn();
-    assert.equal(calls.length, 1);
-    assert.equal(page.lines[0].count, 1);
-    assert.equal(page.learning, false);
-  } finally { await local.remove('meal_plans', plan.id); }
-}));
-
-test('a branded product matches on its food, shows its brand on the line, and is found by brand', async () => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'garbanzo bean', label: 'garbanzo bean', qty: 1, unit: 'can', staple: false, recipes: [] }],
-    [{ itemId: '78787871', name: 'Garbanzo Beans, 15.5 oz Can', brand: 'Marketside' },
-      { itemId: '78787872', name: 'Kidney Beans, 15 oz', brand: 'Bush\'s' }]);
-  try {
-    assert.equal(page.lines[0].product.walmart_item_id, '78787871', 'matched with no brand words in the name');
-    assert.equal(page.productLine(page.lines[0]), 'Garbanzo Beans, 15.5 oz Can · Marketside');
-    page.openProduct(page.lines[0]);
-    page.choosing.term = 'bush';
-    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['78787872'], 'the brand is searched too');
-    page.choosing.term = 'garbanzo';
-    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['78787871']);
-    page.choosing = null;
-  } finally { await local.remove('meal_plans', plan.id); }
-});
-
-test('the product sheet picks from the catalog, redoes the count, and remembers a different product', async () => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'pinto bean', label: 'pinto bean', qty: 3, unit: 'cup', staple: false, recipes: [] }],
-    [{ itemId: '77777771', name: 'Great Value Pinto Beans, 15 oz Can' }, { itemId: '77777772', name: 'Great Value Pinto Beans, 47 oz Can' }]);
-  try {
-    // Both cans fit; the newest added, the 47 oz, is the best fit, and one holds it.
-    assert.equal(page.lines[0].product.walmart_item_id, '77777772');
-    page.openProduct(page.lines[0]);
-    assert.equal(page.choosing.qty, 1);
-    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id).sort(), ['77777771', '77777772'],
-      'only the products that fit');
-    page.choosing.term = 'pinto 15';
-    assert.deepEqual(page.productRows.map((p) => p.walmart_item_id), ['77777771']);
-
-    page.pickProduct(page.productRows[0]);
-    assert.equal(page.choosing.qty, 2, 'three cups is two small cans');
-    await page.saveProduct();
-    assert.equal(page.choosing, null);
-    assert.equal(page.lines[0].product.walmart_item_id, '77777771');
-    assert.equal(page.lines[0].chosen, true);
-    assert.equal(page.lines[0].item.buy_qty ?? null, null, 'the worked-out count is not pinned');
-    assert.equal(g.usualFor('pinto bean', await local.all('walmart_items')).walmart_item_id, '77777771');
-
-    page.openProduct(page.lines[0]);
-    page.stepQty(2);
-    await page.saveProduct();
-    assert.equal(page.lines[0].count, 4);
-    assert.equal(page.lines[0].item.buy_qty, 4, 'a different count is kept on the line');
-
-    page.openProduct(page.lines[0]);
-    await page.resetProduct();
-    assert.equal(page.lines[0].chosen, false);
-    assert.equal(page.lines[0].item.buy_qty, null);
-    assert.equal(page.lines[0].product.walmart_item_id, '77777772');
-    assert.equal(page.lines[0].count, 1, 'back to the best fit and its worked-out count');
-  } finally { await local.remove('meal_plans', plan.id); }
-});
-
-test('only changing the count does not pin the product', async () => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'garbanzo bean', label: 'garbanzo bean', qty: 1, unit: 'cup', staple: false, recipes: [] }],
-    [{ itemId: '77777773', name: 'Great Value Garbanzo Beans, 15.5 oz Can' }]);
-  try {
-    page.openProduct(page.lines[0]);
-    page.stepQty(1);
-    await page.saveProduct();
-    assert.equal(page.lines[0].count, 2);
-    assert.equal(page.lines[0].chosen, false);
-    assert.equal(g.usualFor('garbanzo bean', await local.all('walmart_items')), null);
-  } finally { await local.remove('meal_plans', plan.id); }
-});
-
-test('a pasted link adds its product to the catalog and picks it; a bad one says why', async () => {
-  const page = planPage();
-  const plan = await listOf([{ key: 'tahini', label: 'tahini', qty: 0.5, unit: 'cup', staple: false, recipes: [] }]);
-  try {
-    page.openProduct(page.lines[0]);
-    assert.equal(page.choosing.itemId, '');
-    assert.ok(page.productRows.length > 1, 'nothing fits tahini, so the whole catalog shows');
-    await page.saveProduct();
-    assert.match(page.choosingError, /Pick a product, or paste/);
-
-    page.choosing.link = 'https://www.walmart.com/search?q=tahini';
-    await page.saveProduct();
-    assert.match(page.choosingError, /isn't a Walmart product link/);
-
-    page.choosing.link = 'https://www.walmart.com/ip/Tahini/88888881';
-    page.choosing.name = 'Soom Tahini, 16 oz';
-    await page.saveProduct();
-    assert.equal(page.choosing, null);
-    assert.ok((await local.all('walmart_products')).some((p) => p.walmart_item_id === '88888881' && p.name === 'Soom Tahini, 16 oz'));
-    assert.equal(page.lines[0].product.walmart_item_id, '88888881');
-    assert.equal(page.lines[0].count, 1);
-  } finally { await local.remove('meal_plans', plan.id); }
-});
-
-test('a ticked line opens no product sheet', async () => {
-  const page = planPage();
-  page.openProduct({ item: { have: true }, product: null, count: null, chosen: false, need: [] });
-  assert.equal(page.choosing, null);
-});
-
-// ---- markup and wiring ---------------------------------------------------------
 
 const read = (path) => readFile(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 const html = await read('../docs/index.html');
@@ -697,26 +489,15 @@ test('Plan is a tab, mounted only while open, and swipeable', async () => {
   assert.match(await read('../docs/js/app.js'), /const TABS = \['today', 'plan', 'train', 'stats'\]/);
 });
 
-test('the cart button is a plain link to the built URL, opened outside the app', () => {
-  assert.match(html, /<a class="btn btn-primary btn-block" x-show="cart\.url" :href="cart\.url" target="_blank"/);
-  assert.match(html, /x-text="`No product yet: \$\{cart\.skipped\.join\(', '\)\}/);
-});
-
-test('two screens: search-and-add, and the list with each line\'s product sheet; no suggestions', () => {
-  for (const mode of ['prep', 'list']) assert.match(html, new RegExp(`<template x-if="mode === '${mode}'">`));
+test('one screen to choose the week\'s recipes, and no shopping list or product sheet', () => {
+  assert.match(html, /<template x-if="mode === 'prep'">/);
   assert.match(html, /<input type="search" x-model="term" placeholder="Search your recipes"/);
   assert.match(html, /<button class="setting setting-text" @click="add\(r\)">/);
   assert.match(html, /@click="step\(i, -1\)"/);
-  assert.match(html, /\$store\.ui\.count\(batches\.length, 'recipe'\)/);
-  assert.match(html, /<button class="plan-item-tag" @click="openProduct\(line\)"/);
-  // Ticked is buy, unticked is have: the box shows the opposite of the stored flag.
-  assert.match(html, /<input type="checkbox" :checked="!line\.item\.have" @change="toggleHave\(line\.item\)"\s*:aria-label="`Buy \$\{line\.item\.label\}`">/);
-  assert.match(html, /Ticked goes in the cart\. Untick what you already have\./);
-  assert.match(html, /<template x-if="choosing">/);
+  assert.match(html, /@click="savePlan\(\)"[^>]*x-text="[^"]*`Save the week · \$\{\$store\.ui\.count\(batches\.length, 'recipe'\)\}`/);
   assert.match(html, /<template x-if="\$store\.ui\.naming">/);
   assert.match(html, /@click="\$store\.ui\.saveNaming\(\)">Save<\/button>/);
-  assert.match(html, /@click="saveProduct\(\)">Save<\/button>/);
-  assert.match(html, /<button class="btn btn-block" @click="planNext\(\)">Make a new list<\/button>/);
+  assert.doesNotMatch(html, /mode === 'list'|x-if="choosing"|openProduct|toggleHave|openShopping|Shopping list|Walmart cart|cart\.url/);
   assert.doesNotMatch(html, /suggest\(|setCount|openSwap|mode === 'week'|takeShared|x-if="sharing"/);
 });
 
@@ -899,15 +680,15 @@ test('a re-share keeps the brand already confirmed when the title has none it kn
   ui.naming = null;
 });
 
-test('the sheet has brand, food and size boxes, null-safe while it closes, and the catalog shows the brand', async () => {
+test('the sheet has brand, food and size boxes, and is null-safe while it closes', async () => {
   const html = await read('../docs/index.html');
-  const sheet = html.slice(html.indexOf('<template x-if="$store.ui.naming">'), html.indexOf('<!-- One line\'s product and count'));
+  const start = html.indexOf('<template x-if="$store.ui.naming">');
+  const sheet = html.slice(start, html.indexOf('</template>', start));
   const ids = [...sheet.matchAll(/<input id="(naming-\w+)"[^>]*x-model="\$store\.ui\.naming\.(\w+)"/g)].map((m) => [m[1], m[2]]);
   assert.deepEqual(ids, [['naming-brand', 'brand'], ['naming-name', 'name'], ['naming-size', 'size']]);
   assert.equal(sheet.match(/@keydown\.enter="\$store\.ui\.saveNaming\(\)"/g)?.length, 3);
   assert.match(sheet, /x-text="\$store\.ui\.naming\?\.sent/);
   assert.doesNotMatch(sheet, /(x-text|x-show)="\$store\.ui\.naming\.\w/, 'read through ?. once it is null');
-  assert.match(html, /<b x-text="p\.name \|\| `Walmart item \$\{p\.walmart_item_id\}`"><\/b>\s*<small x-show="p\.brand" x-text="p\.brand"><\/small>/);
   const schema = await read('../supabase/schema.sql');
   assert.match(schema, /alter table plates\.walmart_products add column if not exists brand text not null default '';/);
 });

@@ -2905,14 +2905,14 @@
       </template>
 
       <!-- Plan: meal prep. Opens on the batches — start one, carry on with one,
-           or open one already made to correct it — with the shopping list a
-           row below. x-if like Stats, so its getters only run while it is open. -->
+           or open one already made to correct it. x-if like Stats, so its
+           getters only run while it is open. -->
       <template x-if="$store.ui.view === 'plan'">
       <main class="app-main" x-data="planPage">
 
         <template x-if="mode === 'home'">
           <div class="plan-stack plan-home">
-            <!-- The week: list, shop, cook, weigh. The button is the next step. -->
+            <!-- The week: recipes, cook, weigh. The button is the next step. -->
             <section class="card week-card">
               <div class="week-head">
                 <span class="card-label">This week</span>
@@ -2930,8 +2930,6 @@
                   <small x-show="weekAction.detail" x-text="weekAction.detail"></small>
                 </button>
               </template>
-              <div class="bar" x-show="week.stage === 'shop'"><span :style="`width: ${boughtShare}%`"></span></div>
-              <button class="link-btn week-skip" x-show="week.stage === 'shop'" @click="boughtAll()">Bought it all</button>
 
               <template x-for="c in cooking" :key="c.run.id">
                 <div class="week-cooking">
@@ -2959,8 +2957,7 @@
               </div>
 
               <div class="week-more" x-show="plan">
-                <button class="btn" @click="planNext()">New list</button>
-                <button class="btn" @click="openShopping()">Shopping list</button>
+                <button class="btn" @click="planNext()">New week</button>
               </div>
             </section>
 
@@ -3124,54 +3121,9 @@
             </div>
 
             <p class="notice notice-error" x-show="error" x-text="error"></p>
-            <button class="btn btn-primary btn-block" @click="makeList()" :disabled="busy || !batches.length"
-                    x-text="busy === 'saving' ? 'Making the list…' : batches.length ? `Make the list · ${$store.ui.count(batches.length, 'recipe')}` : 'Add a recipe to start'"></button>
+            <button class="btn btn-primary btn-block" @click="savePlan()" :disabled="busy || !batches.length"
+                    x-text="busy === 'saving' ? 'Saving…' : batches.length ? `Save the week · ${$store.ui.count(batches.length, 'recipe')}` : 'Add a recipe to start'"></button>
             <button class="btn btn-block" @click="cancelPlanning()" :disabled="busy">Back</button>
-          </div>
-        </template>
-
-        <!-- The shopping list: a product and count on each line; ticked lines go to Walmart. -->
-        <template x-if="mode === 'list'">
-          <div class="plan-stack">
-            <div class="plan-bar">
-              <button class="tap" @click="closeShopping()" aria-label="Back to Plan"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
-              <span class="card-label">Shopping list</span>
-            </div>
-            <section class="card">
-              <div class="readout-head">
-                <div>
-                  <div class="readout-total" x-text="toBuyCount"></div>
-                  <div class="readout-of">to buy</div>
-                </div>
-                <div class="plan-breakdown" x-text="plan.meals.map((b) => `${b.title} · ${b.portions}`).join('\n') + (haveCount ? `\n${haveCount} already have` : '')"></div>
-              </div>
-            </section>
-            <small class="plan-hint">Ticked goes in the cart. Untick what you already have. Tap a line's count to change its product or how many.</small>
-
-            <div class="plan-list">
-              <template x-for="line in lines" :key="line.item.id">
-                <div class="plan-item" :class="{ 'is-had': line.item.have, 'is-unmapped': !line.item.have && !line.product }">
-                  <!-- Ticked is buy: the stored flag is "have", so the box shows its opposite. -->
-                  <input type="checkbox" :checked="!line.item.have" @change="toggleHave(line.item)"
-                         :aria-label="`Buy ${line.item.label}`">
-                  <span class="plan-item-text">
-                    <b x-text="line.item.label"></b>
-                    <small x-text="amount(line.item)"></small>
-                    <small class="plan-item-product" x-show="productLine(line)" x-text="productLine(line)"></small>
-                  </span>
-                  <button class="plan-item-tag" @click="openProduct(line)" :disabled="line.item.have"
-                          x-text="productTag(line)"
-                          :aria-label="line.product ? `Change the product or count for ${line.item.label}` : `Pick a product for ${line.item.label}`"></button>
-                </div>
-              </template>
-              <p class="empty" x-show="!items.length">These recipes have no ingredients listed.</p>
-            </div>
-
-            <p class="plan-skipped" x-show="cart.skipped.length"
-               x-text="`No product yet: ${cart.skipped.join(', ')}. Share one from the Walmart app, or tap the line to paste a link.`"></p>
-            <a class="btn btn-primary btn-block" x-show="cart.url" :href="cart.url" target="_blank" rel="noopener"
-               x-text="`Add ${cart.count} to Walmart cart`"></a>
-            <button class="btn btn-block" @click="planNext()">Make a new list</button>
           </div>
         </template>
 
@@ -3493,54 +3445,6 @@
           </div>
         </template>
 
-        <!-- One line's product and count: the catalog, best fit first, or a pasted link. -->
-        <template x-if="choosing">
-          <div class="sheet-backdrop" @click.self="choosing = null">
-            <div class="sheet" x-init="$swipe($el, () => { choosing = null })">
-              <div class="grabber"></div>
-              <div class="sheet-head">
-                <h2 x-text="choosing.item.label"></h2>
-                <button class="tap" @click="choosing = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-              </div>
-              <small class="plan-hint" x-show="amount(choosing.item)" x-text="`The recipes need ${amount(choosing.item)}`"></small>
-              <div class="search">
-                <input type="search" x-model="choosing.term" placeholder="Search your products" aria-label="Search your products">
-              </div>
-              <div class="plan-swap-list">
-                <template x-for="p in productRows" :key="p.id">
-                  <button class="setting setting-text" :aria-pressed="String(!choosing.link.trim() && choosing.itemId === p.walmart_item_id)"
-                          @click="pickProduct(p)">
-                    <b x-text="p.name || `Walmart item ${p.walmart_item_id}`"></b>
-                    <small x-show="p.brand" x-text="p.brand"></small>
-                  </button>
-                </template>
-                <p class="empty" x-show="!productRows.length">No products yet. Share one from the Walmart app, or paste a link below.</p>
-              </div>
-              <div class="field">
-                <label for="product-qty">How many to buy</label>
-                <div class="qty">
-                  <button class="qty-step" @click="stepQty(-1)" aria-label="Fewer"><svg class="icon icon-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-                  <label class="qty-amount">
-                    <input id="product-qty" type="number" inputmode="numeric" min="1" max="99" x-model.number="choosing.qty">
-                  </label>
-                  <button class="qty-step" @click="stepQty(1)" aria-label="More"><svg class="icon icon-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                </div>
-              </div>
-              <div class="field">
-                <label for="product-link">Or paste a Walmart product link</label>
-                <input id="product-link" type="url" inputmode="url" x-model="choosing.link"
-                       placeholder="https://www.walmart.com/ip/…/12345678">
-              </div>
-              <div class="field" x-show="choosing.link.trim()">
-                <label for="product-name">Its name, with the size (e.g. 15 oz)</label>
-                <input id="product-name" type="text" maxlength="200" x-model="choosing.name">
-              </div>
-              <p class="notice notice-error" x-show="choosingError" x-text="choosingError"></p>
-              <button class="btn btn-primary btn-block" @click="saveProduct()">Save</button>
-              <button class="btn btn-block" x-show="choosing.chosen || choosing.item.buy_qty != null" @click="resetProduct()">Go back to automatic</button>
-            </div>
-          </div>
-        </template>
       </main>
       </template>
 
