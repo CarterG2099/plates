@@ -4870,6 +4870,13 @@ Alpine.data('trainPage', () => ({
     return this.sets.find((s) => s.id === set.id) ?? set;
   },
 
+  /** ‹ or › in a set's box: 5 lb or one rep, from what's typed or else the grey suggestion. */
+  stepSet(group, set, index, field, direction) {
+    const typed = this.currentSet(set)[field];
+    const from = typed ?? (field === 'weight_lb' ? this.placeholderWeight(group, index) : this.placeholderReps(group, index));
+    return this.edit(set, field, food.stepAmount(from, field === 'weight_lb' ? 5 : 1, direction));
+  },
+
   async edit(set, field, value) {
     const next = { [field]: value === '' ? null : Number(value) };
 

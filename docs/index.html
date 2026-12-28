@@ -2249,19 +2249,29 @@
                              a sync refresh — used to write the stored value over
                              what was being typed, which is how editing two rows
                              and saving one reset the other. -->
+                        <!-- ‹ and › at the box's edges step 5 lb or one rep, from
+                             what's typed or else the grey suggestion. -->
                         <template x-if="!isCardioGroup(group)">
-                          <input class="cell num" type="number" inputmode="decimal" step="any"
-                                 :value="$el === document.activeElement ? $el.value : (currentSet(set).weight_lb ?? '')"
-                                 :placeholder="placeholderWeight(group, i)"
-                                 @change="edit(set, 'weight_lb', $event.target.value)"
-                                 aria-label="Weight in pounds">
+                          <span class="cell-step">
+                            <button type="button" class="step-dn" @click="stepSet(group, set, i, 'weight_lb', -1)" aria-label="5 lb less"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+                            <input class="cell num" type="number" inputmode="decimal" step="any"
+                                   :value="$el === document.activeElement ? $el.value : (currentSet(set).weight_lb ?? '')"
+                                   :placeholder="placeholderWeight(group, i)"
+                                   @change="edit(set, 'weight_lb', $event.target.value)"
+                                   aria-label="Weight in pounds">
+                            <button type="button" class="step-up" @click="stepSet(group, set, i, 'weight_lb', 1)" aria-label="5 lb more"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+                          </span>
                         </template>
                         <template x-if="!isCardioGroup(group)">
-                          <input class="cell num" type="number" inputmode="numeric"
-                                 :value="$el === document.activeElement ? $el.value : (currentSet(set).reps ?? '')"
-                                 :placeholder="placeholderReps(group, i)"
-                                 @change="edit(set, 'reps', $event.target.value)"
-                                 aria-label="Reps">
+                          <span class="cell-step">
+                            <button type="button" class="step-dn" @click="stepSet(group, set, i, 'reps', -1)" aria-label="One rep less"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+                            <input class="cell num" type="number" inputmode="numeric"
+                                   :value="$el === document.activeElement ? $el.value : (currentSet(set).reps ?? '')"
+                                   :placeholder="placeholderReps(group, i)"
+                                   @change="edit(set, 'reps', $event.target.value)"
+                                   aria-label="Reps">
+                            <button type="button" class="step-up" @click="stepSet(group, set, i, 'reps', 1)" aria-label="One rep more"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+                          </span>
                         </template>
                         <!-- Typed in km and minutes because that is how people say
                              it; stored as metres and seconds so pace is a plain

@@ -1346,6 +1346,20 @@ button.nf-tap:active { background: var(--color-hover); }
 }
 .setrow .cell:focus { border-color: var(--color-primary); }
 
+/* ‹ and › inside the weight and reps boxes, faint so the number leads. */
+.cell-step { position: relative; display: block; min-width: 0; }
+.cell-step .cell { padding-inline: 14px; }
+.cell-step button {
+  position: absolute; top: 0; bottom: 0; width: 16px; padding: 0;
+  display: grid; place-items: center;
+  background: none; border: 0; color: var(--color-text-dim);
+}
+.cell-step .icon { width: 12px; height: 12px; }
+.cell-step button:active { color: var(--color-primary); }
+.cell-step .step-dn { left: 1px; }
+.cell-step .step-up { right: 1px; }
+.setrow.done .cell-step button { visibility: hidden; }
+
 /* What this set was last time. Quiet on purpose — it is reference, not input,
    and it sits directly beside the box you are about to type into. */
 .prev-cell {
