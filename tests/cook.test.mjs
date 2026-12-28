@@ -312,9 +312,11 @@ test('cooking it: every line counts, a skipped one doesn\'t, and the batch is wh
 
     page.editCookLine(page.cookLines[1]);
     assert.deepEqual([page.weighing.edit.qty, page.weighing.edit.unit], [3, 'g'], 'a count with no unit offers grams');
-    await page.saveCookLine('skipped');
+    page.weighing.edit.qty = '0';
+    await page.saveCookLine();
     assert.equal(page.weighing.edit, null);
-    assert.equal(page.cookTag(page.cookLines[1]), 'Skipped');
+    assert.equal(page.cookTag(page.cookLines[1]), 'Skipped', 'none of it went in: skipped');
+    assert.equal(page.cookLines[1].done, true);
 
     for (const line of page.cookLines.slice(2)) await page.toggleCookLine(line);
     page.weighing.full = '4050';
@@ -334,7 +336,7 @@ test('cooking it: every line counts, a skipped one doesn\'t, and the batch is wh
   },
 ));
 
-test('a cook started elsewhere is picked up with its times; used-this-much and as-written both tick the line', withLookups(
+test('a cook started elsewhere is picked up with its times; any amount saved ticks the line, the recipe\'s own is as written, none is skipped', withLookups(
   () => ({ results: [] }),
   async () => {
     await remember(ALL);
@@ -348,18 +350,24 @@ test('a cook started elsewhere is picked up with its times; used-this-much and a
     assert.equal(page.cookLines[0].text, '6 lb chicken breast');
 
     page.editCookLine(page.cookLines[2]);
-    page.weighing.edit.qty = '';
-    await page.saveCookLine('changed');
-    assert.ok(page.weighing.edit, 'no amount, nothing saved');
+    const recipeAmount = page.weighing.edit.qty;
     page.weighing.edit.qty = '14';
-    await page.saveCookLine('changed');
+    await page.saveCookLine();
     assert.equal(page.cookTag(page.cookLines[2]), '14 oz used · Peppers, chili, green, canned · 83 kcal');
     assert.equal(page.cookLines[2].done, true);
 
     page.editCookLine(page.cookLines[2]);
     assert.equal(page.weighing.edit.qty, 14, 'opens on what was used');
-    await page.saveCookLine('as written');
-    assert.deepEqual([page.cookLines[2].status, page.cookTag(page.cookLines[2])], ['as written', 'Peppers, chili, green, canned · 95 kcal']);
+    page.weighing.edit.qty = String(recipeAmount);
+    await page.saveCookLine();
+    assert.deepEqual([page.cookLines[2].status, page.cookTag(page.cookLines[2])], ['as written', 'Peppers, chili, green, canned · 95 kcal'],
+      'back to the recipe\'s amount is as written');
+    assert.equal(page.cookLines[2].done, true);
+
+    page.editCookLine(page.cookLines[2]);
+    page.weighing.edit.qty = '';
+    await page.saveCookLine();
+    assert.equal(page.cookLines[2].status, 'skipped', 'an empty amount is none of it');
 
     page.stepTimes(-0.5);
     const stored = (await local.all('cook_runs')).find((r) => r.id === run.id);
@@ -750,13 +758,14 @@ test('the sheet\'s checklist, its line editor, added ingredients and the match p
   assert.match(sheet, /x-for="line in cookLines"[\s\S]*?@change="toggleCookLine\(line\)"[\s\S]*?@click="editCookLine\(line\)"/);
   // The editor opens under the line tapped, inside the list, not below it.
   // weighing?. because the check runs once more as the sheet closes.
-  assert.match(sheet, /x-for="line in cookLines"[\s\S]*?<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?saveCookLine\('changed'\)/);
+  assert.match(sheet, /x-for="line in cookLines"[\s\S]*?<template x-if="weighing\?\.edit\?\.i === line\.i">[\s\S]*?saveCookLine\(\)/);
   // A select whose options come from x-for has to mark the chosen one itself.
   assert.match(sheet, /<option :value="u" :selected="u === weighing\.edit\.unit"/);
   assert.match(sheet, /<option :value="u" :selected="u === weighing\.extra\.unit"/);
-  assert.match(sheet, /@click="saveCookLine\('changed'\)">Used this much/);
-  assert.match(sheet, /@click="saveCookLine\('as written'\)">As written/);
-  assert.match(sheet, /@click="saveCookLine\('skipped'\)">Skipped it/);
+  assert.match(sheet, /@click="saveCookLine\(\)">Used this much/);
+  // The amount says it all: the recipe's is as written, none is skipped.
+  assert.doesNotMatch(sheet, />As written</);
+  assert.doesNotMatch(sheet, />Skipped it</);
   assert.match(sheet, /@click="newExtra\(\)">Add an ingredient/);
   assert.match(sheet, /@click="saveExtra\(\)"/);
   assert.match(sheet, /@click="removeExtra\(x\.id\)"/);

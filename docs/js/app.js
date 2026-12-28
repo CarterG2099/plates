@@ -6519,13 +6519,20 @@ Alpine.data('planPage', () => ({
     };
   },
 
-  /** As written, skipped, or what you used instead; any of them ticks the line off. */
-  async saveCookLine(status) {
+  /**
+   * What you used, which ticks the line off. The amount says what happened:
+   * none (0 or left empty) is skipped, the recipe's own amount is as written,
+   * anything else is changed.
+   */
+  async saveCookLine() {
     const e = this.weighing.edit;
-    const fields = status === 'changed'
-      ? { status, qty: Number(e.qty), unit: e.unit, done: true }
-      : { status, qty: null, unit: null, done: true };
-    if (status === 'changed' && (String(e.qty).trim() === '' || !(fields.qty >= 0))) return;
+    const line = this.cookLines.find((l) => l.i === e.i);
+    const qty = String(e.qty).trim() === '' ? 0 : Number(e.qty);
+    if (!(qty >= 0)) return;
+    const asWritten = line?.qty != null && e.unit === (line.unit ?? 'g') && qty === Math.round(line.qty * 100) / 100;
+    const fields = qty === 0 ? { status: 'skipped', qty: null, unit: null, done: true }
+      : asWritten ? { status: 'as written', qty: null, unit: null, done: true }
+        : { status: 'changed', qty, unit: e.unit, done: true };
     this.weighing.edit = null;
     await this.writeRun(cook.withLine(this.cookRun, e.i, fields));
     await this.fillCook();
@@ -6728,7 +6735,7 @@ Alpine.data('planPage', () => ({
   /** Under the box a line's amount is typed in: what the recipe says, and what goes in the box. */
   lineUsedHint(line) {
     const times = Number(this.weighing?.times) || 1;
-    return `The recipe${times === 1 ? '' : ` ${times}×`} says ${line.text}. Type what went in the whole pot.`;
+    return `The recipe${times === 1 ? '' : ` ${times}×`} says ${line.text}. Type what went in the whole pot, or 0 if none did.`;
   },
 
   /** At the right of a line that went in: what it cost. */

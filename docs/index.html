@@ -3182,7 +3182,7 @@
                           </button>
                           <span class="cook-cost" x-show="lineCost(line)" x-text="lineCost(line)"></span>
                         </div>
-                        <!-- That line: as written, skipped, or what you used, right under it. -->
+                        <!-- That line: what you used, right under it; none is skipped. -->
                         <template x-if="weighing?.edit?.i === line.i">
                           <div class="cook-edit">
                             <div class="cook-amount">
@@ -3195,11 +3195,7 @@
                             </div>
                             <small class="plan-hint" x-text="lineUsedHint(line)"></small>
                             <small class="plan-hint" x-show="linePrice(line)" x-text="linePrice(line)"></small>
-                            <button class="btn btn-primary btn-block" @click="saveCookLine('changed')">Used this much</button>
-                            <div class="cook-edit-row">
-                              <button class="btn" @click="saveCookLine('as written')">As written</button>
-                              <button class="btn" @click="saveCookLine('skipped')">Skipped it</button>
-                            </div>
+                            <button class="btn btn-primary btn-block" @click="saveCookLine()">Used this much</button>
                             <!-- Optional: the generic match stands until a product is picked,
                                  found the way the food logger finds anything. -->
                             <button class="setting setting-text" @click="openUsed(line)">

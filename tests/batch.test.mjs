@@ -589,12 +589,12 @@ test('the batch sheet says its amounts are the whole pot\'s, at the times made',
   page.pickWeighRecipe(page.recipeList.find((r) => r.id === 38));
   assert.equal(page.potAmountsHint, 'Amounts are for the whole pot, not a serving.');
   assert.equal(page.lineUsedHint({ text: '2 lb chicken breast' }),
-    'The recipe says 2 lb chicken breast. Type what went in the whole pot.');
+    'The recipe says 2 lb chicken breast. Type what went in the whole pot, or 0 if none did.');
   page.stepTimes(1);
   assert.equal(page.weighing.times, 2);
   assert.equal(page.potAmountsHint, 'Amounts are for the whole pot, the recipe 2×, not a serving.');
   assert.equal(page.lineUsedHint({ text: '4 lb chicken breast' }),
-    'The recipe 2× says 4 lb chicken breast. Type what went in the whole pot.');
+    'The recipe 2× says 4 lb chicken breast. Type what went in the whole pot, or 0 if none did.');
 });
 
 test('the batch sheet: the recipe\'s servings are a fact once its ingredients count, and portions say what they are', async () => {
