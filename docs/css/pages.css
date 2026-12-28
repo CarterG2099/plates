@@ -3008,18 +3008,8 @@ button.time-chip:disabled { cursor: inherit; }
 .week-card { display: flex; flex-direction: column; gap: var(--space-3); border-radius: var(--radius-lg); }
 .week-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
 .week-head small { color: var(--color-text-muted); font-size: var(--text-sm); }
-.week-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
-.week-steps li {
-  text-align: center; font-size: var(--text-sm); padding: 6px 0; border-radius: 999px;
-  background: rgba(243, 246, 250, .07); color: var(--color-text-muted);
-}
-.week-steps li.is-done { background: var(--color-success-soft); color: var(--color-success); font-weight: 600; }
-.week-steps li.is-now { background: var(--color-primary); color: #fff; font-weight: 700; }
 .week-action { display: flex; justify-content: space-between; align-items: center; min-height: 48px; }
 .week-action small { font-weight: 500; opacity: .9; }
-.bar { display: block; height: 6px; border-radius: 999px; background: rgba(243, 246, 250, .07); overflow: hidden; }
-.bar > span { display: block; height: 100%; background: var(--color-primary); }
-.bar.is-low > span { background: var(--color-warning); }
 .week-cooking {
   display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3);
   border: 1px solid var(--color-primary); border-radius: var(--radius-md); background: var(--color-primary-soft);
@@ -3032,14 +3022,13 @@ button.time-chip:disabled { cursor: inherit; }
   flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-3) 0;
   background: none; border: 0; font: inherit; color: inherit; text-align: left;
 }
-.week-skip { align-self: center; min-height: 44px; font-size: var(--text-sm); }
+.week-made { flex: none; min-height: 40px; padding: 0 var(--space-3); font-size: var(--text-sm); }
 .week-recipe .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .week-recipe small { color: var(--color-text-muted); font-size: var(--text-sm); }
 .week-chip {
   flex: none; font-size: var(--text-sm); font-weight: 600; padding: 4px 10px; border-radius: 999px;
   background: rgba(243, 246, 250, .07); color: var(--color-text-muted);
 }
-.week-chip.is-buy { background: rgba(245, 183, 0, .16); color: var(--color-warning); }
 .week-chip.is-made { background: var(--color-success-soft); color: var(--color-success); }
 .week-chip.is-cooking { background: var(--color-primary-soft); color: var(--color-protein-text); }
 .week-more { display: flex; gap: var(--space-2); }
@@ -3050,7 +3039,6 @@ button.time-chip:disabled { cursor: inherit; }
 .fridge-macros { display: flex; gap: var(--space-3); font-size: var(--text-sm); color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
 .fridge-macros .is-kcal { color: var(--color-calories-text); }
 .fridge-macros .is-protein { color: var(--color-protein-text); }
-.fridge-card > small.is-low { color: var(--color-warning); }
 .plan-links { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); }
 .plan-links button {
   display: flex; justify-content: space-between; align-items: center; min-height: 48px; padding: 0 2px;

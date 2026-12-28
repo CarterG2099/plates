@@ -65,80 +65,40 @@ test('the newest batch since the list is the one a made recipe points at', () =>
   assert.equal(week.weekOf({ plan: PLAN, runs, now: NOW }).recipes[0].run.id, 'second');
 });
 
-test('weigh once a cook under way has every line in; done once every recipe is made', () => {
+test('done once every recipe is made, else cooking', () => {
   const base = { plan: PLAN, runs: [], now: NOW };
-  assert.equal(week.weekOf({ ...base, cooking: [{ done: 3, total: 4 }] }).stage, 'cook');
-  assert.equal(week.weekOf({ ...base, cooking: [{ done: 4, total: 4 }] }).stage, 'weigh');
-  assert.equal(week.weekOf({ ...base, cooking: [{ done: 0, total: 0 }] }).stage, 'cook', 'nothing to tick is not ready to weigh');
+  assert.equal(week.weekOf(base).stage, 'cook');
   const runs = PLAN.meals.map((m, i) => ({ id: `r${i}`, recipe_id: m.recipe_id, food_id: `f${i}`, started_at: '2026-12-14T12:00:00.000Z' }));
   assert.equal(week.weekOf({ ...base, runs }).stage, 'done');
+  assert.equal(week.weekOf({ ...base, runs: runs.slice(1) }).stage, 'cook', 'one still to make');
   assert.equal(week.weekOf({ ...base, plan: { ...PLAN, meals: [] } }).stage, 'cook', 'an empty plan is not done');
 });
 
-// ---- what's left of a batch ------------------------------------------------------------
+// ---- the fridge ------------------------------------------------------------------------
 
-const RUN = { id: 'run', food_id: 'pasta', weigh: { portions: 18, full: '6620' } };
-const PASTA = { id: 'pasta', serving_size: 334 };
-const entry = (quantity, unit, logged_at, extra = {}) => ({ food_id: 'pasta', quantity, unit, logged_at, owner_email: ME, ...extra });
-
-test('portions left: what it made, less every portion logged from it, by either of you', () => {
-  const log = [
-    entry(1, 'serving', '2026-12-07T19:00:00Z'),
-    entry(2, 'serving', '2026-12-08T19:00:00Z', { owner_email: PARTNER }),
-    entry(501, 'g', '2026-12-09T19:00:00Z'),                                  // a portion and a half, by weight
-    entry(1, 'serving', '2026-12-10T19:00:00Z', { is_planned: true }),         // planned, not eaten
-    entry(1, 'serving', '2026-12-10T19:00:00Z', { deleted_at: '2026-12-10T20:00:00Z' }),
-    entry(3, 'serving', '2026-12-10T19:00:00Z', { food_id: 'chili' }),
-  ];
-  assert.deepEqual(week.portionsLeft(RUN, PASTA, log), { made: 18, eaten: 4.5, left: 13.5, said: null });
-});
-
-test('a count someone gives stands, less only what is logged after it', () => {
-  const said = { portions: 5, at: '2026-12-09T12:00:00.000Z' };
-  const run = { ...RUN, weigh: { ...RUN.weigh, left: said } };
-  const log = [entry(4, 'serving', '2026-12-08T19:00:00Z'), entry(1, 'serving', '2026-12-10T19:00:00Z')];
-  assert.deepEqual(week.portionsLeft(run, PASTA, log), { made: 18, eaten: 1, left: 4, said });
-  const none = { ...RUN, weigh: { ...RUN.weigh, left: { portions: 0, at: '2026-12-09T12:00:00.000Z' } } };
-  assert.equal(week.portionsLeft(none, PASTA, log).left, 0, 'none left is none, not all 18');
-});
-
-test('never fewer than none; grams with no portion size count as servings; unportioned batches have no count', () => {
-  assert.equal(week.portionsLeft(RUN, PASTA, [entry(30, 'serving', '2026-12-08T19:00:00Z')]).left, 0);
-  assert.equal(week.portionsLeft(RUN, { id: 'pasta' }, [entry(2, 'g', '2026-12-08T19:00:00Z')]).eaten, 2);
-  assert.equal(week.portionsLeft(RUN, PASTA, [entry('', 'serving', '2026-12-08T19:00:00Z')]).eaten, 0);
-  assert.equal(week.portionsLeft({ ...RUN, weigh: {} }, PASTA, []), null);
-  assert.equal(week.portionsLeft({ ...RUN, weigh: null }, PASTA, []), null);
-  assert.equal(week.portionsLeft({ ...RUN, weigh: { portions: 0 } }, PASTA, []), null);
-  assert.equal(week.portionsLeft(RUN, PASTA, [entry(1, 'g', '2026-12-08T19:00:00Z')]).left, 18, 'to a tenth: 1 g of 334 rounds away');
-});
-
-test('the fridge: batches with some left, newest first, low at a quarter or less', () => {
+test('the fridge: every batch, newest first, until none is left; portions are not counted down', () => {
   const runs = [
-    { id: 'a', food_id: 'a', started_at: '2026-12-01T12:00:00Z', weigh: { portions: 8 } },
+    { id: 'a', food_id: 'a', started_at: '2026-12-01T12:00:00Z', weigh: { portions: 8, left: { portions: 0, at: '2026-12-03T12:00:00Z' } } },
     { id: 'b', food_id: 'b', started_at: '2026-12-06T12:00:00Z', weigh: { portions: 8 } },
-    { id: 'c', food_id: 'c', started_at: '2026-12-10T12:00:00Z', weigh: { portions: 8 } },
+    { id: 'c', food_id: 'c', started_at: '2026-12-10T12:00:00Z', weigh: { portions: 8, left: { portions: 3, at: '2026-12-11T12:00:00Z' } } },
     { id: 'd', food_id: 'd', started_at: '2026-12-12T12:00:00Z', weigh: {} },
+    { id: 'e', food_id: 'e', started_at: '2026-12-13T12:00:00Z', weigh: null },
   ];
-  const foods = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
-  const log = [
-    { food_id: 'a', quantity: 8, unit: 'serving', logged_at: '2026-12-02T12:00:00Z' },
-    { food_id: 'b', quantity: 6, unit: 'serving', logged_at: '2026-12-07T12:00:00Z' },
-    { food_id: 'c', quantity: 5, unit: 'serving', logged_at: '2026-12-11T12:00:00Z' },
-  ];
-  assert.deepEqual(week.inFridge(runs, foods, log).map((b) => [b.run.id, b.left, b.made, b.low]),
-    [['c', 3, 8, false], ['b', 2, 8, true]], 'all eaten and never portioned are not in it');
+  const foods = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }));
+  assert.deepEqual(week.inFridge(runs, foods).map((b) => [b.run.id, b.made]),
+    [['e', null], ['d', null], ['c', 8], ['b', 8]],
+    'only none left takes one out; an old count of some left, or never portioned, stays');
+  assert.deepEqual(Object.keys(week.inFridge(runs, foods)[0]).sort(), ['food', 'made', 'run']);
 });
 
-test('saying how many are left keeps it on the batch, whole and not below none', async () => {
+test('none left is kept on the batch, with when, and nothing else changes', async () => {
   const run = await local.save('cook_runs', { recipe_id: 38, food_id: 'f-left', times: 1, lines: [], extras: [],
     started_at: '2026-12-06T12:00:00Z', weigh: { portions: 18, full: '6620' } }, ME);
   const at = new Date('2026-12-14T20:00:00.000Z');
-  let saved = await week.setLeft(run, 4.6, ME, at);
-  assert.deepEqual(saved.weigh, { portions: 18, full: '6620', left: { portions: 5, at: '2026-12-14T20:00:00.000Z' } });
+  let saved = await week.clearBatch(run, ME, at);
+  assert.deepEqual(saved.weigh, { portions: 18, full: '6620', left: { portions: 0, at: '2026-12-14T20:00:00.000Z' } });
   assert.equal(saved.id, run.id, 'the same record');
-  saved = await week.setLeft(saved, -2, ME, at);
-  assert.equal(saved.weigh.left.portions, 0);
-  saved = await week.setLeft({ ...saved, weigh: null }, 'x', ME, at);
+  saved = await week.clearBatch({ ...saved, weigh: null }, ME, at);
   assert.deepEqual(saved.weigh, { left: { portions: 0, at: '2026-12-14T20:00:00.000Z' } });
   assert.equal((await local.all('cook_runs')).find((r) => r.id === run.id).weigh.left.portions, 0, 'written to the phone');
 });
@@ -170,31 +130,30 @@ async function newPlan() {
   return plan;
 }
 
-test('the week on screen: steps, summary, the button, each recipe\'s chip and line', async () => {
+test('the week on screen: summary, no big button while there is cooking to do, each recipe\'s chip and line', async () => {
   const page = planPage();
   await newPlan();
   assert.equal(page.week.stage, 'cook', 'straight to cooking once the recipes are picked');
-  assert.deepEqual(page.weekSteps.map((s) => [s.label, s.state]),
-    [['Recipes ✓', 'done'], ['Cook', 'now'], ['Weigh', 'todo']]);
+  assert.equal(page.weekSteps, undefined, 'there is no step bar');
   assert.equal(page.weekSummary, '2 recipes · 13 portions');
-  assert.deepEqual(page.weekAction, { label: 'Start cooking', detail: 'Week Chili' });
-  assert.deepEqual(page.week.recipes.map((r) => page.weekChip(r)), ['Start ›', 'Start ›']);
+  assert.equal(page.weekAction, null, 'each recipe has its own Made it; weighing is a tap on it');
+  assert.deepEqual(page.week.recipes.map((r) => page.weekChip(r)), ['Weigh ›', 'Weigh ›']);
   assert.equal(page.weekLine(page.week.recipes[0]), '9 portions · $1.00 each',
     'the chili at 9 portions is 1.5 times: 3 lb of chicken at $12 for 4 lb, over 9');
   assert.equal(page.weekLine(page.week.recipes[1]), '4 portions', 'nothing in the bowls is priced');
 });
 
-test('starting a cook from the week, carrying it on, and weighing it moves the week along', async () => {
+test('weighing from the week: tapping a recipe starts a cook, and tapping it again carries it on', async () => {
   const page = planPage();
   await newPlan();
 
-  await page.doWeekAction();
-  assert.equal(page.weighing.recipeId, 138, 'Start cooking opens the sheet on the first recipe not made');
+  page.weekTap(page.week.recipes[0]);
+  assert.equal(page.weighing.recipeId, 138, 'tapping a recipe not started opens the sheet on it');
   for (const line of page.cookLines) await page.toggleCookLine(line);
   page.closeWeigh();
 
-  assert.equal(page.weekAction, null, 'the cook under way has its own button');
-  assert.equal(page.week.stage, 'weigh');
+  assert.equal(page.weekAction, null);
+  assert.equal(page.week.stage, 'cook');
   const c = page.cooking.find((x) => x.recipe.id === 138);
   assert.equal(page.cookingAction(c), 'Weigh it');
   assert.equal(page.cookingDetail(c), '2 of 2 in · $6.00 so far', '2 lb of chicken at $3 a lb; the onion has no price');
@@ -246,19 +205,16 @@ test('no plan, and every recipe made: the button picks recipes', async () => {
   const done = planPage();
   Object.defineProperty(done, 'week', { value: { stage: 'done', recipes: [{ status: 'made' }], made: 1 } });
   assert.deepEqual(done.weekAction, { label: 'Pick the next recipes', detail: '' });
-  assert.deepEqual(done.weekSteps.map((s) => s.state), ['done', 'done', 'done']);
   done.doWeekAction();
   assert.equal(done.mode, 'prep');
   done.cancelPlanning();
 
-  const nothing = planPage();
-  Object.defineProperty(nothing, 'week', { value: { stage: 'cook', recipes: [{ status: 'made' }, { status: 'cooking' }], made: 1 } });
-  Object.defineProperty(nothing, 'cooking', { value: [] });
-  assert.equal(nothing.weekAction, null, 'nothing left to start');
-  assert.equal(await nothing.doWeekAction(), undefined);
+  const cooking = planPage();
+  Object.defineProperty(cooking, 'week', { value: { stage: 'cook', recipes: [{ status: 'ready' }], made: 0 } });
+  assert.equal(cooking.weekAction, null, 'recipes still to make: no big button');
 });
 
-test('the fridge on screen: portions left, cost each, running low, and None left on the batch', async () => {
+test('the fridge on screen: what it made, cost each, no countdown, and None left on the batch', async () => {
   const page = planPage();
   const started = '2026-12-06T12:00:00.000Z';
   await local.save('foods', { id: 'f-fridge', name: 'Fridge Chili', serving_size: 400, calories: 486.4, protein_g: 58.2 }, ME);
@@ -268,23 +224,17 @@ test('the fridge on screen: portions left, cost each, running low, and None left
   await local.save('food_log', { food_id: 'f-fridge', quantity: 800, unit: 'g', logged_at: '2026-12-08T19:00:00Z' }, PARTNER);
   await Alpine.store('data').refreshCore();
 
-  let b = page.fridge.find((x) => x.run.id === 'r-fridge');
-  assert.deepEqual([b.left, b.made, b.low, b.recipe.id], [4, 8, false, 138], 'two of yours and two of theirs, by weight');
-  assert.equal(page.fridgeLine(b), '4 of 8 left · 400 g a portion');
-  assert.equal(page.fridgeShare(b), '50%');
+  const b = page.fridge.find((x) => x.run.id === 'r-fridge');
+  assert.deepEqual([b.made, b.recipe.id], [8, 138]);
+  assert.equal(page.fridgeLine(b), 'Made 8 portions · 400 g a portion', 'the same however much was logged from it');
   assert.equal(page.costEach(b), '$0.75', '2 lb of chicken at $3, over 8');
   assert.equal(page.madeOn(b), 'Dec 6');
   assert.equal(page.madeOn({ run: { started_at: new Date().toISOString() } }), 'Today');
-  assert.ok(page.fridgeCount >= 4);
   assert.equal(page.costEach({ ...b, recipe: null }), '');
   assert.equal(page.costEach({ ...b, run: { ...b.run, weigh: {} } }), '');
-  assert.equal(page.fridgeLine({ ...b, food: { serving_size: null } }), '4 of 8 left');
-
-  await week.setLeft(run, 2, ME);
-  await Alpine.store('data').refreshCore();
-  b = page.fridge.find((x) => x.run.id === 'r-fridge');
-  assert.deepEqual([b.left, b.low], [2, true]);
-  assert.equal(page.fridgeLine(b), '2 of 8 left · eat these first');
+  assert.equal(page.fridgeLine({ ...b, food: { serving_size: null } }), 'Made 8 portions');
+  assert.equal(page.fridgeLine({ ...b, made: 1, food: { serving_size: null } }), 'Made 1 portion');
+  assert.equal(page.fridgeLine({ ...b, made: null, food: { serving_size: null } }), '', 'never portioned: nothing to say');
 
   page.openWeigh();
   assert.equal(page.weighLeft, null, 'a new batch has nothing to clear');
@@ -431,14 +381,14 @@ test('All batches and Samsung meals open over the screen and come back', () => {
 test('the screen is wired: the week, the fridge, None left on the batch and the small links', async () => {
   const html = await read('../docs/index.html');
   const home = html.slice(html.indexOf('<template x-if="mode === \'home\'">'), html.indexOf('<template x-if="mode === \'batches\'">'));
-  assert.match(home, /x-for="s in weekSteps"[\s\S]*?:class="`is-\$\{s\.state\}`" x-text="s\.label"/);
+  assert.doesNotMatch(html, /weekSteps|week-steps|fridgeShare|fridgeCount|is-low'/, 'no step bar and no countdown');
   assert.match(home, /<template x-if="weekAction">\s*<button[^>]*@click="doWeekAction\(\)">\s*<span x-text="weekAction\.label"><\/span>\s*<small x-show="weekAction\.detail" x-text="weekAction\.detail">/);
   assert.match(home, /x-for="r in week\.recipes"[\s\S]*?@click="weekTap\(r\)"[\s\S]*?x-text="weekLine\(r\)"[\s\S]*?:class="`is-\$\{r\.status\}`" x-text="weekChip\(r\)"/);
-  assert.match(home, /x-show="r\.status === 'ready'" @click="markMade\(r\)"[\s\S]*?>Made it<\/button>/);
+  assert.match(home, /<button class="btn btn-primary week-made" x-show="r\.status === 'ready'" @click="markMade\(r\)"[\s\S]*?>Made it<\/button>/);
   assert.match(home, /<div class="week-more" x-show="plan">\s*<button class="btn" @click="planNext\(\)">New week<\/button>\s*<\/div>/);
   assert.doesNotMatch(html, /boughtAll|boughtShare|openShopping|Bought it all|'shop'/, 'no shopping step left on screen');
-  assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?:style="`width: \$\{fridgeShare\(b\)\}`"[\s\S]*?x-text="fridgeLine\(b\)"/);
-  assert.match(home, /x-text="count\(fridgeCount, 'portion'\)"/);
+  assert.match(home, /x-for="b in fridge"[\s\S]*?@click="openBatch\(b\)" :disabled="!b\.recipe"[\s\S]*?x-text="madeOn\(b\)"[\s\S]*?x-text="costEach\(b\)"[\s\S]*?x-show="fridgeLine\(b\)" x-text="fridgeLine\(b\)"/);
+  assert.match(home, /x-text="count\(fridge\.length, 'batch', 'batches'\)"/);
   assert.match(home, /<nav class="plan-links">[\s\S]*?Start a batch[\s\S]*?Your pots[\s\S]*?x-show="samsungMeals\.length" @click="homeView = 'samsung'"/);
   assert.ok(home.indexOf('week-card') < home.indexOf('In the fridge'), 'the week, then the fridge');
   assert.ok(home.indexOf('In the fridge') < home.indexOf('plan-links'), 'the links last');
@@ -453,7 +403,8 @@ test('the screen is wired: the week, the fridge, None left on the batch and the 
   assert.doesNotMatch(html, /leftForm|openLeft|saveLeft|stepLeft|leftToBatch|How many are left\?/, 'no left sheet');
 
   const css = await read('../docs/css/pages.css');
-  assert.match(css, /\.week-steps \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/, 'one column a step');
+  assert.doesNotMatch(css, /\.week-steps|\.bar\b|\.week-skip/, 'their styles are gone too');
+  assert.match(css, /\.week-made \{/);
 
   const sw = await read('../docs/sw.js');
   assert.match(sw, /'\/js\/week\.js',/);

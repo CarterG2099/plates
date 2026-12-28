@@ -1,22 +1,18 @@
 /**
  * week.js — where the week's cooking is at, for the Plan screen.
  *
- * The week goes list → cook → weigh. Which of those it is comes from
- * what is already kept: the plan, the cook records and
- * the batches they became. Nothing here is stored except how many portions of
- * a batch are left, when someone says so.
+ * Where the week is comes from what is already kept: the plan, the cook
+ * records and the batches they became. Nothing here is stored except that a
+ * batch has none left.
  *
- * Portions left: what the batch made, less every portion logged from it (by
- * anyone whose log is on this phone). Food doesn't always get logged, so
- * someone can say how many are left; that count then stands, less only what
- * is logged after it was said. It is kept on the cook record's `weigh`, beside
- * the portions it made.
+ * The fridge: every batch made, until someone says none is left. Portions
+ * aren't counted down from the log, as not every portion gets logged and the
+ * count was more often wrong than right. None left is kept on the cook
+ * record's `weigh` as `left: {portions: 0, at}`.
  */
 import { openRunFor, pastBatches, saveRun } from './cook.js';
 import * as local from './local.js';
 import * as sync from './sync.js';
-
-const round1 = (n) => Math.round(n * 10) / 10;
 
 /** A batch made since this plan was accepted: the recipe on it is made. */
 function madeSince(recipeId, runs, since) {
@@ -29,14 +25,13 @@ function madeSince(recipeId, runs, since) {
 /**
  * The week on the plan: its stage and each recipe's status.
  *
- * `cooking` is the screen's cooks under way, each {run, done, total}. Stage is
- * 'list' with no plan, 'done' once every recipe on it is made, 'weigh' when a
- * cook under way has every line in, else 'cook'. Each recipe is {recipe_id,
+ * Stage is 'list' with no plan, 'done' once every recipe on it is made, else
+ * 'cook'. Each recipe is {recipe_id,
  * title, portions, status, run}: status 'made' (run is the batch, or null when
  * it was made without weighing: marked so, or logged from the recipe itself
  * since), 'cooking' (run is the cook) or 'ready'.
  */
-export function weekOf({ plan, runs, cooking = [], log = [], foods = [], now = Date.now() }) {
+export function weekOf({ plan, runs, log = [], foods = [], now = Date.now() }) {
   if (!plan) return { stage: 'list', recipes: [], made: 0 };
   const eaten = eatenFromRecipe(log ?? [], foods ?? [], plan.accepted_at);
   const recipes = (plan.meals ?? []).map((meal) => {
@@ -51,7 +46,6 @@ export function weekOf({ plan, runs, cooking = [], log = [], foods = [], now = D
   const madeCount = recipes.filter((r) => r.status === 'made').length;
   let stage = 'cook';
   if (recipes.length && madeCount === recipes.length) stage = 'done';
-  else if (cooking.some((c) => c.total > 0 && c.done === c.total)) stage = 'weigh';
   return { stage, recipes, made: madeCount };
 }
 
@@ -82,45 +76,21 @@ export async function markMade(plan, recipeId, now = new Date()) {
   return row;
 }
 
-/** How many portions an entry is: a serving each, or its grams over a portion's. */
-function portionsOf(entry, food) {
-  const qty = Number(entry.quantity) || 0;
-  if (entry.unit === 'g' && Number(food?.serving_size) > 0) return qty / Number(food.serving_size);
-  return qty;
-}
-
 /**
- * What's left of a batch: {made, eaten, left, said}, or null when it was never
- * portioned. `said` is the count someone gave, if any; `eaten` is what was
- * logged since (or since it was made).
+ * The batches still in the fridge, newest first: each {run, food, made}, made
+ * being the portions it was split into, or null when it never was. A batch
+ * stays until someone says none is left.
  */
-export function portionsLeft(run, food, log) {
-  const made = Number(run?.weigh?.portions);
-  if (!(made > 0)) return null;
-  const said = run.weigh.left ?? null;
-  const since = said?.at ?? '';
-  const eaten = (log ?? [])
-    .filter((e) => !e.deleted_at && !e.is_planned && e.food_id === run.food_id && String(e.logged_at) > since)
-    .reduce((sum, e) => sum + portionsOf(e, food), 0);
-  const from = said ? Number(said.portions) : made;
-  return { made, eaten: round1(eaten), left: Math.max(0, round1(from - eaten)), said };
-}
-
-/**
- * The batches still in the fridge, newest first: each {run, food, made, left,
- * low}, `low` at a quarter of the batch or less. A batch with none left isn't
- * in the fridge.
- */
-export function inFridge(runs, foods, log) {
+export function inFridge(runs, foods) {
   return pastBatches(runs, foods, 50).flatMap(({ run, food }) => {
-    const p = portionsLeft(run, food, log);
-    if (!p || p.left <= 0) return [];
-    return [{ run, food, made: p.made, left: p.left, low: p.left <= p.made / 4 }];
+    const left = run.weigh?.left;
+    if (left && Number(left.portions) <= 0) return [];
+    const made = Number(run.weigh?.portions);
+    return [{ run, food, made: made > 0 ? made : null }];
   });
 }
 
-/** Someone says how many are left: kept on the batch's record, with when. */
-export function setLeft(run, portions, email, now = new Date()) {
-  const n = Math.max(0, Math.round(Number(portions) || 0));
-  return saveRun({ ...run, weigh: { ...(run.weigh ?? {}), left: { portions: n, at: now.toISOString() } } }, email);
+/** None left: the batch leaves the fridge. Kept on its record, with when. */
+export function clearBatch(run, email, now = new Date()) {
+  return saveRun({ ...run, weigh: { ...(run.weigh ?? {}), left: { portions: 0, at: now.toISOString() } } }, email);
 }

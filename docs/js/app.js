@@ -6038,19 +6038,7 @@ Alpine.data('planPage', () => ({
 
   get week() {
     const data = snapshot();
-    return week.weekOf({ plan: this.plan, runs: data.cookRuns, cooking: this.cooking,
-      log: data.log, foods: data.foods });
-  },
-
-  /** The three steps across the top, each done, now or to come. */
-  get weekSteps() {
-    const order = ['list', 'cook', 'weigh'];
-    const labels = { list: 'Recipes', cook: 'Cook', weigh: 'Weigh' };
-    const stage = this.week.stage;
-    const at = stage === 'done' ? order.length : order.indexOf(stage);
-    return order.map((key, i) => ({
-      key, label: i < at ? `${labels[key]} ✓` : labels[key], state: i < at ? 'done' : i === at ? 'now' : 'todo',
-    }));
+    return week.weekOf({ plan: this.plan, runs: data.cookRuns, log: data.log, foods: data.foods });
   },
 
   /** "3 recipes · 18 portions", "1 of 3 made", or nothing with no list. */
@@ -6062,28 +6050,24 @@ Alpine.data('planPage', () => ({
     return `${stats.count(w.recipes.length, 'recipe')} · ${stats.count(portions, 'portion')}`;
   },
 
-  /** The big button: what to do next, or null while a cook under way has its own. */
+  /**
+   * The big button, only when there's nothing to cook: picking recipes. Each
+   * recipe on the week has its own Made it, and weighing is a tap on it.
+   */
   get weekAction() {
     const w = this.week;
     if (w.stage === 'list') return { label: 'Pick this week\'s recipes', detail: '' };
     if (w.stage === 'done') return { label: 'Pick the next recipes', detail: '' };
-    if (this.cooking.length) return null;
-    const next = w.recipes.find((r) => r.status === 'ready');
-    return next ? { label: 'Start cooking', detail: next.title } : null;
+    return null;
   },
 
-  async doWeekAction() {
-    const w = this.week;
-    if (w.stage === 'list' || w.stage === 'done') return this.planNext();
-    const next = w.recipes.find((r) => r.status === 'ready');
-    if (next) return this.startRecipe(next);
-  },
+  doWeekAction() { return this.planNext(); },
 
   /** On the chip at a recipe's right. */
   weekChip(r) {
     if (r.status === 'made') return 'Made';
     if (r.status === 'cooking') return 'Cooking';
-    return 'Start ›';
+    return 'Weigh ›';
   },
 
   /** "6 portions · ~$1.74 each", from the batch once it's made, else the recipe at the plan's portions. */
@@ -6155,11 +6139,9 @@ Alpine.data('planPage', () => ({
 
   get fridge() {
     const data = snapshot();
-    return week.inFridge(data.cookRuns, data.foods, data.log)
+    return week.inFridge(data.cookRuns, data.foods)
       .map((b) => ({ ...b, recipe: this.recipesById.get(Number(b.run.recipe_id)) ?? null }));
   },
-
-  get fridgeCount() { return Math.round(this.fridge.reduce((n, b) => n + b.left, 0) * 10) / 10; },
 
   /** A batch's cost a portion, "~$2.09", or '' when nothing in it is priced. */
   costEach(b) {
@@ -6179,14 +6161,11 @@ Alpine.data('planPage', () => ({
       : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   },
 
-  /** "11 of 18 left · 334 g a portion", or "2 of 9 left · eat these first" when it's running low. */
+  /** "Made 18 portions · 334 g a portion": what it was split into, not a count of what's left. */
   fridgeLine(b) {
-    const left = `${b.left} of ${b.made} left`;
-    if (b.low) return `${left} · eat these first`;
-    return b.food.serving_size ? `${left} · ${b.food.serving_size} g a portion` : left;
+    return [b.made ? `Made ${stats.count(b.made, 'portion')}` : '',
+      b.food.serving_size ? `${b.food.serving_size} g a portion` : ''].filter(Boolean).join(' · ');
   },
-
-  fridgeShare(b) { return `${Math.round((b.left / b.made) * 100)}%`; },
 
   /** The open batch, while it is still in the fridge: None left can clear it. */
   get weighLeft() {
@@ -6197,7 +6176,7 @@ Alpine.data('planPage', () => ({
   async noneLeft() {
     const b = this.weighLeft;
     if (!b) return;
-    await week.setLeft(b.run, 0, this.email);
+    await week.clearBatch(b.run, this.email);
     await Alpine.store('data').refreshCore();
     this.closeWeigh();
   },

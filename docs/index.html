@@ -2912,18 +2912,12 @@
 
         <template x-if="mode === 'home'">
           <div class="plan-stack plan-home">
-            <!-- The week: recipes, cook, weigh. The button is the next step. -->
+            <!-- The week's recipes, each with Made it; weighing is a tap on one. -->
             <section class="card week-card">
               <div class="week-head">
                 <span class="card-label">This week</span>
                 <small x-text="weekSummary"></small>
               </div>
-              <ol class="week-steps">
-                <template x-for="s in weekSteps" :key="s.key">
-                  <li :class="`is-${s.state}`" x-text="s.label"></li>
-                </template>
-              </ol>
-
               <template x-if="weekAction">
                 <button class="btn btn-primary btn-block week-action" @click="doWeekAction()">
                   <span x-text="weekAction.label"></span>
@@ -2950,8 +2944,8 @@
                       </span>
                       <span class="week-chip" :class="`is-${r.status}`" x-text="weekChip(r)"></span>
                     </button>
-                    <button class="link-btn week-skip" x-show="r.status === 'ready'" @click="markMade(r)"
-                            :aria-label="`${r.title}: made it without weighing`">Made it</button>
+                    <button class="btn btn-primary week-made" x-show="r.status === 'ready'" @click="markMade(r)"
+                            :aria-label="`${r.title}: made it`">Made it</button>
                   </div>
                 </template>
               </div>
@@ -2965,7 +2959,7 @@
             <section class="plan-section">
               <div class="week-head">
                 <span class="card-label">In the fridge</span>
-                <small x-show="fridge.length" x-text="count(fridgeCount, 'portion')"></small>
+                <small x-show="fridge.length" x-text="count(fridge.length, 'batch', 'batches')"></small>
               </div>
               <template x-for="b in fridge" :key="b.run.id">
                 <button class="card fridge-card" @click="openBatch(b)" :disabled="!b.recipe" :aria-label="`Open ${b.food.name}`">
@@ -2975,11 +2969,10 @@
                     <span class="is-protein" x-text="`${Math.round(b.food.protein_g ?? 0)} g protein`"></span>
                     <span x-show="costEach(b)" x-text="costEach(b)"></span>
                   </span>
-                  <span class="bar" :class="b.low && 'is-low'"><span :style="`width: ${fridgeShare(b)}`"></span></span>
-                  <small :class="b.low && 'is-low'" x-text="fridgeLine(b)"></small>
+                  <small x-show="fridgeLine(b)" x-text="fridgeLine(b)"></small>
                 </button>
               </template>
-              <p class="empty" x-show="!fridge.length">Batches you weigh show up here until they're eaten.</p>
+              <p class="empty" x-show="!fridge.length">Batches you weigh stay here until you say none is left.</p>
               <button class="link-btn" x-show="pastBatches.length" @click="homeView = 'batches'">All batches ›</button>
             </section>
 
