@@ -263,7 +263,7 @@ test('the rest of a label adds up apart from the six a recipe stores, unknown wh
   assert.equal(w.labelPerServing.cholesterol_mg, 70);
   assert.equal(w.labelPerServing.iron_mg, 2.8, '5.2 + 0.4 over 2, to a tenth');
   assert.equal(w.labelPerServing.trans_fat_g, null, 'the pepper never said, so not 0.3');
-  assert.equal(w.labelPerServing.added_sugars_g, null);
+  assert.equal(w.labelPerServing.added_sugars_g, 1, 'a USDA match with no added sugar figure has none: the beef\'s 2 g over 2');
   assert.equal(w.labelPerServing.sugars_g, 1.5);
   assert.equal(w.gramsPerServing, 150, '300 g raw over 2 servings; salt with no amount weighs nothing');
 
@@ -276,6 +276,23 @@ test('the rest of a label adds up apart from the six a recipe stores, unknown wh
   assert.equal(short.gramsPerServing, null);
   const unknown = m.workOut({ ...recipe, servings_count: null }, nutrition, []);
   assert.equal(unknown.gramsPerServing, null, 'no servings, no per serving');
+});
+
+test('added sugar a USDA reference food never lists counts as none; a store product that never said stays unknown', () => {
+  const recipe = { servings_count: 1, ingredient_items: [{ qty: 100, unit: 'g', name: 'onion' }, { qty: 100, unit: 'g', name: 'ketchup' }] };
+  const usda = (key) => ({ ingredient_key: key, usda_name: key, per100: { calories: 40, sugars_g: 4 } });
+  const onion = { ...usda('onion'), source: 'usda' };
+  const legacy = usda('onion');   // kept before matches recorded a source: USDA
+  const labelled = { ingredient_key: 'ketchup', usda_name: 'Ketchup', source: 'fatsecret', per100: { calories: 100, added_sugars_g: 20 } };
+  const unsaid = { ...labelled, per100: { calories: 100, added_sugars_g: null } };
+
+  assert.equal(m.workOut(recipe, [onion, labelled], []).labelPerServing.added_sugars_g, 20, 'onion 0 plus the label\'s 20');
+  assert.equal(m.workOut(recipe, [legacy, labelled], []).labelPerServing.added_sugars_g, 20, 'no source is USDA');
+  assert.equal(m.workOut(recipe, [onion, unsaid], []).labelPerServing.added_sugars_g, null,
+    'a store product whose label never said is not assumed to have none');
+  assert.equal(m.workOut(recipe, [onion, { ...labelled, source: 'usda', per100: { calories: 100, added_sugars_g: 22.5 } }], []).labelPerServing.added_sugars_g,
+    22.5, 'a USDA figure that is there is used as it is');
+  assert.equal(m.workOut(recipe, [onion, labelled], []).labelPerServing.trans_fat_g, null, 'only added sugar is assumed, nothing else');
 });
 
 test('where two people kept a weight or a match for the same thing, the newest wins in any order', () => {

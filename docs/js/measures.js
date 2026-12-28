@@ -472,6 +472,19 @@ export const LABEL_PLACES = { saturated_fat_g: 1, trans_fat_g: 1, cholesterol_mg
   vitamin_a_mcg: 0, vitamin_c_mg: 1, vitamin_d_mcg: 1, vitamin_b12_mcg: 1 };
 
 /**
+ * A match's figure per 100 g. Added sugar comes from a maker's recipe, so only
+ * a package label states it: USDA's reference foods (Foundation and SR Legacy,
+ * all a USDA ingredient match is) never list it, and a plain food has none, so
+ * there it counts as 0. A sweetened one (ketchup, fruit in syrup) is caught by
+ * matching that ingredient to the store product instead, whose label says.
+ */
+function figureOf(record, f) {
+  const per = record.per100?.[f];
+  if (f === 'added_sugars_g' && per == null && (record.source ?? 'usda') === 'usda') return 0;
+  return per;
+}
+
+/**
  * Add a recipe up from its ingredient lines, with the household's remembered
  * nutrition (ingredient_nutrition rows) and learned weights (ingredient_measures
  * rows). Both apps run this one copy, Plates in the page and the recipes app
@@ -513,7 +526,7 @@ export function workOut(recipe, nutrition, learned = []) {
     }
     grams += g.grams;
     for (const f of ALL) {
-      const per = record.per100?.[f];
+      const per = figureOf(record, f);
       if (per == null) unknown.add(f);
       else totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
     }
