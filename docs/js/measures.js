@@ -460,21 +460,38 @@ export const PLACES = { calories: 0, sodium_mg: 0, protein_g: 1, carbs_g: 1, fat
 const round = (n, dp) => Math.round(n * 10 ** dp) / 10 ** dp;
 
 /**
+ * The rest of a Nutrition Facts label, added up the same way but returned apart
+ * from the six above, which are what a recipe stores. Keys as ingredient_nutrition
+ * keeps them per 100 g.
+ */
+export const LABEL_FIGURES = ['saturated_fat_g', 'trans_fat_g', 'cholesterol_mg', 'sugars_g', 'added_sugars_g',
+  'potassium_mg', 'calcium_mg', 'iron_mg', 'magnesium_mg', 'zinc_mg',
+  'vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_d_mcg', 'vitamin_b12_mcg'];
+export const LABEL_PLACES = { saturated_fat_g: 1, trans_fat_g: 1, cholesterol_mg: 0, sugars_g: 1, added_sugars_g: 1,
+  potassium_mg: 0, calcium_mg: 0, iron_mg: 1, magnesium_mg: 0, zinc_mg: 1,
+  vitamin_a_mcg: 0, vitamin_c_mg: 1, vitamin_d_mcg: 1, vitamin_b12_mcg: 1 };
+
+/**
  * Add a recipe up from its ingredient lines, with the household's remembered
  * nutrition (ingredient_nutrition rows) and learned weights (ingredient_measures
  * rows). Both apps run this one copy, Plates in the page and the recipes app
  * in its Calculate, on the same rows, so a recipe adds up the same in each.
  *
- * Returns {complete, perServing, lines, needWeights, needNutrition, missing}:
- * `lines` one per ingredient with its grams, calories and match (or what it's
- * waiting for); `perServing` the figures per serving, only when complete;
+ * Returns {complete, perServing, labelPerServing, gramsPerServing, lines,
+ * needWeights, needNutrition, missing}: `lines` one per ingredient with its
+ * grams, calories and match (or what it's waiting for); `perServing` the
+ * figures per serving, only when complete; `labelPerServing` the LABEL_FIGURES
+ * per serving on the same terms; `gramsPerServing` the counted lines' raw
+ * grams over the servings, also only when complete;
  * `needWeights` [{key, name, unit}] and `needNutrition` [key] to look up; and
  * `missing` what stops it in words. A figure any counted line's match doesn't
  * give is null in `perServing`, not the rest added up as if it were zero.
  */
 export function workOut(recipe, nutrition, learned = []) {
   const servings = Number(recipe?.servings_count);
-  const totals = Object.fromEntries(FIGURES.map((f) => [f, null]));
+  const ALL = [...FIGURES, ...LABEL_FIGURES];
+  const totals = Object.fromEntries(ALL.map((f) => [f, null]));
+  let grams = 0;
   const lines = [];
   const needWeights = [];
   const needNutrition = [];
@@ -494,7 +511,8 @@ export function workOut(recipe, nutrition, learned = []) {
       lines.push({ ...line, grams: round(g.grams, 0), calories: null, waiting: 'nutrition', counted: true });
       continue;
     }
-    for (const f of FIGURES) {
+    grams += g.grams;
+    for (const f of ALL) {
       const per = record.per100?.[f];
       if (per == null) unknown.add(f);
       else totals[f] = (totals[f] ?? 0) + (g.grams / 100) * Number(per);
@@ -517,13 +535,15 @@ export function workOut(recipe, nutrition, learned = []) {
   if (waiting.length) missing.push(`${waiting.length === 1 ? 'one ingredient' : `${waiting.length} ingredients`} still to look up`);
 
   const complete = missing.length === 0;
-  const perServing = complete
-    ? Object.fromEntries(FIGURES.map((f) => [f, totals[f] == null || unknown.has(f) ? null : round(totals[f] / servings, PLACES[f])]))
-    : null;
+  const each = (figures, places) => (complete
+    ? Object.fromEntries(figures.map((f) => [f, totals[f] == null || unknown.has(f) ? null : round(totals[f] / servings, places[f])]))
+    : null);
 
   return {
     complete,
-    perServing,
+    perServing: each(FIGURES, PLACES),
+    labelPerServing: each(LABEL_FIGURES, LABEL_PLACES),
+    gramsPerServing: complete ? round(grams / servings, 0) : null,
     lines,
     needWeights: uniqueNeeds(needWeights),
     needNutrition: [...new Set(needNutrition)],

@@ -216,7 +216,7 @@ test('the shapes the recipes app reads stay what it reads', () => {
   assert.deepEqual(m.lineAmount({ qty: 0.75, unit: 'cup', size: { qty: 180, unit: 'ml' } }), { qty: 180, unit: 'ml' });
   // estimate-nutrition and recipe.js read workOut's result and lines by these names.
   const w = m.workOut({ servings_count: 1, ingredient_items: [{ qty: 1, unit: 'cup', name: 'quark' }] }, [], []);
-  assert.deepEqual(Object.keys(w).sort(), ['complete', 'lines', 'missing', 'needNutrition', 'needWeights', 'perServing']);
+  assert.deepEqual(Object.keys(w).sort(), ['complete', 'gramsPerServing', 'labelPerServing', 'lines', 'missing', 'needNutrition', 'needWeights', 'perServing']);
   assert.deepEqual(Object.keys(w.lines[0]).sort(), ['calories', 'counted', 'grams', 'i', 'key', 'name', 'nutritionKey', 'qty', 'unit', 'waiting']);
   assert.deepEqual(w.needWeights, [{ key: 'quark', name: 'quark', unit: 'cup' }]);
   // The reference rows it passes in (lookup-usda's reference mode) are read by these fields.
@@ -241,6 +241,41 @@ test('a figure one counted line\'s match doesn\'t give is unknown, not the rest 
   assert.deepEqual(w.perServing, { calories: 200, protein_g: 2, carbs_g: 2, fat_g: 2, fiber_g: null, sodium_mg: 12 });
   assert.equal(m.workOut({ ...recipe, ingredient_items: recipe.ingredient_items.slice(0, 1) }, nutrition, []).perServing.fiber_g, 10,
     'and known when every line gives it');
+});
+
+test('the rest of a label adds up apart from the six a recipe stores, unknown where any line lacks it', () => {
+  const recipe = {
+    servings_count: 2,
+    ingredient_items: [{ qty: 200, unit: 'g', name: 'beef' }, { qty: 100, unit: 'g', name: 'pepper' }, { qty: null, unit: null, name: 'salt' }],
+  };
+  const label = (extra) => ({ ...Object.fromEntries(m.LABEL_FIGURES.map((f) => [f, 1])), ...extra });
+  const six = { calories: 100, protein_g: 10, carbs_g: 1, fat_g: 5, fiber_g: 0, sodium_mg: 50 };
+  const nutrition = [
+    { ingredient_key: 'beef', usda_name: 'Beef', per100: { ...six, ...label({ saturated_fat_g: 3, cholesterol_mg: 70, iron_mg: 2.6, trans_fat_g: 0.33 }) } },
+    { ingredient_key: 'pepper', usda_name: 'Pepper', per100: { ...six, ...label({ saturated_fat_g: 0, cholesterol_mg: 0, iron_mg: 0.4, trans_fat_g: null, added_sugars_g: null }) } },
+  ];
+  const w = m.workOut(recipe, nutrition, []);
+  assert.equal(w.complete, true);
+  assert.deepEqual(w.perServing, { calories: 150, protein_g: 15, carbs_g: 1.5, fat_g: 7.5, fiber_g: 0, sodium_mg: 75 },
+    'the six are what they were');
+  assert.deepEqual(Object.keys(w.labelPerServing), m.LABEL_FIGURES);
+  assert.equal(w.labelPerServing.saturated_fat_g, 3, '6 g of the beef over 2 servings');
+  assert.equal(w.labelPerServing.cholesterol_mg, 70);
+  assert.equal(w.labelPerServing.iron_mg, 2.8, '5.2 + 0.4 over 2, to a tenth');
+  assert.equal(w.labelPerServing.trans_fat_g, null, 'the pepper never said, so not 0.3');
+  assert.equal(w.labelPerServing.added_sugars_g, null);
+  assert.equal(w.labelPerServing.sugars_g, 1.5);
+  assert.equal(w.gramsPerServing, 150, '300 g raw over 2 servings; salt with no amount weighs nothing');
+
+  assert.deepEqual(Object.keys(m.LABEL_PLACES).sort(), [...m.LABEL_FIGURES].sort(), 'every label figure has its places');
+  assert.ok(!m.LABEL_FIGURES.some((f) => m.FIGURES.includes(f)), 'none repeats the six');
+
+  const short = m.workOut(recipe, nutrition.slice(0, 1), []);
+  assert.equal(short.complete, false);
+  assert.equal(short.labelPerServing, null, 'nothing until every line is worked out');
+  assert.equal(short.gramsPerServing, null);
+  const unknown = m.workOut({ ...recipe, servings_count: null }, nutrition, []);
+  assert.equal(unknown.gramsPerServing, null, 'no servings, no per serving');
 });
 
 test('where two people kept a weight or a match for the same thing, the newest wins in any order', () => {
