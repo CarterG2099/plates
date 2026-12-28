@@ -1044,6 +1044,19 @@ export const LENS_MAX = { serving: 10, count: 40, measure: 500, imperial: 20, kc
 /** What one drag-step moves, so a slider lands on a number worth reading. */
 export const LENS_STEP = { serving: 0.25, count: 1, measure: 5, imperial: 0.25, kcal: 10 };
 
+/**
+ * One tap of + or − from `amount`, landing on the step's grid: 0.64 servings
+ * goes up to 0.75 or down to 0.5, not to 0.89 or 0.39. An amount already on
+ * the grid moves a whole step. Never below zero.
+ */
+export function stepAmount(amount, size, direction) {
+  const at = (Number(amount) || 0) / size;
+  const near = Math.round(at);
+  const onGrid = Math.abs(at - near) < 1e-6;
+  const steps = direction > 0 ? (onGrid ? near + 1 : Math.ceil(at)) : (onGrid ? near - 1 : Math.floor(at));
+  return Math.max(0, steps * size);
+}
+
 const per = (food) => Number(food?.serving_qty) || 1;
 
 /** What one serving physically measures, and in what — null when unrecorded. */

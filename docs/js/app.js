@@ -2318,9 +2318,7 @@ Alpine.data('todayPage', () => ({
   /** The step follows the lens: half a serving, or ten of whatever it weighs. */
   editStep(direction) {
     if (!this.edit) return;
-    const size = food.LENS_STEP[this.edit.lens] ?? 1;
-    const next = this.editAmount + Math.sign(direction) * size;
-    this.edit.amount = Math.max(0, Math.round(next * 100) / 100);
+    this.edit.amount = food.stepAmount(this.editAmount, food.LENS_STEP[this.edit.lens] ?? 1, direction);
   },
 
   get editMacros() {
@@ -2767,9 +2765,7 @@ Alpine.data('logPage', () => ({
    * ten cans of Fresca. `delta` is a direction, not an amount.
    */
   step(direction) {
-    const size = food.LENS_STEP[this.sheet.lens] ?? 1;
-    const next = this.sheetAmount + Math.sign(direction) * size;
-    this.sheet.amount = Math.max(0, Math.round(next * 100) / 100);
+    this.sheet.amount = food.stepAmount(this.sheetAmount, food.LENS_STEP[this.sheet.lens] ?? 1, direction);
   },
 
   // ---- the four ways of saying how much ------------------------------------
