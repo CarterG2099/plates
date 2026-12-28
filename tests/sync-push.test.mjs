@@ -156,7 +156,7 @@ test('only the database\'s data and constraint errors, and row-level security, s
 test('a food saved from the logger\'s ranked copy still goes, and what was queued behind it', async () => {
   await local.wipe();
   server.tables.clear();
-  const EXTRAS = ['count', 'frecency', 'logged', 'lastLoggedAt', 'lastQuantity', 'lastUnit'];
+  const EXTRAS = ['count', 'frecency', 'logged', 'lastLoggedAt', 'lastQuantity', 'lastUnit', 'score', 'exact'];
   // PostgREST's answer to a key with no column: not the rows' fault by its code, so retried forever.
   server.refuse = (table, row) => {
     const bad = EXTRAS.find((k) => k in row);
@@ -164,7 +164,8 @@ test('a food saved from the logger\'s ranked copy still goes, and what was queue
   };
   // Already in the outbox from before the fix, as the batch's serving size wrote it.
   const sauce = await local.save('foods', { name: 'Honey Mustard', serving_size: 28, serving_size_unit: 'g',
-    count: 3, frecency: 1.2, logged: true, lastLoggedAt: '2026-12-27T18:00:00.000Z', lastQuantity: 1, lastUnit: 'serving' }, ME);
+    count: 3, frecency: 1.2, logged: true, lastLoggedAt: '2026-12-27T18:00:00.000Z', lastQuantity: 1, lastUnit: 'serving',
+    score: 4.5, exact: true }, ME);
   const lunch = await local.save('food_log', { description: 'Lunch' }, ME);
   let state;
   try { state = await syncOnce(); } finally { server.refuse = null; }
@@ -175,6 +176,17 @@ test('a food saved from the logger\'s ranked copy still goes, and what was queue
   assert.equal(sent.serving_size, 28, 'the change it carried arrived');
   for (const k of EXTRAS) assert.ok(!(k in sent), k);
   assert.ok(rows('food_log').has(lunch.id), 'the food queued behind it went too');
+});
+
+test('every column schema.sql gives plates.foods is one the push sends', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const sql = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+  const block = sql.match(/create table if not exists plates\.foods \(([\s\S]*?)\n\);/)[1];
+  const created = [...block.matchAll(/^\s+([a-z_0-9]+)\s+(?:uuid|text|numeric|bigint|timestamptz)\b/gm)].map((m) => m[1]);
+  const added = [...sql.matchAll(/alter table plates\.foods\b[^;]*;/g)]
+    .flatMap((m) => [...m[0].matchAll(/add column if not exists ([a-z_0-9]+)/g)].map((a) => a[1]));
+  assert.ok(created.length > 20 && added.includes('serving_count'), 'read the schema');
+  for (const c of [...created, ...added]) assert.ok(sync.COLUMNS.foods.includes(c), c);
 });
 
 test('a new cook run sent with an older one gets a start time rather than a NULL the database refuses', async () => {

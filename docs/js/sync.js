@@ -114,22 +114,30 @@ function fillDefaults(table, row) {
 }
 
 /**
- * Keys the app puts on a copy of a row that have no column. The food logger's
- * list ranks each food with how often it was logged and the last amount, and a
- * batch saved that copy as the food; the database refused the unknown column on
- * every pass, holding up everything queued behind it. Dropped here so a row
- * already in the outbox from before the fix still goes.
+ * A food's columns, and the only keys of one that are sent. The app dresses
+ * copies of a food for its lists: the logger ranks each with how often it was
+ * logged and the last amount, a search adds its score. A batch saved such a
+ * copy as the food, and the database refused the unknown column on every pass,
+ * holding up everything queued behind it; naming the extras to drop missed the
+ * next one. Filtering here also lets a row already in the outbox go. A column
+ * added to plates.foods must be added here, or it never leaves the phone.
  */
-const NOT_COLUMNS = {
-  foods: ['count', 'frecency', 'logged', 'lastLoggedAt', 'lastQuantity', 'lastUnit'],
+export const COLUMNS = {
+  foods: [
+    'id', 'owner_email', 'barcode', 'name', 'brand', 'serving_qty', 'serving_unit', 'default_qty',
+    'serving_size', 'serving_size_unit', 'serving_count', 'serving_count_unit', 'serving_text',
+    'calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg',
+    'saturated_fat_g', 'trans_fat_g', 'cholesterol_mg', 'sugars_g', 'added_sugars_g',
+    'vitamin_d_mcg', 'calcium_mg', 'iron_mg', 'potassium_mg',
+    'vitamin_a_mcg', 'vitamin_c_mg', 'vitamin_b12_mcg', 'magnesium_mg', 'zinc_mg',
+    'source', 'recipe_id', 'refreshed_at', 'updated_at', 'deleted_at', 'synced_at',
+  ],
 };
 
-function dropNotColumns(table, row) {
-  const keys = NOT_COLUMNS[table];
-  if (!keys?.some((k) => k in row)) return row;
-  const kept = { ...row };
-  for (const k of keys) delete kept[k];
-  return kept;
+function onlyColumns(table, row) {
+  const cols = COLUMNS[table];
+  if (!cols) return row;
+  return Object.fromEntries(Object.entries(row).filter(([k]) => cols.includes(k)));
 }
 
 /** Where refused changes are kept, so nothing is lost and they can be looked at. */
@@ -184,7 +192,7 @@ async function push() {
   for (const [table, entries] of byTable) {
     // Later writes to the same row supersede earlier ones; send one row each.
     const latest = new Map();
-    for (const entry of entries) latest.set(entry.row.id, fillDefaults(table, dropNotColumns(table, entry.row)));
+    for (const entry of entries) latest.set(entry.row.id, fillDefaults(table, onlyColumns(table, entry.row)));
     const rows = [...latest.values()];
 
     // Chunked because a bulk import (a Hevy export is thousands of sets) would
