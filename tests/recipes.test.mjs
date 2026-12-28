@@ -151,6 +151,8 @@ test('the Recipes list on the add screen shows only ours, mine first, and a sear
 
 test('recipes are fetched with their read ingredient lines, so the Plan tab needs no Gemini for them', () => {
   assert.ok(recipes.COLUMNS.split(',').includes('ingredient_items'));
+  assert.ok(recipes.COLUMNS.split(',').includes('serving_grams'), 'read back so a recipe already written is left');
+  assert.ok(recipes.COLUMNS.split(',').includes('label_nutrients'));
 });
 
 // ---- a recipe added while Plates is open ----------------------------------------

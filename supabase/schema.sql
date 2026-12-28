@@ -1426,8 +1426,13 @@ alter table plates.routine_exercises add column if not exists superset_id text;
 -- docs/js/recipe-nutrition.js) and writes the per-serving figures onto the
 -- recipe itself, so the recipes app shows the numbers Plates logs. Members only,
 -- whoever wrote the recipe: the recipes app's own update policy is owner-only,
--- and this writes nothing but the six figures and where they came from. Numbers
--- typed in by hand stay unless someone chose to replace them.
+-- and this writes nothing but the six figures, the rest of the label
+-- (label_nutrients, keys as measures.js LABEL_FIGURES), the grams per serving
+-- and where they came from. Numbers typed in by hand stay unless someone chose
+-- to replace them. The label and grams ride in p_figures as `label` and
+-- `serving_grams` (changed 2026-12-28), so the signature, and an app version
+-- still cached without them, stay as they were; missing, they are cleared
+-- rather than left beside six figures they no longer match.
 -- Needs 'ingredients' in public.recipes' nutrition_source check, which the
 -- recipes app's schema.sql carries.
 create or replace function plates.set_recipe_nutrition(p_recipe bigint, p_figures jsonb, p_replace_manual boolean default false)
@@ -1448,6 +1453,16 @@ begin
   if p_figures ->> 'calories' is null then
     raise exception 'A recipe''s nutrition needs its calories' using errcode = '22023';
   end if;
+  if jsonb_typeof(p_figures -> 'serving_grams') not in ('number', 'null') or (p_figures ->> 'serving_grams')::numeric < 0 then
+    raise exception 'Bad figure for serving_grams' using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_figures -> 'label') not in ('object', 'null') then
+    raise exception 'Bad label' using errcode = '22023';
+  end if;
+  if exists (select 1 from jsonb_each(case when jsonb_typeof(p_figures -> 'label') = 'object' then p_figures -> 'label' else '{}' end) e
+             where jsonb_typeof(e.value) not in ('number', 'null') or (jsonb_typeof(e.value) = 'number' and e.value::numeric < 0)) then
+    raise exception 'Bad figure in the label' using errcode = '22023';
+  end if;
   update public.recipes set
     calories   = (p_figures ->> 'calories')::numeric,
     protein_g  = (p_figures ->> 'protein_g')::numeric,
@@ -1455,6 +1470,8 @@ begin
     fat_g      = (p_figures ->> 'fat_g')::numeric,
     fiber_g    = (p_figures ->> 'fiber_g')::numeric,
     sodium_mg  = (p_figures ->> 'sodium_mg')::numeric,
+    label_nutrients = case when jsonb_typeof(p_figures -> 'label') = 'object' then p_figures -> 'label' end,
+    serving_grams = (p_figures ->> 'serving_grams')::numeric,
     nutrition_source = 'ingredients',
     nutrition_updated_at = now()
   where id = p_recipe

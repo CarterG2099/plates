@@ -14,25 +14,35 @@
  * Numbers typed in by hand are never replaced without asking.
  *
  * The result goes onto the recipe itself (plates.set_recipe_nutrition), so the
- * recipes app shows the same numbers Plates logs.
+ * recipes app shows the same numbers Plates logs, with the rest of its label
+ * and its grams per serving for the recipes app's Nutrition Facts.
  */
 import * as local from './local.js';
 import { supabase } from './supabase.js';
 // The add-up itself is in measures.js, which has no imports, so the recipes
 // app's Calculate runs this same code on the same rows.
-import { FIGURES, PLACES, uniqueNeeds, workOut } from './measures.js';
+import { FIGURES, LABEL_FIGURES, LABEL_PLACES, PLACES, uniqueNeeds, workOut } from './measures.js';
 
 /** Where the recipe's numbers came from, as the recipes app stores it. */
 export const SOURCE = 'ingredients';
 
-/** Whether the recipe's stored numbers already say this. */
-export function matches(recipe, perServing) {
+/** Two figures the same to their places; Postgres hands numbers back as text. */
+function same(stored, worked, places) {
+  const a = stored == null || stored === '' ? null : Number(stored);
+  return a == null || worked == null ? a === worked : Math.abs(a - worked) < 10 ** -places / 2;
+}
+
+/**
+ * Whether the recipe's stored numbers already say this: the six, the grams per
+ * serving and the rest of the label. A recipe worked out before the label was
+ * kept is written again, so the recipes app gets its label.
+ */
+export function matches(recipe, result) {
   if (recipe?.nutrition_source !== SOURCE) return false;
-  return FIGURES.every((f) => {
-    const a = recipe[f] == null || recipe[f] === '' ? null : Number(recipe[f]);
-    const b = perServing[f];
-    return a == null || b == null ? a === b : Math.abs(a - b) < 10 ** -PLACES[f] / 2;
-  });
+  const label = recipe.label_nutrients ?? {};
+  return FIGURES.every((f) => same(recipe[f], result.perServing[f], PLACES[f]))
+    && same(recipe.serving_grams, result.gramsPerServing, 0)
+    && LABEL_FIGURES.every((f) => same(label[f], result.labelPerServing?.[f] ?? null, LABEL_PLACES[f]));
 }
 
 /**
@@ -40,18 +50,25 @@ export function matches(recipe, perServing) {
  * from what's there, and not over numbers someone typed in.
  */
 export function shouldWrite(recipe, result) {
-  return result.complete && recipe?.nutrition_source !== 'manual' && !matches(recipe, result.perServing);
+  return result.complete && recipe?.nutrition_source !== 'manual' && !matches(recipe, result);
 }
 
-/** Write the numbers onto the recipe. `replaceManual` only when someone chose to. */
-export async function writeBack(recipe, perServing, { replaceManual = false } = {}) {
+/**
+ * Write a complete workOut result onto the recipe: the six figures, the rest of
+ * the label and the grams per serving. `replaceManual` only when someone chose to.
+ */
+export async function writeBack(recipe, result, { replaceManual = false } = {}) {
   const { error } = await supabase.schema('plates').rpc('set_recipe_nutrition', {
     p_recipe: recipe.id,
-    p_figures: perServing,
+    p_figures: { ...result.perServing, label: result.labelPerServing, serving_grams: result.gramsPerServing },
     p_replace_manual: replaceManual,
   });
   if (error) throw error;
-  Object.assign(recipe, perServing, { nutrition_source: SOURCE });
+  Object.assign(recipe, result.perServing, {
+    nutrition_source: SOURCE,
+    label_nutrients: result.labelPerServing,
+    serving_grams: result.gramsPerServing,
+  });
 }
 
 /** Keep the household's recipes worked out; only one pass at a time. */
@@ -81,7 +98,7 @@ export function keepUp(recipes, { nutrition, learned, learn }) {
       const result = workOut(recipe, state.nutrition, state.learned);
       if (!result.complete) { incomplete.push(recipe.id); continue; }
       if (!shouldWrite(recipe, result) || !navigator.onLine) continue;
-      await writeBack(recipe, result.perServing);
+      await writeBack(recipe, result);
       written++;
     }
     return { written, incomplete };

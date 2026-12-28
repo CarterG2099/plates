@@ -28,7 +28,7 @@ const MACROS = ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_
  * recipes app; the text lines and the steps stay there.
  */
 export const COLUMNS = ['id', 'title', 'servings', 'servings_count', 'created_by',
-  'nutrition_source', 'updated_at', 'ingredient_items', ...MACROS].join(',');
+  'nutrition_source', 'updated_at', 'ingredient_items', 'serving_grams', 'label_nutrients', ...MACROS].join(',');
 
 /** A recipe with at least a calorie figure can be logged; the rest are shown greyed. */
 export function hasNutrition(recipe) {

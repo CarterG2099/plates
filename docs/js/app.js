@@ -3105,7 +3105,7 @@ Alpine.data('logPage', () => ({
     b.busy = true;
     b.error = '';
     try {
-      await recipeNutrition.writeBack(this.breakdownRecipe, w.perServing, { replaceManual: true });
+      await recipeNutrition.writeBack(this.breakdownRecipe, w, { replaceManual: true });
     } catch (e) {
       b.error = `Couldn't save that: ${e.message ?? e}`;
     } finally {

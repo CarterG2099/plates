@@ -28,9 +28,9 @@ const CHILI = { id: 38, title: 'White Chicken Chili', servings_count: 6, ingredi
 const per = (calories, protein_g, carbs_g, fat_g, fiber_g = null, sodium_mg = null) => ({ calories, protein_g, carbs_g, fat_g, fiber_g, sodium_mg });
 const row = (ingredient_key, usda_name, per100) => ({ ingredient_key, usda_name, per100, updated_at: '2026-12-03' });
 const NUTRITION = [
-  row('chicken breast', 'Chicken, breast, meat only, raw', per(120, 22.5, 0, 2.6, 0, 45)),
-  row('canned great northern bean', 'Beans, great northern, canned', per(114, 7.4, 21, 0.4, 5, 4)),
-  row('quark', 'Cheese, quark', per(68, 12, 4, 0.2, 0, 40)),
+  row('chicken breast', 'Chicken, breast, meat only, raw', { ...per(120, 22.5, 0, 2.6, 0, 45), cholesterol_mg: 73, iron_mg: 0.4 }),
+  row('canned great northern bean', 'Beans, great northern, canned', { ...per(114, 7.4, 21, 0.4, 5, 4), cholesterol_mg: 0, iron_mg: 1.5 }),
+  row('quark', 'Cheese, quark', { ...per(68, 12, 4, 0.2, 0, 40), cholesterol_mg: 5, iron_mg: 0.1 }),
 ];
 const LEARNED = [{ ingredient_key: 'quark', unit: 'cup', grams: 240 }];
 
@@ -91,7 +91,7 @@ test('written when complete, different, and not typed in by hand', () => {
   assert.equal(rn.shouldWrite(CHILI, r), true, 'over an AI estimate');
   assert.equal(rn.shouldWrite({ ...CHILI, nutrition_source: null, calories: null }, r), true, 'where there was nothing');
   assert.equal(rn.shouldWrite({ ...CHILI, nutrition_source: 'manual' }, r), false, 'never over typed-in numbers');
-  const same = { ...CHILI, ...r.perServing, nutrition_source: 'ingredients' };
+  const same = { ...CHILI, ...stored(r), nutrition_source: 'ingredients' };
   assert.equal(rn.shouldWrite(same, r), false, 'already says this');
   assert.equal(rn.shouldWrite({ ...same, nutrition_source: 'gemini' }, r), true, 'the same numbers from an estimate are still relabelled');
   assert.equal(rn.shouldWrite({ ...same, calories: same.calories + 1 }, r), true, 'the ingredients changed');
@@ -99,7 +99,23 @@ test('written when complete, different, and not typed in by hand', () => {
   assert.equal(rn.shouldWrite({ ...same, calories: String(same.calories) }, r), false, 'numbers come back as text from Postgres');
   assert.equal(rn.shouldWrite({ ...same, protein_g: same.protein_g + 0.04 }, r), false, 'within the rounding');
   assert.equal(rn.shouldWrite(CHILI, m.workOut(CHILI, [], [])), false, 'not while incomplete');
+
+  assert.equal(rn.shouldWrite({ ...same, label_nutrients: null, serving_grams: null }, r), true,
+    'worked out before the label was kept: written again so the recipes app gets it');
+  assert.equal(rn.shouldWrite({ ...same, serving_grams: same.serving_grams + 5 }, r), true, 'the grams per serving changed');
+  assert.equal(rn.shouldWrite({ ...same, serving_grams: String(same.serving_grams) }, r), false, 'grams back as text');
+  const label = same.label_nutrients;
+  assert.ok(label.cholesterol_mg > 0 && label.iron_mg > 0, 'the chili has label figures to compare');
+  assert.equal(rn.shouldWrite({ ...same, label_nutrients: { ...label, cholesterol_mg: label.cholesterol_mg + 3 } }, r), true, 'a label figure changed');
+  assert.equal(rn.shouldWrite({ ...same, label_nutrients: { ...label, iron_mg: label.iron_mg + 0.04 } }, r), false, 'within its rounding');
+  assert.equal(rn.shouldWrite({ ...same, label_nutrients: { ...label, iron_mg: label.iron_mg + 0.2 } }, r), true, 'iron is kept to a tenth, so 0.2 is a change');
+  assert.equal(rn.shouldWrite({ ...same, label_nutrients: { ...label, iron_mg: null } }, r), true, 'a label figure gained');
 });
+
+/** What a recipe holds once a result has been written onto it. */
+function stored(result) {
+  return { ...result.perServing, serving_grams: result.gramsPerServing, label_nutrients: result.labelPerServing };
+}
 
 function stubRpc(error = null) {
   const calls = [];
@@ -112,12 +128,21 @@ test('writing back sends the figures to the members-only function and updates th
   const rpc = stubRpc();
   try {
     const recipe = { ...CHILI };
-    const figures = m.workOut(CHILI, NUTRITION, LEARNED).perServing;
-    await rn.writeBack(recipe, figures);
-    assert.deepEqual(rpc.calls, [['plates', 'set_recipe_nutrition', { p_recipe: 38, p_figures: figures, p_replace_manual: false }]]);
+    const result = m.workOut(CHILI, NUTRITION, LEARNED);
+    const figures = result.perServing;
+    assert.ok(result.gramsPerServing > 0 && result.labelPerServing, 'the chili has a label to send');
+    await rn.writeBack(recipe, result);
+    assert.deepEqual(rpc.calls, [['plates', 'set_recipe_nutrition', {
+      p_recipe: 38,
+      p_figures: { ...figures, label: result.labelPerServing, serving_grams: result.gramsPerServing },
+      p_replace_manual: false,
+    }]]);
     assert.equal(recipe.calories, figures.calories);
     assert.equal(recipe.nutrition_source, 'ingredients');
-    await rn.writeBack(recipe, figures, { replaceManual: true });
+    assert.deepEqual(recipe.label_nutrients, result.labelPerServing, 'and the rest of the label, here too');
+    assert.equal(recipe.serving_grams, result.gramsPerServing);
+    assert.equal(rn.matches(recipe, result), true, 'so the next pass leaves it');
+    await rn.writeBack(recipe, result, { replaceManual: true });
     assert.equal(rpc.calls[1][2].p_replace_manual, true);
   } finally {
     rpc.restore();
@@ -125,7 +150,7 @@ test('writing back sends the figures to the members-only function and updates th
   const failing = stubRpc(new Error('Only Plates members'));
   try {
     const recipe = { ...CHILI };
-    await assert.rejects(rn.writeBack(recipe, { calories: 1 }), /Only Plates members/);
+    await assert.rejects(rn.writeBack(recipe, { perServing: { calories: 1 }, labelPerServing: null, gramsPerServing: null }), /Only Plates members/);
     assert.equal(recipe.calories, 448, 'unchanged when it failed');
   } finally {
     failing.restore();
@@ -137,20 +162,24 @@ test('writing back sends the figures to the members-only function and updates th
 test('a pass looks up what\'s missing once, then writes only the complete, changed recipes', async () => {
   const rpc = stubRpc();
   try {
-    const done = { ...CHILI, id: 39, ...m.workOut(CHILI, NUTRITION, LEARNED).perServing, nutrition_source: 'ingredients' };
+    const done = { ...CHILI, id: 39, ...stored(m.workOut(CHILI, NUTRITION, LEARNED)), nutrition_source: 'ingredients' };
+    const noLabel = { ...CHILI, id: 43, ...m.workOut(CHILI, NUTRITION, LEARNED).perServing, nutrition_source: 'ingredients' };
     const typed = { ...CHILI, id: 40, nutrition_source: 'manual' };
     const unread = { ...CHILI, id: 41, ingredient_items: null };
     const chili = { ...CHILI };
     const asked = [];
     const twin = { ...CHILI, id: 42 };
-    const out = await rn.keepUp([chili, done, typed, unread, twin], {
+    const out = await rn.keepUp([chili, done, typed, unread, twin, noLabel], {
       nutrition: NUTRITION.slice(0, 1),
       learned: [],
       learn: async (need) => { asked.push(need); return { nutrition: NUTRITION, learned: LEARNED }; },
     });
     assert.deepEqual(asked, [{ needWeights: [{ key: 'quark', name: 'quark', unit: 'cup' }], needNutrition: ['canned great northern bean'] }]);
-    assert.deepEqual(rpc.calls.map((c) => c[2].p_recipe), [38, 42]);
-    assert.deepEqual(out, { written: 2, incomplete: [41] });
+    assert.deepEqual(rpc.calls.map((c) => c[2].p_recipe), [38, 42, 43], 'the six alone, with no label kept, is written again');
+    assert.deepEqual(out, { written: 3, incomplete: [41] });
+    const worked = m.workOut(CHILI, NUTRITION, LEARNED);
+    assert.deepEqual(rpc.calls[2][2].p_figures.label, worked.labelPerServing, 'the pass sends the label too');
+    assert.equal(rpc.calls[2][2].p_figures.serving_grams, worked.gramsPerServing);
   } finally {
     rpc.restore();
   }
@@ -379,7 +408,12 @@ test('the function that writes onto the recipe is members-only, touches only the
   assert.match(fn, /nutrition_source = 'ingredients'/);
   const set = fn.slice(fn.indexOf('update public.recipes set'), fn.indexOf('where id = p_recipe'));
   assert.deepEqual([...set.matchAll(/^\s+(\w+)\s+=/gm)].map((m) => m[1]),
-    ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg', 'nutrition_source', 'nutrition_updated_at'], 'nothing else');
+    ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sodium_mg', 'label_nutrients', 'serving_grams', 'nutrition_source', 'nutrition_updated_at'], 'nothing else');
+  assert.match(set, /label_nutrients = case when jsonb_typeof\(p_figures -> 'label'\) = 'object' then p_figures -> 'label' end,/);
+  assert.match(set, /serving_grams = \(p_figures ->> 'serving_grams'\)::numeric,/);
+  assert.match(fn, /jsonb_typeof\(p_figures -> 'serving_grams'\) not in \('number', 'null'\) or \(p_figures ->> 'serving_grams'\)::numeric < 0 then\s+raise exception/);
+  assert.match(fn, /jsonb_typeof\(p_figures -> 'label'\) not in \('object', 'null'\) then\s+raise exception/);
+  assert.match(fn, /where jsonb_typeof\(e\.value\) not in \('number', 'null'\) or \(jsonb_typeof\(e\.value\) = 'number' and e\.value::numeric < 0\)\) then\s+raise exception/);
   assert.match(fn, /revoke all on function plates\.set_recipe_nutrition\(bigint, jsonb, boolean\) from public, anon;/);
   assert.doesNotMatch(fn, /allowed_emails/);
 });
