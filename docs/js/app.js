@@ -2040,13 +2040,32 @@ Alpine.data('todayPage', () => ({
     return this.labelOpen ? `Hide ${name}` : name[0].toUpperCase() + name.slice(1);
   },
 
-  /** The tapped label row — opens the who-contributed sheet. */
+  /**
+   * The tapped label row — opens the who-contributed sheet. `scope` is 'day'
+   * for the day's label, or 'week' for the weekly label, whose sheet sums each
+   * food across the complete days it averaged.
+   */
   nutrientDetail: null,
-  openNutrient(row) { this.nutrientDetail = { key: row.key, name: row.name, unit: row.unit }; },
+  openNutrient(row, scope = 'day') { this.nutrientDetail = { key: row.key, name: row.name, unit: row.unit, scope }; },
   get nutrientItems() {
-    return this.nutrientDetail
-      ? food.nutrientContributions(this.entries, this.nutrientDetail.key)
-      : { items: [], unreported: 0 };
+    const d = this.nutrientDetail;
+    if (!d) return { items: [], unreported: 0 };
+    if (d.scope === 'week') {
+      const week = this.weekLabel;
+      return food.weekContributions(week.entries, d.key, week.loggedDays);
+    }
+    return food.nutrientContributions(this.entries, d.key);
+  },
+  /** Under the sheet's heading: what the weekly numbers are a share of. */
+  get nutrientNote() {
+    if (this.nutrientDetail?.scope !== 'week') return '';
+    return `Per average complete day, over ${stats.count(this.weekLabel.loggedDays, 'day')}`;
+  },
+  /** Under each food: the amount logged on the day, how often eaten in the week. */
+  nutrientWhen(item) {
+    return this.nutrientDetail?.scope === 'week'
+      ? stats.count(item.times, 'time')
+      : this.amountLabel(item.quantity, item.unit);
   },
   nutrientAmount(value) {
     const rounded = Math.round(Number(value) * 10) / 10;

@@ -1106,6 +1106,34 @@ test('weeklyNutritionLabel ignores entries outside the window and other owners',
   assert.equal(label.calories, 2000);
 });
 
+test('weekContributions sums each food across the week, as its share of the average day', () => {
+  const now = new Date(2026, 8, 8, 12);
+  const at = (d, h) => new Date(2026, 8, d, h).toISOString();
+  const log = [
+    { id: 'a', owner_email: 'c@x.com', logged_at: at(8, 9), food_id: 'shake', description: 'Protein Shake', calories: 380, sodium_mg: 390 },
+    { id: 'b', owner_email: 'c@x.com', logged_at: at(7, 9), food_id: 'shake', description: 'Protein Shake', calories: 380, sodium_mg: 390 },
+    { id: 'c', owner_email: 'c@x.com', logged_at: at(7, 13), food_id: 'bowl', description: 'Breakfast Bowl', calories: 460, sodium_mg: 990 },
+    { id: 'd', owner_email: 'c@x.com', logged_at: at(8, 13), description: 'Apple', calories: 80, sodium_mg: null },
+    { id: 'e', owner_email: 'c@x.com', logged_at: at(7, 15), description: 'apple', calories: 80 },
+  ];
+  const label = food.weeklyNutritionLabel(log, 'c@x.com', { end: now });
+  assert.equal(label.entries.length, 5, 'the label hands over the entries it averaged');
+
+  const cal = food.weekContributions(label.entries, 'calories', label.loggedDays);
+  assert.deepEqual(cal.items.map((i) => [i.description, i.value, i.times]),
+    [['Protein Shake', 380, 2], ['Breakfast Bowl', 230, 1], ['Apple', 80, 2]],
+    'the same food on two days is one line, worth its share of the average day; no food id groups by name');
+  assert.equal(cal.items.reduce((n, i) => n + i.value, 0), label.calories, 'the lines add up to the label');
+
+  const sodium = food.weekContributions(label.entries, 'sodium_mg', label.loggedDays);
+  assert.deepEqual(sodium.items.map((i) => [i.description, i.value]), [['Breakfast Bowl', 495], ['Protein Shake', 390]]);
+  assert.equal(sodium.unreported, 2, 'the apples never said, so they are counted, not listed as zero');
+});
+
+test('weekContributions of an empty week is empty', () => {
+  assert.deepEqual(food.weekContributions([], 'calories', 0), { items: [], unreported: 0 });
+});
+
 test('an empty week has no label and says zero logged days', () => {
   const label = food.weeklyNutritionLabel([], 'c@x.com');
   assert.equal(label.loggedDays, 0);

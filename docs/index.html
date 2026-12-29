@@ -374,32 +374,36 @@
               <span>Serving size</span><span>1 average complete day</span>
             </div>
 
-            <div class="nf-calories">
+            <!-- As on the day's label, every line is a button: its sheet sums
+                 each food across the week, as a share of the average day. -->
+            <button class="nf-calories nf-tap"
+                    @click="openNutrient({ key: 'calories', name: 'Calories', unit: ' kcal' }, 'week')">
               <span>Calories</span><b x-text="weekLabel.calories ?? '—'"></b>
-            </div>
+            </button>
 
             <div class="nf-dv">% Daily Value*</div>
 
             <template x-for="r in weekLabel.printedRows" :key="r.key">
-              <div class="nf-row" :class="[`nf-in-${r.indent}`, r.bold && 'is-major']">
+              <button class="nf-row nf-tap" :class="[`nf-in-${r.indent}`, r.bold && 'is-major']"
+                      @click="openNutrient(r, 'week')">
                 <span class="nf-name">
                   <span x-text="r.name"></span>
                   <span class="nf-amount" x-text="r.amount ?? '—'"></span>
                 </span>
                 <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
-              </div>
+              </button>
             </template>
 
             <div class="nf-rule" x-show="weekLabel.printedMicros.length"></div>
 
             <template x-for="r in weekLabel.printedMicros" :key="r.key">
-              <div class="nf-row">
+              <button class="nf-row nf-tap" @click="openNutrient(r, 'week')">
                 <span class="nf-name">
                   <span x-text="r.name"></span>
                   <span class="nf-amount" x-text="r.amount ?? '—'"></span>
                 </span>
                 <span class="nf-pct" x-text="r.percent === null ? '' : `${r.percent}%`"></span>
-              </div>
+              </button>
             </template>
 
             <p class="nf-note">
@@ -735,12 +739,14 @@
                 <button class="tap" @click="nutrientDetail = null" aria-label="Close"><svg class="icon icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
               </div>
 
+              <small class="plan-hint" x-show="nutrientNote" x-text="nutrientNote"></small>
+
               <div class="rows">
                 <template x-for="item in nutrientItems.items" :key="item.id">
                   <div class="row">
                     <div class="row-text">
                       <b x-text="item.description"></b>
-                      <small x-text="amountLabel(item.quantity, item.unit)"></small>
+                      <small x-text="nutrientWhen(item)"></small>
                     </div>
                     <span class="row-num" x-text="nutrientAmount(item.value)"></span>
                   </div>
@@ -756,7 +762,7 @@
               <p class="nf-note" x-show="nutrientItems.unreported">
                 <span x-text="nutrientItems.unreported"></span>
                 <span x-text="nutrientItems.unreported === 1 ? 'food didn’t report this line,' : 'foods didn’t report this line,'"></span>
-                so the day's total can undercount.
+                <span x-text="nutrientDetail.scope === 'week' ? 'so the average can undercount.' : 'so the day\'s total can undercount.'"></span>
               </p>
             </div>
           </div>

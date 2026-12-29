@@ -434,7 +434,7 @@ export function weeklyNutritionLabel(log, ownerEmail, { end = new Date(), days =
     }
   }
 
-  return { ...nutritionLabel(sums), partial, loggedDays };
+  return { ...nutritionLabel(sums), partial, loggedDays, entries };
 }
 
 /**
@@ -461,6 +461,40 @@ export function nutrientContributions(entries, key) {
   }
 
   items.sort((a, b) => b.value - a.value);
+  return { items, unreported };
+}
+
+/**
+ * Who put the number on the weekly label: each food's share of the average
+ * complete day, largest first. The same food eaten on three days is one line,
+ * which is the question the week answers: what did most of it. A food is its
+ * food id, or its name when it has none (a quick add), and `times` says how
+ * often it was eaten. Each line is its week's sum over the days averaged, so
+ * the lines add up to the label. Entries that never reported the line are
+ * counted, not listed, as on the day's sheet.
+ */
+export function weekContributions(entries, key, days) {
+  const groups = new Map();
+  let unreported = 0;
+
+  for (const e of entries ?? []) {
+    const raw = e[key];
+    const value = raw === null || raw === undefined || raw === '' ? null : Number(raw);
+    if (value === null || !Number.isFinite(value)) {
+      unreported += 1;
+      continue;
+    }
+    const id = e.food_id ?? `name:${String(e.description ?? '').trim().toLowerCase()}`;
+    const group = groups.get(id) ?? { id, description: e.description, sum: 0, times: 0 };
+    group.sum += value;
+    group.times += 1;
+    groups.set(id, group);
+  }
+
+  const per = Math.max(1, days || 0);
+  const items = [...groups.values()]
+    .map(({ id, description, sum, times }) => ({ id, description, value: sum / per, times }))
+    .sort((a, b) => b.value - a.value);
   return { items, unreported };
 }
 

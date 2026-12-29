@@ -315,6 +315,29 @@ test('the average day label covers the complete days on screen, up to today', as
   assert.equal(page.weekLabel.calories, 2205, '(2,100 + 2,310) / 2');
 });
 
+test('a weekly label line opens what put it there, each food summed across the week', async () => {
+  const page = await today(D(3));
+  page.openNutrient({ key: 'calories', name: 'Calories', unit: ' kcal' }, 'week');
+  const { items } = page.nutrientItems;
+  assert.equal(Math.round(items.reduce((n, i) => n + i.value, 0)), page.weekLabel.calories,
+    'its lines add up to the average day on the label');
+  assert.ok(items.length && items.every((i) => i.times >= 1), 'each says how often it was eaten');
+  assert.equal(page.nutrientNote, 'Per average complete day, over 2 days');
+  assert.equal(page.nutrientWhen(items[0]), `${items[0].times} times`);
+
+  page.openNutrient({ key: 'calories', name: 'Calories', unit: ' kcal' });
+  assert.equal(page.nutrientNote, '', 'the day\'s label is still the day\'s entries');
+  assert.equal(page.nutrientItems.items.reduce((n, i) => n + i.value, 0), page.totals.calories);
+
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const week = html.slice(html.indexOf('<div class="nutrition" x-show="weekLabelOpen'), html.indexOf('<template x-if="!entries.length && !plannedEntries.length">'));
+  assert.match(week, /<button class="nf-calories nf-tap"\s+@click="openNutrient\(\{ key: 'calories', name: 'Calories', unit: ' kcal' \}, 'week'\)">/);
+  assert.match(week, /x-for="r in weekLabel\.printedRows"[^]*?<button class="nf-row nf-tap"[^>]*@click="openNutrient\(r, 'week'\)"/);
+  assert.match(week, /x-for="r in weekLabel\.printedMicros"[^]*?<button class="nf-row nf-tap" @click="openNutrient\(r, 'week'\)"/);
+  assert.doesNotMatch(week, /<div class="nf-row"/, 'every line of the weekly label is a button');
+});
+
 test('planned food shows on the rings and in their spoken label', async () => {
   const day = D(0);
   await local.save('food_log', { logged_at: at(day), description: 'Dinner', quantity: 1, unit: 'serving',
